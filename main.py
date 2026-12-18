@@ -1,23 +1,62 @@
 import json
-import os
 import sqlite3
 import sys
 import re
+import difflib
 import xml.etree.ElementTree as ET
-from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import QFile, Qt
+from PySide6.QtCore import QFile, Qt, QSize
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
     QMessageBox, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QLineEdit, QTableWidget, QCheckBox, QListWidget, QStackedWidget,
+    QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QAbstractItemView as ItemView,
-    QSpinBox, QPlainTextEdit, QGroupBox, QFormLayout, QProgressDialog
 )
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
-from PySide6.QtCore import QUrl
+
+
+
+def normalise_store_text(value, leetspeak=False):
+    """Normalise store names and support-file stems for tolerant matching."""
+    text = str(value or "").casefold().strip()
+    # Treat common separators/punctuation as interchangeable.
+    text = re.sub(r"[^a-z0-9]+", "", text)
+    if leetspeak:
+        # Conservative substitutions; only used as a fallback after normal matching.
+        text = text.translate(str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t"}))
+    return text
+
+def store_name_match_score(configured_name, candidates):
+    """Return a confidence score for a configured store against metadata/stem candidates."""
+    target = normalise_store_text(configured_name)
+    if not target:
+        return 0.0
+    target_leet = normalise_store_text(configured_name, leetspeak=True)
+    best = 0.0
+    for candidate in candidates:
+        raw = str(candidate or "").strip()
+        if not raw:
+            continue
+        candidate_norm = normalise_store_text(raw)
+        candidate_leet = normalise_store_text(raw, leetspeak=True)
+        if not candidate_norm:
+            continue
+        if candidate_norm == target:
+            best = max(best, 1.0)
+            continue
+        # Store name can be the leading portion of a support stem, e.g. DAZ_3D_74271.
+        if len(target) >= 4 and candidate_norm.startswith(target):
+            best = max(best, 0.97)
+            continue
+        # Fuzzy matching is restricted to reasonably long names to avoid matching short stores accidentally.
+        if min(len(target), len(candidate_norm)) >= 6:
+            ratio = difflib.SequenceMatcher(None, target, candidate_norm).ratio()
+            best = max(best, ratio * 0.90)
+        if min(len(target_leet), len(candidate_leet)) >= 6:
+            ratio = difflib.SequenceMatcher(None, target_leet, candidate_leet).ratio()
+            best = max(best, ratio * 0.86)
+    return best
 
 APP_DIR = Path.home() / "3D_Content_Catalogue"
 SETTINGS_FILE = APP_DIR / "settings.json"
@@ -91,12 +130,6 @@ class Database:
                 id INT AUTO_INCREMENT PRIMARY KEY, product_id INT NOT NULL,
                 path TEXT NOT NULL, FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
-            self.execute("""CREATE TABLE IF NOT EXISTS manifest_sources (
-                id INT AUTO_INCREMENT PRIMARY KEY, product_id INT NOT NULL, manifest_path TEXT NOT NULL,
-                product_store_idx VARCHAR(255), install_path TEXT, installed_size VARCHAR(100), install_date VARCHAR(100),
-                package_name VARCHAR(500), UNIQUE KEY unique_manifest (product_id, manifest_path(191)),
-                FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
             self.execute("""CREATE TABLE IF NOT EXISTS stores (
                 id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL UNIQUE, prefix VARCHAR(64) NOT NULL DEFAULT ''
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
@@ -114,11 +147,6 @@ class Database:
             self.execute("""CREATE TABLE IF NOT EXISTS archives (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL,
                 path TEXT NOT NULL, FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
-            )""")
-            self.execute("""CREATE TABLE IF NOT EXISTS manifest_sources (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, manifest_path TEXT NOT NULL,
-                product_store_idx TEXT, install_path TEXT, installed_size TEXT, install_date TEXT, package_name TEXT,
-                UNIQUE(product_id, manifest_path), FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
             )""")
             self.execute("""CREATE TABLE IF NOT EXISTS stores (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL DEFAULT ''
@@ -201,6 +229,10 @@ class ProductDialog(QDialog):
         super().__init__(parent)
         self.db = db
         self.product_id = product_id
+        # ProductDialog.ui is itself a QDialog. Keep it as the actual dialog
+        # instead of wrapping one QDialog inside another (which broke exec() and
+        # made double-clicks appear to do nothing). The same loaded form can be
+        # embedded in the Add Product tab later by add_product_tab().
         self.ui = load_ui("ProductDialog.ui", parent)
         self.ui.setWindowTitle("Edit Product" if product_id else "Add Product")
         self.archives = []
@@ -258,7 +290,14 @@ class ProductDialog(QDialog):
             (self.ui.storePrefixEdit, "store_prefix"), (self.ui.categoryEdit, "category"),
             (self.ui.tagsEdit, "tags"), (self.ui.thumbnailPathEdit, "thumbnail_path")
         ]:
-            widget.setText(str(get(key)))
+            value = get(key)
+            # Product records may have a numeric Stores-table ID in the store
+            # field. Resolve it for the edit/product page as well as the tables.
+            if key == "store":
+                owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
+                if owner is not None and hasattr(owner, "display_store_name"):
+                    value = owner.display_store_name(value)
+            widget.setText(str(value))
         self.ui.descriptionEdit.setPlainText(str(get("description")))
         self.archives = [str(r["path"]) for r in self.db.rows("SELECT path FROM archives WHERE product_id=?", (self.product_id,))]
         self.refresh_archives()
@@ -373,6 +412,12 @@ class MainWindow:
         self.settings = self.load_settings()
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
+        # Manifest Import is retired; remove its Designer tab without requiring a UI-file edit.
+        manifest_tab = getattr(self.ui, "manifestTab", None)
+        if manifest_tab is not None:
+            manifest_index = self.ui.mainTabs.indexOf(manifest_tab)
+            if manifest_index >= 0:
+                self.ui.mainTabs.removeTab(manifest_index)
         self.ui.resize(1120, 760)
         self.apply_theme()
         self.ui.catalogueSearchButton.clicked.connect(self.search_catalogue)
@@ -381,9 +426,14 @@ class MainWindow:
         self.ui.addProductButton.clicked.connect(self.add_product)
         self.ui.editProductButton.clicked.connect(self.edit_product)
         self.ui.deleteProductButton.clicked.connect(self.delete_product)
-        self.ui.productsTable.doubleClicked.connect(lambda *_: self.edit_product_from_table(self.ui.productsTable))
-        self.ui.advancedResultsTable.doubleClicked.connect(lambda *_: self.edit_product_from_table(self.ui.advancedResultsTable))
-        self.ui.browseResultsTable.doubleClicked.connect(lambda *_: self.edit_product_from_table(self.ui.browseResultsTable))
+        # Use the row-based cellDoubleClicked signal so opening a product does
+        # not depend on currentIndex/currentRow being updated in time.
+        self.ui.productsTable.cellDoubleClicked.connect(
+            lambda row, column: self.edit_product_row(self.ui.productsTable, row))
+        self.ui.advancedResultsTable.cellDoubleClicked.connect(
+            lambda row, column: self.edit_product_row(self.ui.advancedResultsTable, row))
+        self.ui.browseResultsTable.cellDoubleClicked.connect(
+            lambda row, column: self.edit_product_row(self.ui.browseResultsTable, row))
         self.ui.advancedSearchButton.clicked.connect(self.advanced_search)
         self.ui.advancedClearButton.clicked.connect(self.clear_advanced)
         self.ui.browseButton.clicked.connect(self.browse_category)
@@ -391,7 +441,6 @@ class MainWindow:
         self.ui.testConnectionButton.clicked.connect(self.test_connection)
         self.ui.themeCombo.currentIndexChanged.connect(self.apply_theme)
         self.add_product_tab()
-        self.add_manifest_import_tab()
         self.add_cms_import_tab()
         self.add_store_tab()
         self.add_view_switches()
@@ -405,8 +454,7 @@ class MainWindow:
     def load_settings(self):
         defaults = {"backend": "SQLite", "theme": "Light (recommended)", "sqlite_path": str(DEFAULT_DB),
                     "maria_host": "localhost", "maria_port": 3306, "maria_user": "",
-                    "maria_password": "", "maria_database": "3d_content_catalogue",
-                    "manifest_folder": r"F:\Documents\DAZ 3D\ManifestFiles"}
+                    "maria_password": "", "maria_database": "3d_content_catalogue"}
         if SETTINGS_FILE.exists():
             try: defaults.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
             except Exception: pass
@@ -478,6 +526,26 @@ class MainWindow:
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
 
+    def display_store_name(self, value):
+        """Return a human-readable store name when products.store contains a Stores-table ID.
+
+        Older imports may have saved the local numeric store ID in products.store.
+        Keep that value in the database; resolve it only for presentation.
+        """
+        raw = str(value or "").strip()
+        if not raw:
+            return ""
+        # Only numeric values are treated as local Stores-table IDs. Real store names
+        # (including names containing digits) are left alone.
+        if raw.isdigit():
+            try:
+                matches = self.db.rows("SELECT name FROM stores WHERE id=? LIMIT 1", (int(raw),))
+                if matches and matches[0]["name"]:
+                    return str(matches[0]["name"])
+            except Exception:
+                pass
+        return raw
+
     def fill_table(self, table, rows):
         self.setup_table(table)
         table.setRowCount(0)
@@ -486,7 +554,7 @@ class MainWindow:
             table.insertRow(r)
             pid = rowdata["id"]
             archives = self.db.rows("SELECT path FROM archives WHERE product_id=?", (pid,))
-            values = [pid, rowdata["name"], rowdata["creator"], rowdata["store"],
+            values = [pid, rowdata["name"], rowdata["creator"], self.display_store_name(rowdata["store"]),
                       rowdata["store_product_id"], rowdata["category"], rowdata["tags"],
                       f"{len(archives)} file(s)"]
             for c, val in enumerate(values):
@@ -591,29 +659,6 @@ class MainWindow:
             widget.clear()
         self.add_form.ui.descriptionEdit.clear()
 
-    def add_manifest_import_tab(self):
-        self.manifestTab = self.ui.manifestTab
-        layout = self.manifestTab.layout()
-        intro = QLabel("Import product metadata from DIM ManifestFiles. Review candidate groups before importing; grouping is a heuristic, not a guaranteed product identity.")
-        intro.setWordWrap(True); layout.addWidget(intro)
-        pathrow = QHBoxLayout()
-        self.manifestPathEdit = QLineEdit()
-        self.manifestPathEdit.setPlaceholderText("Select DIM ManifestFiles folder…")
-        self.manifestPathEdit.setText(self.settings.get("manifest_folder", r"F:\Documents\DAZ 3D\ManifestFiles"))
-        browse = QPushButton("Browse…"); browse.clicked.connect(self.choose_manifest_folder)
-        pathrow.addWidget(self.manifestPathEdit, 1); pathrow.addWidget(browse); layout.addLayout(pathrow)
-        buttons = QHBoxLayout()
-        scan = QPushButton("Scan Manifests"); scan.clicked.connect(self.scan_manifests)
-        self.importSelectedButton = QPushButton("Import Selected"); self.importSelectedButton.clicked.connect(self.import_selected_manifests); self.importSelectedButton.setEnabled(False)
-        buttons.addWidget(scan); buttons.addWidget(self.importSelectedButton); buttons.addStretch(1); layout.addLayout(buttons)
-        self.manifestSummary = QLabel("No scan run yet."); layout.addWidget(self.manifestSummary)
-        self.manifestTable = QTableWidget(0, 7)
-        self.manifestTable.setHorizontalHeaderLabels(["Import", "Product", "ProductStoreIDX", "Vendor", "StoreID", "Type from install path", "Manifest count"])
-        self.manifestTable.setSelectionBehavior(ItemView.SelectionBehavior.SelectRows)
-        self.manifestTable.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.manifestTable, 1)
-        self.manifest_candidates = []
-
     def add_cms_import_tab(self):
         """Read-only importer from the DAZ CMS into the separate catalogue database."""
         from PySide6.QtWidgets import QFormLayout, QGroupBox, QPlainTextEdit, QSpinBox
@@ -635,19 +680,15 @@ class MainWindow:
         self.cmsSchemaEdit = QLineEdit(str(self.settings.get("cms_schema", "dzcontent")))
         self.cmsUserEdit = QLineEdit(str(self.settings.get("cms_user", "dzcms")))
         self.cmsPasswordEdit = QLineEdit(str(self.settings.get("cms_password", ""))); self.cmsPasswordEdit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.cmsRootsEdit = QPlainTextEdit(str(self.settings.get("cms_content_roots", "E:/_Daz/Characters;E:/_Daz/Clothing;E:/_Daz/Cameras & Effects")))
-        self.cmsRootsEdit.setPlaceholderText("Semicolon-separated content roots, e.g. E:/_Daz/Characters;E:/_Daz/Clothing")
-        self.cmsRootsEdit.setMaximumHeight(72)
         form.addRow("Host", self.cmsHostEdit)
         form.addRow("Port", self.cmsPortSpin)
         form.addRow("Database", self.cmsDatabaseEdit)
         form.addRow("Schema", self.cmsSchemaEdit)
         form.addRow("Username", self.cmsUserEdit)
         form.addRow("Password (if required)", self.cmsPasswordEdit)
-        form.addRow("Content roots", self.cmsRootsEdit)
         layout.addWidget(group)
         note = QLabel(
-            "Thumbnail paths are resolved against the content roots above. Put one or more roots separated by semicolons. "
+            "Content roots are read automatically from the DAZ CMS database. Thumbnail paths are checked against those roots. "
             "A missing image is reported; no guessed JPG/PNG paths are generated. Product type is left blank because this import does not infer it."
         )
         note.setWordWrap(True); layout.addWidget(note)
@@ -656,10 +697,13 @@ class MainWindow:
         self.cmsSaveButton.clicked.connect(self.save_cms_settings)
         self.cmsTestButton = QPushButton("Test Read-only Connection")
         self.cmsTestButton.clicked.connect(self.test_cms_connection)
-        self.cmsImportButton = QPushButton("Import Products")
-        self.cmsImportButton.clicked.connect(self.import_cms_products)
-        self.cmsImportButton.setToolTip("Adds new products to the catalogue only. Existing catalogue records are not overwritten.")
-        buttons.addWidget(self.cmsSaveButton); buttons.addWidget(self.cmsTestButton); buttons.addWidget(self.cmsImportButton); buttons.addStretch(1)
+        self.cmsImportButton = QPushButton("Full Import")
+        self.cmsImportButton.clicked.connect(lambda: self.import_cms_products(update_only=False))
+        self.cmsImportButton.setToolTip("Read the CMS product list and rebuild/enrich the catalogue import. Use for the initial import or a deliberate full refresh.")
+        self.cmsUpdateButton = QPushButton("Update Catalogue")
+        self.cmsUpdateButton.clicked.connect(lambda: self.import_cms_products(update_only=True))
+        self.cmsUpdateButton.setToolTip("Find products in DAZ CMS that are not yet in this catalogue, then import only those products.")
+        buttons.addWidget(self.cmsSaveButton); buttons.addWidget(self.cmsTestButton); buttons.addWidget(self.cmsImportButton); buttons.addWidget(self.cmsUpdateButton); buttons.addStretch(1)
         layout.addLayout(buttons)
         self.cmsSummary = QLabel("Not connected yet.")
         self.cmsSummary.setWordWrap(True); layout.addWidget(self.cmsSummary)
@@ -680,7 +724,6 @@ class MainWindow:
                 "cms_schema": self.cmsSchemaEdit.text().strip() or "dzcontent",
                 "cms_user": self.cmsUserEdit.text().strip() or "dzcms",
                 "cms_password": self.cmsPasswordEdit.text(),
-                "cms_content_roots": self.cmsRootsEdit.toPlainText().strip(),
             })
             SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
             self.cmsSummary.setText("DAZ CMS connection settings saved locally.")
@@ -714,6 +757,165 @@ class MainWindow:
                 raise RuntimeError("PostgreSQL did not confirm read-only mode; connection aborted.")
         return conn
 
+    def get_cms_content_roots(self, conn, schema):
+        """Read DAZ CMS content/base paths without requiring manual entry.
+
+        DAZ CMS versions use different table/column names, so inspect metadata and
+        accept only known base-path table and path-column names. All queries are SELECTs.
+        """
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema=%s AND table_type='BASE TABLE'", (schema,)
+            )
+            tables = {row[0] for row in cur.fetchall()}
+            # PostgreSQL preserves mixed-case names for quoted DAZ legacy tables.
+            # information_schema returns those exact names, so include both the
+            # legacy spelling and any lowercase variants used by other CMS versions.
+            table_candidates = (
+                "base_path", "basepath", "tblbasepath", "tblBasePath",
+                "content_folder", "contentfolder", "tblcontentfolders",
+                "tblContentFolders", "content_root", "content_roots"
+            )
+            path_candidates = (
+                "path", "base_path", "basepath", "folder", "folder_path",
+                "content_path", "directory", "root_path", "fldpath",
+                "fldbasepath", "fldBasePath"
+            )
+            for table_name in table_candidates:
+                if table_name not in tables:
+                    continue
+                cur.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema=%s AND table_name=%s", (schema, table_name)
+                )
+                columns = {row[0] for row in cur.fetchall()}
+                path_col = next((c for c in path_candidates if c in columns), None)
+                if not path_col:
+                    continue
+                cur.execute(f' SELECT "{path_col}" FROM "{schema}"."{table_name}"')
+                roots = []
+                for row in cur.fetchall():
+                    value = str(row[0] or "").strip()
+                    if value and value not in roots:
+                        roots.append(value)
+                if roots:
+                    return [Path(root).expanduser() for root in roots]
+        raise RuntimeError(
+            f"Connected to the DAZ CMS, but could not find content roots in schema '{schema}'. "
+            "Expected a base_path/content_folder table with a path column."
+        )
+
+    def get_cms_product_base_categories(self, conn, schema):
+        """Map products to DAZ base directories through CMS content-folder relationships."""
+        with conn.cursor() as cur:
+            cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=%s AND table_type='BASE TABLE'", (schema,))
+            tables = {row[0] for row in cur.fetchall()}
+            required = ("tblProduct", "tblProductContent", "tblContent", "tblContentInstance", "tblContentFolders", "tblBasePath")
+            if not all(name in tables for name in required):
+                return {}, "Legacy CMS content relationships are unavailable"
+            expected = {
+                "tblProduct": {"RecID", "fldProductName", "fldToken"},
+                "tblProductContent": {"fldProduct", "fldContent"},
+                "tblContent": {"RecID"},
+                "tblContentInstance": {"fldContent", "fldContentFolder"},
+                "tblContentFolders": {"RecID", "fldBasePathID", "fldContentFolderParent"},
+                "tblBasePath": {"RecID", "fldBasePath"},
+            }
+            for table, required_cols in expected.items():
+                cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name=%s", (schema, table))
+                if not required_cols.issubset({row[0] for row in cur.fetchall()}):
+                    return {}, f"Required columns are missing from {table}"
+            sql = f"""WITH RECURSIVE folder_map(folder_id, base_path_id, depth) AS (
+                SELECT f."RecID", f."fldBasePathID", 0
+                FROM "{schema}"."tblContentFolders" f
+                WHERE f."fldBasePathID" IS NOT NULL
+                UNION ALL
+                SELECT child."RecID", parent.base_path_id, parent.depth + 1
+                FROM "{schema}"."tblContentFolders" child
+                JOIN folder_map parent ON child."fldContentFolderParent" = parent.folder_id
+                WHERE child."fldBasePathID" IS NULL AND parent.depth < 100
+            )
+            SELECT p."fldProductName", p."fldToken", bp."fldBasePath", COUNT(*)
+            FROM "{schema}"."tblProduct" p
+            JOIN "{schema}"."tblProductContent" pc ON pc."fldProduct" = p."RecID"
+            JOIN "{schema}"."tblContent" c ON c."RecID" = pc."fldContent"
+            JOIN "{schema}"."tblContentInstance" ci ON ci."fldContent" = c."RecID"
+            JOIN folder_map fm ON fm.folder_id = ci."fldContentFolder"
+            JOIN "{schema}"."tblBasePath" bp ON bp."RecID" = fm.base_path_id
+            WHERE bp."fldBasePath" IS NOT NULL AND bp."fldBasePath" <> ''
+            GROUP BY p."fldProductName", p."fldToken", bp."fldBasePath"
+            ORDER BY p."fldProductName", COUNT(*) DESC"""
+            cur.execute(sql)
+            rows = cur.fetchall()
+        grouped = {}
+        for product_name, token, base_path, count in rows:
+            root = str(base_path or "").strip().rstrip("\\/")
+            category = Path(root.replace("\\", "/")).name if root else ""
+            if not category:
+                continue
+            key = (str(token or "").strip(), str(product_name or "").casefold().strip())
+            grouped.setdefault(key, []).append((category, int(count or 0)))
+        result = {}
+        for key, choices in grouped.items():
+            totals = {}
+            for category, count in choices:
+                totals[category] = totals.get(category, 0) + count
+            ordered = sorted(totals.items(), key=lambda item: (-item[1], item[0].casefold()))
+            result[key] = {"primary": ordered[0][0], "all": [name for name, _ in ordered]}
+        return result, ""
+
+    def get_cms_product_search_tags(self, conn, schema):
+        """Read only genuine CMS keywords; never turn content filenames/types into product tags.
+
+        DAZ's vendor_words often contains filenames such as *.duf. Those describe individual
+        content files, not product-level tags, and can make the catalogue's Tags column huge.
+        Keep the explicitly maintained user_words and auto_words only, filtering file paths
+        and filename-like entries as a further safeguard.
+        """
+        tags_by_product = {}
+        with conn.cursor() as cur:
+            cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name='content'", (schema,))
+            columns = {row[0] for row in cur.fetchall()}
+            if "product_id" not in columns:
+                return tags_by_product
+            word_columns = [name for name in ("auto_words", "user_words") if name in columns]
+            if not word_columns:
+                return tags_by_product
+            selected_words = ", ".join(f'c."{col}"' for col in word_columns)
+            cur.execute(f'SELECT c."product_id", {selected_words} FROM "{schema}"."content" c')
+            for row in cur.fetchall():
+                product_id = str(row[0])
+                bucket = tags_by_product.setdefault(product_id, [])
+                for value in row[1:]:
+                    if not value:
+                        continue
+                    for part in str(value).split(","):
+                        tag = part.strip()
+                        if not tag or re.search(r"\.(?:duf|dsf|dsx|dsa|png|jpe?g|tif?f|exr|obj|fbx|cr2|pz2|pp2)(?:$|[?#])", tag, re.I):
+                            continue
+                        if "/" in tag or "\\" in tag:
+                            continue
+                        if tag.casefold() not in {existing.casefold() for existing in bucket}:
+                            bucket.append(tag)
+        return {key: ", ".join(values[:30]) for key, values in tags_by_product.items() if values}
+
+    @staticmethod
+    def clean_filename_tags(value):
+        """Remove file-name tags accidentally imported earlier, preserving other/manual tags."""
+        kept = []
+        for part in str(value or "").split(","):
+            tag = part.strip()
+            if not tag:
+                continue
+            if re.search(r"\.(?:duf|dsf|dsx|dsa|png|jpe?g|tif?f|exr|obj|fbx|cr2|pz2|pp2)(?:$|[?#])", tag, re.I):
+                continue
+            if "/" in tag or "\\" in tag:
+                continue
+            if tag.casefold() not in {item.casefold() for item in kept}:
+                kept.append(tag)
+        return ", ".join(kept)
+
     def test_cms_connection(self):
         self.save_cms_settings()
         conn = None
@@ -732,7 +934,11 @@ class MainWindow:
                 total = cur.fetchone()[0]
                 cur.execute(f'SELECT COUNT(*) FROM "{schema}"."product" WHERE thumbnail_path IS NOT NULL AND thumbnail_path <> %s', ("",))
                 with_thumb = cur.fetchone()[0]
-            self.cmsSummary.setText(f"Read-only connection successful. {schema}.product contains {total:,} records; {with_thumb:,} have thumbnail paths.")
+            roots = self.get_cms_content_roots(conn, schema)
+            self.cmsSummary.setText(
+                f"Read-only connection successful. {schema}.product contains {total:,} records; "
+                f"{with_thumb:,} have thumbnail paths. Found {len(roots)} content root(s) in DAZ CMS."
+            )
             QMessageBox.information(self.ui, "DAZ CMS connection", self.cmsSummary.text())
         except Exception as exc:
             self.cmsSummary.setText(f"Connection failed: {exc}")
@@ -754,7 +960,8 @@ class MainWindow:
                 return str(candidate.resolve()), "Loaded path exists"
         return raw, "File missing"
 
-    def import_cms_products(self):
+    def import_cms_products(self, update_only=False):
+        """Import all CMS products, or cheaply identify and process only new products."""
         self.save_cms_settings()
         conn = None
         try:
@@ -770,30 +977,62 @@ class MainWindow:
                 missing = sorted(required - available)
                 if missing:
                     raise RuntimeError("The CMS product table is missing expected columns: " + ", ".join(missing))
-                cur.execute(f"SELECT name, store_id, token, artists, description, guid, thumbnail_path FROM \"{schema}\".\"product\" ORDER BY name")
+                cur.execute(f"SELECT id, name, store_id, token, artists, description, guid, thumbnail_path FROM \"{schema}\".\"product\" ORDER BY name")
                 cms_rows = cur.fetchall()
                 # Best-effort mapping of numeric store IDs to names, using only verified table/column names.
                 store_map = {}
                 cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=%s AND table_type='BASE TABLE'", (schema,))
                 table_names = {r[0] for r in cur.fetchall()}
-                for table_name in ("store", "stores", "site", "sites"):
+                for table_name in ("store", "stores", "site", "sites", "tblStore"):
                     if table_name not in table_names:
                         continue
                     cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name=%s", (schema, table_name))
                     cols = {r[0] for r in cur.fetchall()}
-                    id_col = next((c for c in ("id", "store_id", "site_id", "recid") if c in cols), None)
-                    name_col = next((c for c in ("name", "store_name", "site_name", "title") if c in cols), None)
+                    id_col = next((c for c in ("id", "store_id", "site_id", "recid", "RecID", "fldStoreID") if c in cols), None)
+                    name_col = next((c for c in ("name", "store_name", "site_name", "title", "fldStoreName", "fldName", "fldStore") if c in cols), None)
                     if id_col and name_col:
                         cur.execute(f'SELECT "{id_col}", "{name_col}" FROM "{schema}"."{table_name}"')
                         store_map = {str(r[0]): str(r[1]) for r in cur.fetchall() if r[0] is not None and r[1]}
                         if store_map:
                             break
-            roots_text = self.cmsRootsEdit.toPlainText().strip()
-            roots = [Path(x.strip().strip('"')) for x in roots_text.split(";") if x.strip()]
+            cms_total_rows = len(cms_rows)
+            # One-time migration: clear the CMS-generated tags from existing CMS-linked
+            # products. The marker is stored in settings so later updates preserve tags
+            # that the user adds manually. New CMS imports always start with blank tags.
+            if not self.settings.get("cms_personal_tags_reset_v1", False):
+                self.db.execute("UPDATE products SET tags='' WHERE cms_guid IS NOT NULL AND cms_guid<>''")
+                self.settings["cms_personal_tags_reset_v1"] = True
+                SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+            if update_only:
+                # Compare lightweight product identifiers first. Only missing products
+                # proceed through the expensive content-root/category/tag/support scan.
+                local_rows = self.db.rows("SELECT name, store_product_id, cms_guid FROM products")
+                local_guids = {str(row["cms_guid"] or "").strip() for row in local_rows if str(row["cms_guid"] or "").strip()}
+                local_token_names = {
+                    (str(row["name"] or "").casefold().strip(), str(row["store_product_id"] or "").strip())
+                    for row in local_rows if str(row["store_product_id"] or "").strip()
+                }
+                cms_rows = [row for row in cms_rows if
+                    not ((str(row[6] or "").strip() and str(row[6]).strip() in local_guids) or
+                         (str(row[3] or "").strip() and (str(row[1] or "").casefold().strip(), str(row[3]).strip()) in local_token_names))]
+            roots = self.get_cms_content_roots(conn, schema)
+            # Prefer actual CMS content-folder relationships for the main category.
+            base_categories, base_category_note = self.get_cms_product_base_categories(conn, schema)
+            # Product tags are personal user-entered keywords, never imported from DAZ CMS.
+            cms_tags_by_product = {}
+            # Match CMS store names to the user's configured store/prefix list.
+            configured_stores = self.db.rows("SELECT name,prefix FROM stores WHERE prefix<>''")
+            def normalise_store_name(value):
+                return normalise_store_text(value)
+            configured_store_map = {normalise_store_name(row["name"]): row for row in configured_stores}
+            # Keep Runtime/Support metadata as a fallback for unmapped products.
+            support_lookup = self.support_metadata_for_roots(roots)
             imported = skipped = missing_images = no_reference = 0
+            categories_inferred = 0
+            multi_root_products = 0
             report = []
             self.cmsReport.setRowCount(0)
-            for name, store_id, token, artists, description, guid, thumb_path in cms_rows:
+            for cms_product_id, name, store_id, token, artists, description, guid, thumb_path in cms_rows:
                 name = str(name or "").strip()
                 if not name:
                     skipped += 1
@@ -801,23 +1040,108 @@ class MainWindow:
                 resolved_thumb, status = self.resolve_cms_thumbnail(thumb_path, roots)
                 if status == "File missing": missing_images += 1
                 elif status == "No reference": no_reference += 1
-                # Store names are mapped only if the CMS has a simple store table we can verify.
-                store_name = store_map.get(str(store_id), str(store_id if store_id is not None else ""))
+                # Use the base directory as the primary category source. Match on token
+                # and normalized name; only use name-only matching if the token is absent.
+                product_category = base_categories.get((str(token or "").strip(), name.casefold().strip()))
+                if product_category is None and not str(token or "").strip():
+                    candidates = [value for (candidate_token, candidate_name), value in base_categories.items()
+                                  if candidate_name == name.casefold().strip()]
+                    if len(candidates) == 1:
+                        product_category = candidates[0]
+                category = product_category["primary"] if product_category else ""
+                if product_category and len(product_category["all"]) > 1:
+                    multi_root_products += 1
+                if not category:
+                    support_matches = support_lookup.get(name.casefold().strip(), [])
+                    support_categories = {m.get("category", "").strip() for m in support_matches
+                                          if m.get("category", "").strip()}
+                    category = next(iter(support_categories)) if len(support_categories) == 1 else ""
+                cms_tags = cms_tags_by_product.get(str(cms_product_id), "")
+                # Prefer the configured store spelling and prefix when the CMS store name
+                # matches one of the user's entries (case/punctuation insensitive).
+                cms_store_name = store_map.get(str(store_id), str(store_id if store_id is not None else ""))
+                configured_store = configured_store_map.get(normalise_store_name(cms_store_name))
+                if configured_store is None and cms_store_name:
+                    scored = [(store_name_match_score(row["name"], [cms_store_name]), row) for row in configured_stores]
+                    scored = [item for item in scored if item[0] >= 0.82]
+                    if scored:
+                        scored.sort(key=lambda item: item[0], reverse=True)
+                        if len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.06:
+                            configured_store = scored[0][1]
+                store_name = configured_store["name"] if configured_store else cms_store_name
+                store_prefix = str(configured_store["prefix"] or "") if configured_store else ""
+                # The DAZ CMS store_id mapping is inconsistent across versions. The support
+                # file name is often reliable (e.g. DAZ_3D_74271 / Renderosity_89848), so
+                # use the configured prefix matching that file and this product's token.
+                support_matches = support_lookup.get(name.casefold().strip(), [])
+                token_text = str(token or "").strip().casefold()
+                # If the CMS product title does not exactly match the support-file
+                # ProductName, try the ProductToken and filename suffix across support files.
+                if token_text:
+                    all_support = [entry for entries in support_lookup.values() for entry in entries]
+                    token_matches = [entry for entry in all_support if
+                        str(entry.get("product_token", "")).strip().casefold() == token_text or
+                        re.search(r"(?:^|_)" + re.escape(token_text) + r"$", str(entry.get("support_stem", "")).casefold())]
+                    if token_matches:
+                        support_matches = token_matches
+                for support_match in support_matches:
+                    stem = str(support_match.get("support_stem", "")).strip()
+                    # Strip the known product token from the tail where possible, leaving the store-ish portion.
+                    stem_without_token = stem
+                    token_value = str(support_match.get("product_token", "") or token or "").strip()
+                    if token_value and stem_without_token.casefold().endswith(token_value.casefold()):
+                        stem_without_token = stem_without_token[: -len(token_value)].rstrip(" _-.")
+                    candidates = [
+                        support_match.get("store_id", ""), support_match.get("vendor", ""),
+                        stem_without_token, stem, cms_store_name,
+                    ]
+                    scored = [(store_name_match_score(configured["name"], candidates), configured)
+                              for configured in configured_stores]
+                    scored = [item for item in scored if item[0] >= 0.82]
+                    if scored:
+                        scored.sort(key=lambda item: item[0], reverse=True)
+                        # If two stores are similarly plausible, do not guess.
+                        if len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.06:
+                            matched_store = scored[0][1]
+                            if not store_prefix:
+                                store_prefix = str(matched_store["prefix"] or "")
+                            if not configured_store:
+                                store_name = matched_store["name"]
+                                configured_store = matched_store
+                    if store_prefix:
+                        break
                 existing = self.db.rows("SELECT id FROM products WHERE cms_guid=? AND cms_guid IS NOT NULL AND cms_guid<>'' LIMIT 1", (str(guid or ""),)) if guid else []
                 if not existing and token:
                     existing = self.db.rows("SELECT id FROM products WHERE lower(name)=lower(?) AND store_product_id=? LIMIT 1", (name, str(token)))
                 if existing:
                     skipped += 1
+                    # Re-running the CMS import enriches missing metadata, but does not
+                    # overwrite categories, store names, or prefixes already entered by hand.
+                    current = self.db.rows("SELECT category,store,store_prefix,tags FROM products WHERE id=?", (existing[0]["id"],))
+                    if current:
+                        updates = {}
+                        if category and not str(current[0]["category"] or "").strip():
+                            updates["category"] = category
+                            categories_inferred += 1
+                        if store_name and not str(current[0]["store"] or "").strip():
+                            updates["store"] = store_name
+                        if store_prefix and not str(current[0]["store_prefix"] or "").strip():
+                            updates["store_prefix"] = store_prefix
+                        if updates:
+                            assignments = ", ".join(f"{column}=?" for column in updates)
+                            self.db.execute(f"UPDATE products SET {assignments} WHERE id=?", tuple(updates.values()) + (existing[0]["id"],))
                 else:
                     # Import only into the catalogue DB. No SQL writes are sent to the DAZ CMS.
                     self.db.execute("""INSERT INTO products
                         (name, creator, store, store_product_id, store_prefix, category, tags,
                          thumbnail_path, description, cms_guid, cms_store_id, cms_thumbnail_path, thumbnail_status)
                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (name, str(artists or ""), store_name, str(token or ""), "", "", "",
+                        (name, str(artists or ""), store_name, str(token or ""), store_prefix, category, "",
                          resolved_thumb, str(description or ""), str(guid or ""), str(store_id or ""),
                          str(thumb_path or ""), status))
                     imported += 1
+                    if category:
+                        categories_inferred += 1
                 report.append((name, store_name, str(thumb_path or ""), status))
             for record in report:
                 r = self.cmsReport.rowCount(); self.cmsReport.insertRow(r)
@@ -826,27 +1150,23 @@ class MainWindow:
             self.refresh_all()
             self.refresh_stores()
             self.cmsSummary.setText(
-                f"Import complete. CMS rows: {len(cms_rows):,}; added to catalogue: {imported:,}; "
+                f"{'Update complete' if update_only else 'Full import complete'}. CMS products checked: {cms_total_rows:,}; "
+                f"products selected for processing: {len(cms_rows):,}; added to catalogue: {imported:,}; "
                 f"already present/skipped: {skipped:,}; thumbnail files missing: {missing_images:,}; "
-                f"no thumbnail reference: {no_reference:,}. DAZ CMS connection remained read-only."
+                f"no thumbnail reference: {no_reference:,}; categories assigned: {categories_inferred:,}; "
+                f"products spanning multiple content roots: {multi_root_products:,}. "
+                f"DAZ CMS connection remained read-only. "
+                + (f"Note: {base_category_note}. " if base_category_note else "Categories primarily use DAZ CMS base directories. ")
+                + "Products without a linked content root may use unambiguous Runtime/Support metadata as a fallback."
             )
-            QMessageBox.information(self.ui, "CMS import complete", self.cmsSummary.text())
+            QMessageBox.information(self.ui, "CMS catalogue operation complete", self.cmsSummary.text())
         except Exception as exc:
-            self.cmsSummary.setText(f"Import failed: {exc}")
-            QMessageBox.critical(self.ui, "CMS import failed", str(exc))
+            self.cmsSummary.setText(f"{'Update' if update_only else 'Full import'} failed: {exc}")
+            QMessageBox.critical(self.ui, "CMS catalogue operation failed", str(exc))
         finally:
             if conn is not None:
                 try: conn.rollback(); conn.close()
                 except Exception: pass
-
-    def choose_manifest_folder(self):
-        folder = QFileDialog.getExistingDirectory(self.ui, "Select DIM ManifestFiles folder", self.manifestPathEdit.text())
-        if folder: self.manifestPathEdit.setText(folder)
-
-    @staticmethod
-    def manifest_value(root, tag):
-        node = root.find(tag)
-        return node.attrib.get("VALUE", "") if node is not None else ""
 
     @staticmethod
     def xml_values(root):
@@ -882,121 +1202,15 @@ class MainWindow:
                 except (ET.ParseError, OSError): continue
                 product_name = values.get("productname", "").strip()
                 if not product_name: product_name = path.stem
+                install_path = values.get("userinstallpath", "").strip()
                 entry = {"name": product_name, "store_id": values.get("storeid", "").strip(),
-                         "vendor": values.get("vendor", "").strip(), "path": str(path)}
+                         "vendor": values.get("vendor", "").strip(),
+                         "product_token": values.get("producttoken", "").strip(),
+                         "category": self.path_category(install_path), "path": str(path),
+                         "support_stem": path.stem}
                 # Match by normalized product name, and retain multiple matches so ambiguity is visible.
                 found.setdefault(product_name.casefold().strip(), []).append(entry)
         return found
-
-    def scan_manifests(self):
-        folder = Path(self.manifestPathEdit.text().strip().strip('"'))
-        if not folder.is_dir():
-            QMessageBox.warning(self.ui, "Manifest folder", "Please select an existing ManifestFiles folder."); return
-        self.settings["manifest_folder"] = str(folder)
-        try: SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
-        except OSError: pass
-        records = []
-        for path in folder.rglob("*"):
-            if not path.is_file() or path.suffix.lower() not in (".dsx", ".xml"): continue
-            try:
-                root = ET.parse(path).getroot()
-            except (ET.ParseError, OSError): continue
-            name = self.manifest_value(root, "ProductName") or path.stem
-            idx = self.manifest_value(root, "ProductStoreIDX")
-            match = re.match(r"^(.*)-\d+$", idx.strip()) if idx else None
-            group = match.group(1) if match else (idx.strip() or "NAME:" + name.casefold())
-            records.append({"name": name, "idx": idx, "group": group,
-                "install_path": self.manifest_value(root, "UserInstallPath"),
-                "size": self.manifest_value(root, "InstalledSize"),
-                "date": self.manifest_value(root, "UserInstallDate") or self.manifest_value(root, "InstallerDate"),
-                "manifest": str(path), "count": 1})
-        # Inspect Runtime/Support metadata beneath each distinct UserInstallPath. Those DSX files
-        # can supply StoreID and Vendor values absent from DIM's ManifestFiles records.
-        roots = sorted({r["install_path"] for r in records if r["install_path"]})
-        support_lookup = self.support_metadata_for_roots(roots)
-        for rec in records:
-            matches = support_lookup.get(rec["name"].casefold().strip(), [])
-            rec["support_matches"] = matches
-            if matches:
-                # Only auto-apply metadata when matches agree; conflicting matches are left for review.
-                vendors = {m["vendor"] for m in matches if m["vendor"]}
-                store_ids = {m["store_id"] for m in matches if m["store_id"]}
-                rec["vendor"] = next(iter(vendors)) if len(vendors) == 1 else ""
-                rec["support_store_id"] = next(iter(store_ids)) if len(store_ids) == 1 else ""
-                rec["support_ambiguous"] = len(vendors) > 1 or len(store_ids) > 1
-            else:
-                rec["vendor"] = ""; rec["support_store_id"] = ""; rec["support_ambiguous"] = False
-        groups = {}
-        for rec in records:
-            if rec["group"] not in groups:
-                groups[rec["group"]] = rec.copy()
-                groups[rec["group"]]["manifests"] = [rec["manifest"]]
-            else:
-                groups[rec["group"]]["count"] += 1
-                groups[rec["group"]]["manifests"].append(rec["manifest"])
-                # Keep a non-empty product ID and representative name.
-                if not groups[rec["group"]]["idx"] and rec["idx"]: groups[rec["group"]]["idx"] = rec["idx"]
-                for field in ("vendor", "support_store_id"):
-                    if not groups[rec["group"]].get(field) and rec.get(field): groups[rec["group"]][field] = rec[field]
-                groups[rec["group"]]["support_ambiguous"] = groups[rec["group"]].get("support_ambiguous", False) or rec.get("support_ambiguous", False)
-        self.manifest_candidates = sorted(groups.values(), key=lambda x: x["name"].casefold())
-        self.manifestTable.setRowCount(0)
-        for rec in self.manifest_candidates:
-            r = self.manifestTable.rowCount(); self.manifestTable.insertRow(r)
-            check = QTableWidgetItem(); check.setFlags(check.flags() | Qt.ItemFlag.ItemIsUserCheckable); check.setCheckState(Qt.CheckState.Checked)
-            self.manifestTable.setItem(r, 0, check)
-            store_id = rec.get("support_store_id", "")
-            store_match = self.store_match_for_identifier(store_id) or self.store_match_for_identifier(rec["idx"])
-            store_display = store_id + (f" → {store_match['name']}" if store_match else "")
-            category = self.path_category(rec.get("install_path", ""))
-            if rec.get("support_ambiguous"):
-                rec["review_note"] = "Conflicting Runtime/Support metadata"
-            for col, value in enumerate((rec["name"], rec["idx"], rec.get("vendor", ""), store_display, category, rec["count"]), start=1):
-                self.manifestTable.setItem(r, col, QTableWidgetItem(str(value)))
-        with_support = sum(1 for r in self.manifest_candidates if r.get("vendor") or r.get("support_store_id"))
-        self.manifestSummary.setText(f"Found {len(records)} readable manifests; {len(self.manifest_candidates)} candidate product groups; Runtime/Support metadata matched for {with_support}. Product type is inferred from UserInstallPath. Please review before importing.")
-        self.importSelectedButton.setEnabled(bool(self.manifest_candidates))
-
-    def import_selected_manifests(self):
-        selected = []
-        for row, rec in enumerate(self.manifest_candidates):
-            item = self.manifestTable.item(row, 0)
-            if item and item.checkState() == Qt.CheckState.Checked: selected.append(rec)
-        if not selected:
-            QMessageBox.information(self.ui, "Nothing selected", "Tick at least one candidate product to import."); return
-        answer = QMessageBox.question(self.ui, "Confirm import", f"Import {len(selected)} candidate products? Existing products with the same DIM product ID or name will be skipped.")
-        if answer != QMessageBox.StandardButton.Yes: return
-        imported = skipped = 0
-        for rec in selected:
-            name, idx = rec["name"], rec["idx"]
-            support_store_id = rec.get("support_store_id", "")
-            store_match = self.store_match_for_identifier(support_store_id) or self.store_match_for_identifier(idx)
-            store_name = store_match["name"] if store_match else ("DAZ Install Manager" if not support_store_id else "")
-            store_prefix = store_match["prefix"] if store_match else ""
-            vendor = rec.get("vendor", "")
-            category = self.path_category(rec.get("install_path", ""))
-            found = self.db.rows("SELECT id FROM products WHERE name=? OR (store=? AND store_product_id=?) LIMIT 1", (name, store_name, idx))
-            if found:
-                pid = found[0]["id"]; skipped += 1
-                # Fill only empty fields: manifest imports must not overwrite user-maintained metadata.
-                existing = self.db.rows("SELECT creator,store,store_prefix,category FROM products WHERE id=?", (pid,))[0]
-                self.db.execute("UPDATE products SET creator=?,store=?,store_prefix=?,category=? WHERE id=?",
-                    (existing["creator"] or vendor, existing["store"] or store_name, existing["store_prefix"] or store_prefix, existing["category"] or category, pid))
-            else:
-                self.db.execute("INSERT INTO products (name,creator,store,store_product_id,store_prefix,category,tags,description) VALUES (?,?,?,?,?,?,?,?)",
-                    (name, vendor, store_name, idx, store_prefix, category, "", "Imported from DIM manifest; review metadata."))
-                pid = self.db.rows("SELECT id FROM products ORDER BY id DESC LIMIT 1")[0]["id"]
-                imported += 1
-            for manifest_path in rec.get("manifests", [rec["manifest"]]):
-                try:
-                    self.db.execute("INSERT INTO manifest_sources (product_id,manifest_path,product_store_idx,install_path,installed_size,install_date,package_name) VALUES (?,?,?,?,?,?,?)",
-                        (pid, manifest_path, idx, rec["install_path"], rec["size"], rec["date"], name))
-                except Exception:
-                    # A previously imported manifest is deliberately ignored rather than duplicated.
-                    pass
-        self.refresh_all()
-        self.manifestSummary.setText(f"Import finished: {imported} new products; {skipped} existing products skipped. Manifest metadata was retained where supported.")
-        QMessageBox.information(self.ui, "Import complete", f"New products: {imported}\nExisting products skipped: {skipped}")
 
     def add_store_tab(self):
         tab = self.ui.storeTab
@@ -1023,6 +1237,8 @@ class MainWindow:
         self.storesTable.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.storesTable, 1)
         self.saveStoreButton.clicked.connect(self.save_store)
+        self.storeNameEdit.returnPressed.connect(self.save_store)
+        self.storePrefixEdit.returnPressed.connect(self.save_store)
         self.deleteStoreButton.clicked.connect(self.delete_store)
         self.clearStoreButton.clicked.connect(self.clear_store_fields)
         self.storesTable.itemSelectionChanged.connect(self.populate_store_fields)
@@ -1080,14 +1296,19 @@ class MainWindow:
         self.refresh_stores(); self.clear_store_fields()
 
     def store_match_for_identifier(self, identifier):
-        ident = str(identifier or "").strip().casefold()
-        if not ident: return None
-        stores = self.db.rows("SELECT name,prefix FROM stores WHERE prefix<>'' ORDER BY length(prefix) DESC")
-        for store in stores:
-            prefix = str(store["prefix"] or "").strip().casefold()
-            if prefix and (ident.startswith(prefix) or ident.split("-", 1)[0] == prefix):
-                return {"name": store["name"], "prefix": store["prefix"]}
-        return None
+        ident = str(identifier or "").strip()
+        if not ident:
+            return None
+        stores = self.db.rows("SELECT name,prefix FROM stores WHERE prefix<>'' ORDER BY length(name) DESC")
+        scored = [(store_name_match_score(store["name"], [ident]), store) for store in stores]
+        scored = [item for item in scored if item[0] >= 0.82]
+        if not scored:
+            return None
+        scored.sort(key=lambda item: item[0], reverse=True)
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.06:
+            return None
+        store = scored[0][1]
+        return {"name": store["name"], "prefix": store["prefix"]}
 
     def add_view_switches(self):
         # Add per-page Text / Thumbnails toggles and visual grids without altering the existing Designer tables.
@@ -1104,7 +1325,7 @@ class MainWindow:
             stack = QStackedWidget()
             stack.addWidget(table)
             grid = QListWidget(); grid.setViewMode(QListWidget.ViewMode.IconMode); grid.setResizeMode(QListWidget.ResizeMode.Adjust)
-            grid.setMovement(QListWidget.Movement.Static); grid.setIconSize(__import__('PySide6.QtCore', fromlist=['QSize']).QSize(120, 120)); grid.setGridSize(__import__('PySide6.QtCore', fromlist=['QSize']).QSize(170, 175))
+            grid.setMovement(QListWidget.Movement.Static); grid.setIconSize(QSize(120, 120)); grid.setGridSize(QSize(170, 175))
             stack.addWidget(grid)
             bar = QWidget(); barlay = QHBoxLayout(bar); barlay.setContentsMargins(0,0,0,0)
             label = QLabel("Results view:"); mode = QComboBox(); mode.addItems(["Text", "Thumbnails"])
@@ -1112,7 +1333,9 @@ class MainWindow:
             barlay.addWidget(label); barlay.addWidget(mode); barlay.addStretch(1)
             layout.insertWidget(index, bar); layout.insertWidget(index+1, stack, 1)
             self.view_stacks[key] = (stack, grid, mode)
-        self.ui.productsTable.doubleClicked.connect(lambda *_: self.edit_product_from_table(self.ui.productsTable))
+        # Table double-click handlers are installed in __init__; thumbnail grids are wired below.
+        for key, (_, grid, _) in self.view_stacks.items():
+            grid.itemDoubleClicked.connect(lambda item, k=key: self.edit_product_by_id(item.data(Qt.ItemDataRole.UserRole)))
 
     def display_results(self, key, rows):
         table_name = {"catalogue":"productsTable", "advanced":"advancedResultsTable", "browse":"browseResultsTable"}.get(key)
@@ -1133,7 +1356,11 @@ class MainWindow:
     def edit_product_by_id(self, pid):
         if pid is None: return
         dialog = ProductDialog(self.db, self.ui, int(pid))
+        dialog.main_window = self
         dialog.ui.main_controller = self
+        # Populate again now that the controller is available, so legacy numeric
+        # store IDs are resolved to their display names in the product form.
+        dialog.populate()
         if dialog.exec() == QDialog.DialogCode.Accepted: self.refresh_all()
 
     def selected_id(self, table):
@@ -1158,16 +1385,34 @@ class MainWindow:
     def edit_product(self, *_):
         self.edit_product_from_table(self.ui.productsTable)
 
-    def edit_product_from_table(self, table):
-        pid = self.selected_id(table)
-        if pid is None:
-            QMessageBox.information(self.ui, "Select a product", "Select a product row first.")
+    def edit_product_row(self, table, row):
+        """Open the product from the row that emitted a double-click signal."""
+        id_item = table.item(row, 0) if row >= 0 else None
+        if id_item is None:
+            self.ui.statusLabel.setText("Could not open product: this row has no catalogue ID.")
             return
-        dialog = ProductDialog(self.db, self.ui, pid)
-        dialog.ui.main_controller = self
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.refresh_all()
-            self.ui.statusLabel.setText("Product updated.")
+        try:
+            pid = int(id_item.text())
+        except (TypeError, ValueError):
+            self.ui.statusLabel.setText("Could not open product: the catalogue ID is invalid.")
+            return
+        self.edit_product_by_id(pid)
+
+    def edit_product_from_table(self, table):
+        # Resolve the ID from the current index first; Qt's currentRow can lag the
+        # double-clicked index in some table/view configurations.
+        index = table.currentIndex()
+        pid = None
+        if index.isValid():
+            id_item = table.item(index.row(), 0)
+            if id_item is not None:
+                try:
+                    pid = int(id_item.text())
+                except (TypeError, ValueError):
+                    pid = None
+        if pid is None:
+            pid = self.selected_id(table)
+        self.edit_product_by_id(pid)
 
     def delete_product(self):
         pid = self.selected_id(self.ui.productsTable)
