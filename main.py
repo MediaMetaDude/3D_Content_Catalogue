@@ -537,7 +537,7 @@ class ProductDetailsDialog(QDialog):
             ("Type", product["category"]),
             ("Tags", product["tags"]),
         ]
-        self.metadata.setPlainText("\\n".join(
+        self.metadata.setPlainText("\n".join(
             f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
         ))
         self.description.setPlainText(str(product["description"] or "—"))
@@ -545,7 +545,7 @@ class ProductDetailsDialog(QDialog):
             "SELECT path FROM archives WHERE product_id=? ORDER BY path", (self.product_id,)
         )
         self.archives.setPlainText(
-            "\\n".join(str(row["path"]) for row in archives)
+            "\n".join(str(row["path"]) for row in archives)
             if archives else "No package archives recorded."
         )
 
@@ -555,10 +555,10 @@ class ProductDetailsDialog(QDialog):
             self.name_label.text(),
             self.subtitle_label.text(),
             self.metadata.toPlainText(),
-            "Description / Notes:\\n" + self.description.toPlainText(),
-            "Package Archives:\\n" + self.archives.toPlainText(),
+            "Description / Notes:\n" + self.description.toPlainText(),
+            "Package Archives:\n" + self.archives.toPlainText(),
         ]
-        QApplication.clipboard().setText("\\n\\n".join(part for part in parts if part))
+        QApplication.clipboard().setText("\n\n".join(part for part in parts if part))
 
     def edit_product(self):
         self.controller.edit_product_by_id(self.product_id)
@@ -1865,7 +1865,7 @@ class MainWindow:
             ("Type", product["category"]),
             ("Tags", product["tags"]),
         ]
-        self.productDetailsMeta.setText("\\n".join(
+        self.productDetailsMeta.setText("\n".join(
             f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
         ))
         self.productDetailsPageButton.setEnabled(True)
