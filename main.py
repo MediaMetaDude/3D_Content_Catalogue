@@ -14,9 +14,35 @@ from PySide6.QtWidgets import (
     QMessageBox, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QAbstractItemView as ItemView,
-    QSplitter, QScrollArea, QFrame, QTextEdit,
+    QSplitter, QScrollArea, QFrame, QTextEdit, QSizePolicy,
 )
 
+
+
+class AspectPixmapLabel(QLabel):
+    """Display a source image scaled to the label while preserving its aspect ratio."""
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self._source_pixmap = QPixmap()
+
+    def set_source_pixmap(self, pixmap):
+        self._source_pixmap = QPixmap(pixmap) if pixmap and not pixmap.isNull() else QPixmap()
+        self._rescale_pixmap()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._rescale_pixmap()
+
+    def _rescale_pixmap(self):
+        if self._source_pixmap.isNull() or self.width() < 1 or self.height() < 1:
+            return
+        scaled = self._source_pixmap.scaled(
+            self.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        super().setPixmap(scaled)
 
 
 class SortableTableWidgetItem(QTableWidgetItem):
@@ -1928,8 +1954,8 @@ class MainWindow:
         panel.setObjectName("productDetailsPanel")
         panel.setMinimumWidth(270)
         panel_layout = QVBoxLayout(panel)
-        panel_layout.setContentsMargins(14, 14, 14, 14)
-        panel_layout.setSpacing(12)
+        panel_layout.setContentsMargins(10, 10, 10, 10)
+        panel_layout.setSpacing(6)
 
         self.productDetailsTitle = QLabel("Product Details", panel)
         self.productDetailsTitle.setObjectName("productDetailsTitle")
@@ -1949,22 +1975,22 @@ class MainWindow:
         self.productDetailsContent = QWidget(self.productDetailsScroll)
         content_layout = QVBoxLayout(self.productDetailsContent)
         content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(12)
+        content_layout.setSpacing(4)
 
-        self.productDetailsImage = QLabel("No thumbnail available", self.productDetailsContent)
+        self.productDetailsImage = AspectPixmapLabel("No thumbnail available", self.productDetailsContent)
         self.productDetailsImage.setObjectName("productDetailsImage")
         self.productDetailsImage.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.productDetailsImage.setMinimumHeight(320)
-        self.productDetailsImage.setMaximumHeight(460)
+        self.productDetailsImage.setMinimumHeight(220)
+        self.productDetailsImage.setMaximumHeight(620)
+        self.productDetailsImage.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.productDetailsImage.setWordWrap(True)
-        content_layout.addWidget(self.productDetailsImage)
+        content_layout.addWidget(self.productDetailsImage, 1)
 
         self.productDetailsMeta = QLabel("Select a product to see its key information.", self.productDetailsContent)
         self.productDetailsMeta.setObjectName("productDetailsMeta")
         self.productDetailsMeta.setWordWrap(True)
         self.productDetailsMeta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         content_layout.addWidget(self.productDetailsMeta)
-        content_layout.addStretch(1)
 
         self.productDetailsScroll.setWidget(self.productDetailsContent)
         panel_layout.addWidget(self.productDetailsScroll, 1)
@@ -2034,14 +2060,11 @@ class MainWindow:
         image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
-            self.productDetailsImage.setPixmap(QPixmap())
+            self.productDetailsImage.set_source_pixmap(QPixmap())
             self.productDetailsImage.setText("No thumbnail available")
         else:
             self.productDetailsImage.setText("")
-            self.productDetailsImage.setPixmap(pixmap.scaled(
-                420, 440, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation
-            ))
+            self.productDetailsImage.set_source_pixmap(pixmap)
 
         fields = [
             ("Creator", creator),
