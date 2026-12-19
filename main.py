@@ -492,7 +492,10 @@ class ProductDetailsDialog(QDialog):
         self.metadata.setReadOnly(True)
         self.metadata.setAcceptRichText(False)
         self.metadata.setMinimumHeight(130)
-        self.metadata.setMaximumHeight(190)
+        # Allow long tags / metadata to take the space they need. The containing
+        # scroll area can scroll instead of clipping the bottom of the text.
+        self.metadata.setMaximumHeight(16777215)
+        self.metadata.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self.metadata.setPlaceholderText("Product information")
         body.addWidget(self.metadata)
 
@@ -1998,6 +2001,7 @@ class MainWindow:
         self.productDetailsMeta = QLabel("Select a product to see its key information.", self.productDetailsContent)
         self.productDetailsMeta.setObjectName("productDetailsMeta")
         self.productDetailsMeta.setWordWrap(True)
+        self.productDetailsMeta.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.productDetailsMeta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         content_layout.addWidget(self.productDetailsMeta)
 
