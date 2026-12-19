@@ -525,9 +525,6 @@ class ProductDetailsDialog(QDialog):
         self.copy_button.clicked.connect(self.copy_all_details)
         buttons.addWidget(self.copy_button)
         buttons.addStretch(1)
-        self.edit_button = QPushButton("Edit Product…")
-        self.edit_button.clicked.connect(self.edit_product)
-        buttons.addWidget(self.edit_button)
         close_button = QPushButton("Close")
         close_button.clicked.connect(self.accept)
         buttons.addWidget(close_button)
@@ -538,7 +535,6 @@ class ProductDetailsDialog(QDialog):
         rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
         if not rows:
             self.name_label.setText("Product not found")
-            self.edit_button.setEnabled(False)
             return
         product = rows[0]
         name = str(product["name"] or "Unnamed product")
@@ -587,11 +583,6 @@ class ProductDetailsDialog(QDialog):
             "Package Archives:\n" + self.archives.toPlainText(),
         ]
         QApplication.clipboard().setText("\n\n".join(part for part in parts if part))
-
-    def edit_product(self):
-        self.controller.edit_product_by_id(self.product_id)
-        self.refresh_details()
-
 
 class MainWindow:
     HEADERS = ["ID", "Product", "Creator", "Store", "Product ID", "Type", "Tags", "Archives"]
