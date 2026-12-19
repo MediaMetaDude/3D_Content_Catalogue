@@ -64,3 +64,11 @@ QLabel#productDetailsSectionHeading {
 QLabel#productDetailsMeta, QLabel#productDetailsDescription,
 QLabel#productDetailsArchives { background: transparent; }
 QPushButton#productDetailsToggleButton { padding: 6px 10px; }
+
+/* Product information page */
+QLabel#productPageImage {
+    background: #252f31; color: #9cadaa;
+    border: 1px solid #465759; border-radius: 10px; padding: 10px;
+}
+QWidget#productDetailsPanel { padding: 2px; }
+QLabel#productDetailsMeta { line-height: 1.35; }
