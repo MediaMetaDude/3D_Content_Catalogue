@@ -23,7 +23,7 @@
    <item>
     <widget class="QLabel" name="dialogHeading">
      <property name="styleSheet">
-      <string>font-size: 18px; font-weight: 600; color: #294b4b;</string>
+      <string>font-size: 18px; font-weight: 600;</string>
      </property>
      <property name="text">
       <string>Product details</string>

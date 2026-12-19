@@ -36,7 +36,7 @@
     <item>
      <widget class="QLabel" name="headingLabel">
       <property name="styleSheet">
-       <string>font-size: 22px; font-weight: 600; color: #294b4b;</string>
+       <string>font-size: 22px; font-weight: 600;</string>
       </property>
       <property name="text">
        <string>3D Content Catalogue</string>
