@@ -53,3 +53,14 @@ QListWidget::item:selected { background: #365e5b; color: #ffffff; }
 QWidget#productDetailsPanel { background: #293335; border: 1px solid #3c4a4b; border-radius: 10px; }
 QLabel#productDetailsTitle { color: #a8d7cd; font-size: 16px; font-weight: 600; }
 QLabel#productDetailsHint { color: #9cadaa; }
+
+QLabel#productDetailsImage {
+    background: #252f31; color: #9cadaa;
+    border: 1px dashed #465759; border-radius: 8px; padding: 6px;
+}
+QLabel#productDetailsSectionHeading {
+    color: #a8d7cd; font-weight: 600; padding-top: 5px;
+}
+QLabel#productDetailsMeta, QLabel#productDetailsDescription,
+QLabel#productDetailsArchives { background: transparent; }
+QPushButton#productDetailsToggleButton { padding: 6px 10px; }
