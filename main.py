@@ -1570,7 +1570,10 @@ class MainWindow:
         intro = QLabel(
             "Choose the root folder containing your installer archives. The scanner matches DAZ-style names "
             "using store prefix, product number (ignoring leading zeros), and product name. It records paths only; "
-            "it does not move, rename, extract, or install files."
+            "it does not move, rename, extract, or install files.\n\n"
+            "Product preview images are detected when their filename matches the installer archive filename "
+            "(the same name before the extension, for example .zip, .rar or .7z). For best results, keep each "
+            "image named the same as its matching installer."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
