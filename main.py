@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QAbstractItemView as ItemView,
+    QSplitter, QScrollArea, QFrame,
 )
 
 
@@ -462,7 +463,9 @@ class MainWindow:
         self.add_cms_import_tab()
         self.add_store_tab()
         self.add_installer_tab()
+        self.setup_product_details_panel()
         self.add_view_switches()
+        self.ui.productsTable.itemSelectionChanged.connect(self.update_product_details_from_table)
         self.ui.backendCombo.currentIndexChanged.connect(self.backend_changed)
         self.fill_settings()
         self.refresh_all()
@@ -1564,6 +1567,184 @@ class MainWindow:
         self.refresh_all()
         QMessageBox.information(self.ui, "Installer scan complete", self.installerSummary.text())
 
+    def setup_product_details_panel(self):
+        """Add a persistent, resizable product-details panel beside the catalogue."""
+        self.catalogueSplitter = QSplitter(Qt.Orientation.Horizontal, self.ui.catalogueTab)
+        self.catalogueSplitter.setObjectName("catalogueDetailsSplitter")
+        self.catalogueSplitter.setChildrenCollapsible(False)
+
+        # Move the existing catalogue layout contents into the left splitter pane,
+        # preserving the Designer-created toolbar, results and action buttons.
+        old_layout = self.ui.catalogueTab.layout()
+        left = QWidget(self.ui.catalogueTab)
+        left.setObjectName("catalogueBrowserPane")
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 6, 0)
+        while old_layout.count():
+            item = old_layout.takeAt(0)
+            if item.widget() is not None:
+                widget = item.widget()
+                widget.setParent(left)
+                left_layout.addWidget(widget)
+            elif item.layout() is not None:
+                left_layout.addLayout(item.layout())
+            else:
+                left_layout.addItem(item)
+
+        self.catalogueSplitter.addWidget(left)
+
+        panel = QFrame(self.catalogueSplitter)
+        panel.setObjectName("productDetailsPanel")
+        panel.setMinimumWidth(230)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(12, 12, 12, 12)
+        panel_layout.setSpacing(8)
+
+        self.productDetailsTitle = QLabel("Product Details", panel)
+        self.productDetailsTitle.setObjectName("productDetailsTitle")
+        self.productDetailsTitle.setWordWrap(True)
+        panel_layout.addWidget(self.productDetailsTitle)
+
+        self.productDetailsHint = QLabel("Select a product to view its details.", panel)
+        self.productDetailsHint.setObjectName("productDetailsHint")
+        self.productDetailsHint.setWordWrap(True)
+        panel_layout.addWidget(self.productDetailsHint)
+
+        self.productDetailsScroll = QScrollArea(panel)
+        self.productDetailsScroll.setWidgetResizable(True)
+        self.productDetailsScroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.productDetailsContent = QWidget(self.productDetailsScroll)
+        content_layout = QVBoxLayout(self.productDetailsContent)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(8)
+
+        self.productDetailsImage = QLabel("No thumbnail available", self.productDetailsContent)
+        self.productDetailsImage.setObjectName("productDetailsImage")
+        self.productDetailsImage.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.productDetailsImage.setMinimumHeight(150)
+        self.productDetailsImage.setMaximumHeight(230)
+        self.productDetailsImage.setWordWrap(True)
+        content_layout.addWidget(self.productDetailsImage)
+
+        self.productDetailsMeta = QLabel("", self.productDetailsContent)
+        self.productDetailsMeta.setObjectName("productDetailsMeta")
+        self.productDetailsMeta.setWordWrap(True)
+        content_layout.addWidget(self.productDetailsMeta)
+
+        description_heading = QLabel("Description / Notes", self.productDetailsContent)
+        description_heading.setObjectName("productDetailsSectionHeading")
+        content_layout.addWidget(description_heading)
+        self.productDetailsDescription = QLabel("—", self.productDetailsContent)
+        self.productDetailsDescription.setWordWrap(True)
+        self.productDetailsDescription.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        content_layout.addWidget(self.productDetailsDescription)
+
+        archives_heading = QLabel("Package Archives", self.productDetailsContent)
+        archives_heading.setObjectName("productDetailsSectionHeading")
+        content_layout.addWidget(archives_heading)
+        self.productDetailsArchives = QLabel("—", self.productDetailsContent)
+        self.productDetailsArchives.setWordWrap(True)
+        self.productDetailsArchives.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        content_layout.addWidget(self.productDetailsArchives)
+        content_layout.addStretch(1)
+
+        self.productDetailsScroll.setWidget(self.productDetailsContent)
+        panel_layout.addWidget(self.productDetailsScroll, 1)
+
+        self.productDetailsEditButton = QPushButton("Edit Product…", panel)
+        self.productDetailsEditButton.setEnabled(False)
+        self.productDetailsEditButton.clicked.connect(self.edit_product_from_details)
+        panel_layout.addWidget(self.productDetailsEditButton)
+        self.catalogueSplitter.addWidget(panel)
+        self.catalogueSplitter.setStretchFactor(0, 3)
+        self.catalogueSplitter.setStretchFactor(1, 2)
+        self.catalogueSplitter.setSizes([700, 320])
+        old_layout.addWidget(self.catalogueSplitter)
+
+        # Keep the toggle in the visible catalogue toolbar, so the panel can be
+        # reopened after it has been hidden.
+        toolbar = self.ui.catalogueTab.findChild(QHBoxLayout, "catalogueToolbar")
+        if toolbar is not None:
+            self.productDetailsToggleButton = QPushButton("Hide Details", self.ui.catalogueTab)
+            self.productDetailsToggleButton.setObjectName("productDetailsToggleButton")
+            self.productDetailsToggleButton.setToolTip("Show or hide the Product Details panel")
+            self.productDetailsToggleButton.clicked.connect(self.toggle_product_details_panel)
+            toolbar.addWidget(self.productDetailsToggleButton)
+
+        self.current_details_product_id = None
+
+    def toggle_product_details_panel(self):
+        panel = self.catalogueSplitter.widget(1)
+        visible = not panel.isVisible()
+        panel.setVisible(visible)
+        if hasattr(self, "productDetailsToggleButton"):
+            self.productDetailsToggleButton.setText("Hide Details" if visible else "Show Details")
+
+    def update_product_details_from_table(self):
+        row = self.ui.productsTable.currentRow()
+        if row < 0:
+            return
+        item = self.ui.productsTable.item(row, 0)
+        if item is not None:
+            self.show_product_details(item.text())
+
+    def show_product_details_from_grid(self, item):
+        if item is not None:
+            self.show_product_details(item.data(Qt.ItemDataRole.UserRole))
+
+    def show_product_details(self, product_id):
+        if product_id is None:
+            return
+        try:
+            pid = int(product_id)
+        except (TypeError, ValueError):
+            return
+        rows = self.db.rows("SELECT * FROM products WHERE id=?", (pid,))
+        if not rows:
+            return
+        product = rows[0]
+        self.current_details_product_id = pid
+        name = str(product["name"] or "Unnamed product")
+        self.productDetailsTitle.setText(name)
+        self.productDetailsHint.setText(
+            f"{self.display_store_name(product['store']) or 'Unknown store'}"
+            + (f" · {product['creator']}" if product["creator"] else "")
+        )
+
+        image_path = str(product["thumbnail_path"] or "").strip()
+        pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
+        if pixmap.isNull():
+            self.productDetailsImage.setPixmap(QPixmap())
+            self.productDetailsImage.setText("No thumbnail available")
+        else:
+            self.productDetailsImage.setText("")
+            self.productDetailsImage.setPixmap(
+                pixmap.scaled(280, 220, Qt.AspectRatioMode.KeepAspectRatio,
+                              Qt.TransformationMode.SmoothTransformation)
+            )
+
+        fields = [
+            ("Creator", product["creator"]),
+            ("Store", self.display_store_name(product["store"])),
+            ("Product ID", product["store_product_id"]),
+            ("Store prefix", product["store_prefix"]),
+            ("Type", product["category"]),
+            ("Tags", product["tags"]),
+        ]
+        self.productDetailsMeta.setText("\\n".join(
+            f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
+        ))
+        self.productDetailsDescription.setText(str(product["description"] or "—"))
+        archives = self.db.rows("SELECT path FROM archives WHERE product_id=? ORDER BY path", (pid,))
+        self.productDetailsArchives.setText(
+            "\\n".join(str(row["path"]) for row in archives) if archives else "No package archives recorded."
+        )
+        self.productDetailsEditButton.setEnabled(True)
+
+    def edit_product_from_details(self):
+        if self.current_details_product_id is not None:
+            self.edit_product_by_id(self.current_details_product_id)
+
     def add_view_switches(self):
         # Add per-page Text / Thumbnails toggles and visual grids without altering the existing Designer tables.
         self.view_stacks = {}
@@ -1590,6 +1771,9 @@ class MainWindow:
         # Table double-click handlers are installed in __init__; thumbnail grids are wired below.
         for key, (_, grid, _) in self.view_stacks.items():
             grid.itemDoubleClicked.connect(lambda item, k=key: self.edit_product_by_id(item.data(Qt.ItemDataRole.UserRole)))
+        catalogue_view = self.view_stacks.get("catalogue")
+        if catalogue_view:
+            catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
 
     @staticmethod
     def rounded_thumbnail(path, size=120, radius=12):
