@@ -2117,6 +2117,7 @@ class MainWindow:
     def add_view_switches(self):
         # Add per-page Text / Thumbnails toggles and visual grids without altering the existing Designer tables.
         self.view_stacks = {}
+        self.result_rows = {}
         for key, tab, table_name in (("catalogue", self.ui.catalogueTab, "productsTable"),
                                      ("advanced", self.ui.advancedSearchTab, "advancedResultsTable"),
                                      ("browse", self.ui.browseTab, "browseResultsTable")):
@@ -2134,6 +2135,9 @@ class MainWindow:
             bar = QWidget(); barlay = QHBoxLayout(bar); barlay.setContentsMargins(0,0,0,0)
             label = QLabel("Results view:"); mode = QComboBox(); mode.addItems(["Text", "Thumbnails"])
             mode.currentIndexChanged.connect(stack.setCurrentIndex)
+            mode.currentIndexChanged.connect(
+                lambda index, k=key: self.populate_thumbnail_grid(k) if index == 1 else None
+            )
             barlay.addWidget(label); barlay.addWidget(mode); barlay.addStretch(1)
             layout.insertWidget(index, bar); layout.insertWidget(index+1, stack, 1)
             self.view_stacks[key] = (stack, grid, mode)
@@ -2163,21 +2167,39 @@ class MainWindow:
 
     def display_results(self, key, rows):
         table_name = {"catalogue":"productsTable", "advanced":"advancedResultsTable", "browse":"browseResultsTable"}.get(key)
-        if table_name: self.fill_table(getattr(self.ui, table_name), rows)
+        if table_name:
+            self.fill_table(getattr(self.ui, table_name), rows)
         if key in self.view_stacks:
-            grid = self.view_stacks[key][1]; grid.clear()
-            from PySide6.QtGui import QIcon, QPixmap
-            for row in rows:
-                item = QListWidgetItem(str(row["name"]))
-                thumb = ""
-                try: thumb = row["thumbnail_path"] or ""
-                except Exception: pass
-                if thumb and Path(thumb).is_file():
-                    pixmap = self.rounded_thumbnail(thumb)
-                    if not pixmap.isNull(): item.setIcon(QIcon(pixmap))
-                else: item.setText("🖼\n" + str(row["name"]))
-                item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
-                grid.addItem(item)
+            # Keep the result set, but don't load/scale every product image during
+            # startup when the user is viewing the text table. Large catalogues
+            # were eagerly decoding thousands of thumbnails even when hidden.
+            self.result_rows[key] = list(rows)
+            stack, grid, _mode = self.view_stacks[key]
+            if stack.currentIndex() == 1:
+                self.populate_thumbnail_grid(key)
+
+    def populate_thumbnail_grid(self, key):
+        if key not in self.view_stacks:
+            return
+        grid = self.view_stacks[key][1]
+        rows = self.result_rows.get(key, [])
+        grid.clear()
+        from PySide6.QtGui import QIcon
+        for row in rows:
+            item = QListWidgetItem(str(row["name"]))
+            thumb = ""
+            try:
+                thumb = row["thumbnail_path"] or ""
+            except Exception:
+                pass
+            if thumb and Path(thumb).is_file():
+                pixmap = self.rounded_thumbnail(thumb)
+                if not pixmap.isNull():
+                    item.setIcon(QIcon(pixmap))
+            else:
+                item.setText("🖼\\n" + str(row["name"]))
+            item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
+            grid.addItem(item)
 
     def edit_product_by_id(self, pid):
         if pid is None: return
