@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QAbstractItemView as ItemView,
-    QSplitter, QScrollArea, QFrame,
+    QSplitter, QScrollArea, QFrame, QTextEdit,
 )
 
 
@@ -419,6 +419,152 @@ class ProductDialog(QDialog):
         return False
 
 
+class ProductDetailsDialog(QDialog):
+    """Readable, copy-friendly product information page."""
+    def __init__(self, controller, product_id, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+        self.product_id = int(product_id)
+        self.setWindowTitle("Product Details")
+        self.resize(820, 760)
+        self.setMinimumSize(620, 520)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 18, 18, 18)
+        root.setSpacing(12)
+
+        self.name_label = QLabel()
+        self.name_label.setWordWrap(True)
+        self.name_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.name_label.setStyleSheet("font-size: 20px; font-weight: 600;")
+        root.addWidget(self.name_label)
+
+        self.subtitle_label = QLabel()
+        self.subtitle_label.setWordWrap(True)
+        self.subtitle_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        root.addWidget(self.subtitle_label)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        body = QVBoxLayout(content)
+        body.setContentsMargins(4, 4, 4, 4)
+        body.setSpacing(12)
+
+        self.image_label = QLabel("No thumbnail available")
+        self.image_label.setObjectName("productPageImage")
+        self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_label.setMinimumHeight(220)
+        self.image_label.setMaximumHeight(380)
+        self.image_label.setWordWrap(True)
+        body.addWidget(self.image_label)
+
+        self.metadata = QTextEdit()
+        self.metadata.setReadOnly(True)
+        self.metadata.setAcceptRichText(False)
+        self.metadata.setMinimumHeight(130)
+        self.metadata.setMaximumHeight(190)
+        self.metadata.setPlaceholderText("Product information")
+        body.addWidget(self.metadata)
+
+        desc_heading = QLabel("Description / Notes")
+        desc_heading.setObjectName("productDetailsSectionHeading")
+        body.addWidget(desc_heading)
+        self.description = QTextEdit()
+        self.description.setReadOnly(True)
+        self.description.setAcceptRichText(False)
+        self.description.setMinimumHeight(100)
+        body.addWidget(self.description)
+
+        archives_heading = QLabel("Package Archives")
+        archives_heading.setObjectName("productDetailsSectionHeading")
+        body.addWidget(archives_heading)
+        self.archives = QTextEdit()
+        self.archives.setReadOnly(True)
+        self.archives.setAcceptRichText(False)
+        self.archives.setMinimumHeight(80)
+        body.addWidget(self.archives)
+
+        scroll.setWidget(content)
+        root.addWidget(scroll, 1)
+
+        buttons = QHBoxLayout()
+        self.copy_button = QPushButton("Copy All Details")
+        self.copy_button.clicked.connect(self.copy_all_details)
+        buttons.addWidget(self.copy_button)
+        buttons.addStretch(1)
+        self.edit_button = QPushButton("Edit Product…")
+        self.edit_button.clicked.connect(self.edit_product)
+        buttons.addWidget(self.edit_button)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.accept)
+        buttons.addWidget(close_button)
+        root.addLayout(buttons)
+        self.refresh_details()
+
+    def refresh_details(self):
+        rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
+        if not rows:
+            self.name_label.setText("Product not found")
+            self.edit_button.setEnabled(False)
+            return
+        product = rows[0]
+        name = str(product["name"] or "Unnamed product")
+        store = self.controller.display_store_name(product["store"]) or "Unknown store"
+        creator = str(product["creator"] or "").strip()
+        self.setWindowTitle(name + " — Product Details")
+        self.name_label.setText(name)
+        self.subtitle_label.setText(store + (f"  ·  {creator}" if creator else ""))
+
+        image_path = str(product["thumbnail_path"] or "").strip()
+        pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
+        if pixmap.isNull():
+            self.image_label.setPixmap(QPixmap())
+            self.image_label.setText("No thumbnail available")
+        else:
+            self.image_label.setText("")
+            self.image_label.setPixmap(pixmap.scaled(
+                440, 360, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            ))
+
+        fields = [
+            ("Creator", creator),
+            ("Store", store),
+            ("Product ID", product["store_product_id"]),
+            ("Store prefix", product["store_prefix"]),
+            ("Type", product["category"]),
+            ("Tags", product["tags"]),
+        ]
+        self.metadata.setPlainText("\\n".join(
+            f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
+        ))
+        self.description.setPlainText(str(product["description"] or "—"))
+        archives = self.controller.db.rows(
+            "SELECT path FROM archives WHERE product_id=? ORDER BY path", (self.product_id,)
+        )
+        self.archives.setPlainText(
+            "\\n".join(str(row["path"]) for row in archives)
+            if archives else "No package archives recorded."
+        )
+
+    def copy_all_details(self):
+        from PySide6.QtWidgets import QApplication
+        parts = [
+            self.name_label.text(),
+            self.subtitle_label.text(),
+            self.metadata.toPlainText(),
+            "Description / Notes:\\n" + self.description.toPlainText(),
+            "Package Archives:\\n" + self.archives.toPlainText(),
+        ]
+        QApplication.clipboard().setText("\\n\\n".join(part for part in parts if part))
+
+    def edit_product(self):
+        self.controller.edit_product_by_id(self.product_id)
+        self.refresh_details()
+
+
 class MainWindow:
     HEADERS = ["ID", "Product", "Creator", "Store", "Product ID", "Type", "Tags", "Archives"]
 
@@ -444,11 +590,11 @@ class MainWindow:
         # Use the row-based cellDoubleClicked signal so opening a product does
         # not depend on currentIndex/currentRow being updated in time.
         self.ui.productsTable.cellDoubleClicked.connect(
-            lambda row, column: self.edit_product_row(self.ui.productsTable, row))
+            lambda row, column: self.show_product_page_from_table(self.ui.productsTable, row))
         self.ui.advancedResultsTable.cellDoubleClicked.connect(
-            lambda row, column: self.edit_product_row(self.ui.advancedResultsTable, row))
+            lambda row, column: self.show_product_page_from_table(self.ui.advancedResultsTable, row))
         self.ui.browseResultsTable.cellDoubleClicked.connect(
-            lambda row, column: self.edit_product_row(self.ui.browseResultsTable, row))
+            lambda row, column: self.show_product_page_from_table(self.ui.browseResultsTable, row))
         self.ui.advancedSearchButton.clicked.connect(self.advanced_search)
         self.ui.advancedClearButton.clicked.connect(self.clear_advanced)
         # Enter in any Advanced Search field runs the same search as the Search button.
@@ -1568,18 +1714,16 @@ class MainWindow:
         QMessageBox.information(self.ui, "Installer scan complete", self.installerSummary.text())
 
     def setup_product_details_panel(self):
-        """Add a persistent, resizable product-details panel beside the catalogue."""
+        """Add a compact, resizable quick-summary panel beside the catalogue."""
         self.catalogueSplitter = QSplitter(Qt.Orientation.Horizontal, self.ui.catalogueTab)
         self.catalogueSplitter.setObjectName("catalogueDetailsSplitter")
         self.catalogueSplitter.setChildrenCollapsible(False)
 
-        # Move the existing catalogue layout contents into the left splitter pane,
-        # preserving the Designer-created toolbar, results and action buttons.
         old_layout = self.ui.catalogueTab.layout()
         left = QWidget(self.ui.catalogueTab)
         left.setObjectName("catalogueBrowserPane")
         left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 6, 0)
+        left_layout.setContentsMargins(0, 0, 8, 0)
         while old_layout.count():
             item = old_layout.takeAt(0)
             if item.widget() is not None:
@@ -1594,22 +1738,23 @@ class MainWindow:
                 left_layout.addItem(item)
 
         self.catalogueSplitter.addWidget(left)
-
         panel = QFrame(self.catalogueSplitter)
         panel.setObjectName("productDetailsPanel")
-        panel.setMinimumWidth(230)
+        panel.setMinimumWidth(270)
         panel_layout = QVBoxLayout(panel)
-        panel_layout.setContentsMargins(12, 12, 12, 12)
-        panel_layout.setSpacing(8)
+        panel_layout.setContentsMargins(14, 14, 14, 14)
+        panel_layout.setSpacing(12)
 
         self.productDetailsTitle = QLabel("Product Details", panel)
         self.productDetailsTitle.setObjectName("productDetailsTitle")
         self.productDetailsTitle.setWordWrap(True)
+        self.productDetailsTitle.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         panel_layout.addWidget(self.productDetailsTitle)
 
         self.productDetailsHint = QLabel("Select a product to view its details.", panel)
         self.productDetailsHint.setObjectName("productDetailsHint")
         self.productDetailsHint.setWordWrap(True)
+        self.productDetailsHint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         panel_layout.addWidget(self.productDetailsHint)
 
         self.productDetailsScroll = QScrollArea(panel)
@@ -1618,53 +1763,42 @@ class MainWindow:
         self.productDetailsContent = QWidget(self.productDetailsScroll)
         content_layout = QVBoxLayout(self.productDetailsContent)
         content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(8)
+        content_layout.setSpacing(12)
 
         self.productDetailsImage = QLabel("No thumbnail available", self.productDetailsContent)
         self.productDetailsImage.setObjectName("productDetailsImage")
         self.productDetailsImage.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.productDetailsImage.setMinimumHeight(150)
-        self.productDetailsImage.setMaximumHeight(230)
+        self.productDetailsImage.setMinimumHeight(220)
+        self.productDetailsImage.setMaximumHeight(300)
         self.productDetailsImage.setWordWrap(True)
         content_layout.addWidget(self.productDetailsImage)
 
-        self.productDetailsMeta = QLabel("", self.productDetailsContent)
+        self.productDetailsMeta = QLabel("Select a product to see its key information.", self.productDetailsContent)
         self.productDetailsMeta.setObjectName("productDetailsMeta")
         self.productDetailsMeta.setWordWrap(True)
+        self.productDetailsMeta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         content_layout.addWidget(self.productDetailsMeta)
-
-        description_heading = QLabel("Description / Notes", self.productDetailsContent)
-        description_heading.setObjectName("productDetailsSectionHeading")
-        content_layout.addWidget(description_heading)
-        self.productDetailsDescription = QLabel("—", self.productDetailsContent)
-        self.productDetailsDescription.setWordWrap(True)
-        self.productDetailsDescription.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        content_layout.addWidget(self.productDetailsDescription)
-
-        archives_heading = QLabel("Package Archives", self.productDetailsContent)
-        archives_heading.setObjectName("productDetailsSectionHeading")
-        content_layout.addWidget(archives_heading)
-        self.productDetailsArchives = QLabel("—", self.productDetailsContent)
-        self.productDetailsArchives.setWordWrap(True)
-        self.productDetailsArchives.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        content_layout.addWidget(self.productDetailsArchives)
         content_layout.addStretch(1)
 
         self.productDetailsScroll.setWidget(self.productDetailsContent)
         panel_layout.addWidget(self.productDetailsScroll, 1)
 
+        self.productDetailsPageButton = QPushButton("View Product Page…", panel)
+        self.productDetailsPageButton.setEnabled(False)
+        self.productDetailsPageButton.clicked.connect(self.open_product_page_from_details)
+        panel_layout.addWidget(self.productDetailsPageButton)
+
         self.productDetailsEditButton = QPushButton("Edit Product…", panel)
         self.productDetailsEditButton.setEnabled(False)
         self.productDetailsEditButton.clicked.connect(self.edit_product_from_details)
         panel_layout.addWidget(self.productDetailsEditButton)
+
         self.catalogueSplitter.addWidget(panel)
         self.catalogueSplitter.setStretchFactor(0, 3)
         self.catalogueSplitter.setStretchFactor(1, 2)
-        self.catalogueSplitter.setSizes([700, 320])
+        self.catalogueSplitter.setSizes([650, 370])
         old_layout.addWidget(self.catalogueSplitter)
 
-        # Keep the toggle in the visible catalogue toolbar, so the panel can be
-        # reopened after it has been hidden.
         toolbar = self.ui.catalogueTab.findChild(QHBoxLayout, "catalogueToolbar")
         if toolbar is not None:
             self.productDetailsToggleButton = QPushButton("Hide Details", self.ui.catalogueTab)
@@ -1706,12 +1840,10 @@ class MainWindow:
             return
         product = rows[0]
         self.current_details_product_id = pid
-        name = str(product["name"] or "Unnamed product")
-        self.productDetailsTitle.setText(name)
-        self.productDetailsHint.setText(
-            f"{self.display_store_name(product['store']) or 'Unknown store'}"
-            + (f" · {product['creator']}" if product["creator"] else "")
-        )
+        self.productDetailsTitle.setText(str(product["name"] or "Unnamed product"))
+        store = self.display_store_name(product["store"]) or "Unknown store"
+        creator = str(product["creator"] or "").strip()
+        self.productDetailsHint.setText(store + (f"  ·  {creator}" if creator else ""))
 
         image_path = str(product["thumbnail_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
@@ -1720,14 +1852,14 @@ class MainWindow:
             self.productDetailsImage.setText("No thumbnail available")
         else:
             self.productDetailsImage.setText("")
-            self.productDetailsImage.setPixmap(
-                pixmap.scaled(280, 220, Qt.AspectRatioMode.KeepAspectRatio,
-                              Qt.TransformationMode.SmoothTransformation)
-            )
+            self.productDetailsImage.setPixmap(pixmap.scaled(
+                340, 280, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            ))
 
         fields = [
-            ("Creator", product["creator"]),
-            ("Store", self.display_store_name(product["store"])),
+            ("Creator", creator),
+            ("Store", store),
             ("Product ID", product["store_product_id"]),
             ("Store prefix", product["store_prefix"]),
             ("Type", product["category"]),
@@ -1736,12 +1868,27 @@ class MainWindow:
         self.productDetailsMeta.setText("\\n".join(
             f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
         ))
-        self.productDetailsDescription.setText(str(product["description"] or "—"))
-        archives = self.db.rows("SELECT path FROM archives WHERE product_id=? ORDER BY path", (pid,))
-        self.productDetailsArchives.setText(
-            "\\n".join(str(row["path"]) for row in archives) if archives else "No package archives recorded."
-        )
+        self.productDetailsPageButton.setEnabled(True)
         self.productDetailsEditButton.setEnabled(True)
+
+    def show_product_page(self, product_id):
+        if product_id is None:
+            return
+        try:
+            pid = int(product_id)
+        except (TypeError, ValueError):
+            return
+        dialog = ProductDetailsDialog(self, pid, self.ui)
+        dialog.exec()
+
+    def show_product_page_from_table(self, table, row):
+        item = table.item(row, 0) if row >= 0 else None
+        if item is not None:
+            self.show_product_page(item.text())
+
+    def open_product_page_from_details(self):
+        if self.current_details_product_id is not None:
+            self.show_product_page(self.current_details_product_id)
 
     def edit_product_from_details(self):
         if self.current_details_product_id is not None:
@@ -1772,7 +1919,7 @@ class MainWindow:
             self.view_stacks[key] = (stack, grid, mode)
         # Table double-click handlers are installed in __init__; thumbnail grids are wired below.
         for key, (_, grid, _) in self.view_stacks.items():
-            grid.itemDoubleClicked.connect(lambda item, k=key: self.edit_product_by_id(item.data(Qt.ItemDataRole.UserRole)))
+            grid.itemDoubleClicked.connect(lambda item, k=key: self.show_product_page(item.data(Qt.ItemDataRole.UserRole)))
         catalogue_view = self.view_stacks.get("catalogue")
         if catalogue_view:
             catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
