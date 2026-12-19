@@ -1587,7 +1587,9 @@ class MainWindow:
                 widget.setParent(left)
                 left_layout.addWidget(widget)
             elif item.layout() is not None:
-                left_layout.addLayout(item.layout())
+                child_layout = item.layout()
+                child_layout.setParent(None)
+                left_layout.addLayout(child_layout)
             else:
                 left_layout.addItem(item)
 
