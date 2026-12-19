@@ -1594,7 +1594,15 @@ class MainWindow:
         self.saveInstallerRootButton.clicked.connect(self.save_installer_root)
         self.scanInstallersButton = QPushButton("Scan and Match Installers")
         self.scanInstallersButton.clicked.connect(self.scan_installers)
-        buttons.addWidget(self.saveInstallerRootButton); buttons.addWidget(self.scanInstallersButton); buttons.addStretch(1)
+        self.refreshInstallerImagesButton = QPushButton("Refresh Images from Saved Archive Paths")
+        self.refreshInstallerImagesButton.setToolTip(
+            "Check only folders containing archive paths already stored in the catalogue; does not repeat product matching."
+        )
+        self.refreshInstallerImagesButton.clicked.connect(self.refresh_images_from_saved_archive_paths)
+        buttons.addWidget(self.saveInstallerRootButton)
+        buttons.addWidget(self.scanInstallersButton)
+        buttons.addWidget(self.refreshInstallerImagesButton)
+        buttons.addStretch(1)
         layout.addLayout(buttons)
         self.installerSummary = QLabel("No scan run yet.")
         self.installerSummary.setWordWrap(True)
@@ -1702,6 +1710,71 @@ class MainWindow:
             return None
         prefix, product_number, product_name = match.groups()
         return {"prefix": prefix.upper(), "number": str(int(product_number)), "name": product_name}
+
+    def refresh_images_from_saved_archive_paths(self):
+        """Find sibling artwork for archive paths already stored in the catalogue, without rescanning/matching all installers."""
+        image_exts = {".jpg", ".jpeg", ".png", ".webp"}
+        archive_rows = self.db.rows("SELECT product_id, path FROM archives ORDER BY product_id, path")
+        if not archive_rows:
+            QMessageBox.information(
+                self.ui, "Refresh installer images",
+                "No saved archive paths were found. Run Installer Matching once to record archive paths first."
+            )
+            return
+
+        # Only inspect folders referenced by saved archive paths, rather than recursively
+        # walking the entire installer collection again.
+        folder_images = {}
+        updated = 0
+        missing = 0
+        for row in archive_rows:
+            archive_path = Path(str(row["path"] or "")).expanduser()
+            if not archive_path.is_file():
+                missing += 1
+                continue
+            folder = archive_path.parent
+            folder_key = str(folder).casefold()
+            if folder_key not in folder_images:
+                by_stem = {}
+                try:
+                    for candidate in folder.iterdir():
+                        if candidate.is_file() and candidate.suffix.casefold() in image_exts:
+                            by_stem.setdefault(self.filename_key(candidate.stem), []).append(candidate)
+                except OSError:
+                    pass
+                folder_images[folder_key] = by_stem
+
+            image_candidates = folder_images[folder_key].get(self.filename_key(archive_path.stem), [])
+            if not image_candidates:
+                continue
+
+            def image_area(candidate):
+                image = QPixmap(str(candidate))
+                return image.width() * image.height()
+
+            image_candidates.sort(key=image_area, reverse=True)
+            image_path = str(image_candidates[0])
+            existing = self.db.rows(
+                "SELECT detail_image_path FROM products WHERE id=? LIMIT 1", (row["product_id"],)
+            )
+            if not existing:
+                continue
+            current = str(existing[0]["detail_image_path"] or "").strip()
+            # Keep a valid saved detail image if one already exists; repair missing/stale paths.
+            if current and Path(current).is_file():
+                continue
+            self.db.execute(
+                "UPDATE products SET detail_image_path=? WHERE id=?", (image_path, row["product_id"])
+            )
+            updated += 1
+
+        self.refresh_all()
+        QMessageBox.information(
+            self.ui,
+            "Refresh installer images",
+            f"Checked {len(archive_rows):,} saved archive path(s). Updated image paths: {updated:,}. "
+            f"Archive files missing from disk: {missing:,}. Existing valid detail-image paths were kept."
+        )
 
     def scan_installers(self):
         root_text = self.installerRootEdit.text().strip()
