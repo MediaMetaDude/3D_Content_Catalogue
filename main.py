@@ -807,53 +807,56 @@ class MainWindow:
         return conn
 
     def get_cms_content_roots(self, conn, schema):
-        """Read DAZ CMS content/base paths without requiring manual entry.
+        """Read the authoritative DAZ CMS content roots from tblBasePath.
 
-        DAZ CMS versions use different table/column names, so inspect metadata and
-        accept only known base-path table and path-column names. All queries are SELECTs.
+        Both Full Import and Update Catalogue call this shared method, so they
+        always use the same CMS-registered root list. Do not silently fall back
+        to similarly named tables: they may contain a different or incomplete
+        set of paths. All queries are read-only SELECTs.
         """
+        table_name = "tblBasePath"
+        path_col = "fldBasePath"
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT table_name FROM information_schema.tables "
-                "WHERE table_schema=%s AND table_type='BASE TABLE'", (schema,)
+                "SELECT 1 FROM information_schema.tables "
+                "WHERE table_schema=%s AND table_name=%s AND table_type='BASE TABLE'",
+                (schema, table_name),
             )
-            tables = {row[0] for row in cur.fetchall()}
-            # PostgreSQL preserves mixed-case names for quoted DAZ legacy tables.
-            # information_schema returns those exact names, so include both the
-            # legacy spelling and any lowercase variants used by other CMS versions.
-            table_candidates = (
-                "base_path", "basepath", "tblbasepath", "tblBasePath",
-                "content_folder", "contentfolder", "tblcontentfolders",
-                "tblContentFolders", "content_root", "content_roots"
-            )
-            path_candidates = (
-                "path", "base_path", "basepath", "folder", "folder_path",
-                "content_path", "directory", "root_path", "fldpath",
-                "fldbasepath", "fldBasePath"
-            )
-            for table_name in table_candidates:
-                if table_name not in tables:
-                    continue
-                cur.execute(
-                    "SELECT column_name FROM information_schema.columns "
-                    "WHERE table_schema=%s AND table_name=%s", (schema, table_name)
+            if cur.fetchone() is None:
+                raise RuntimeError(
+                    f"DAZ CMS schema '{schema}' does not contain the expected "
+                    f"table '{table_name}'. Cannot safely determine content roots."
                 )
-                columns = {row[0] for row in cur.fetchall()}
-                path_col = next((c for c in path_candidates if c in columns), None)
-                if not path_col:
+
+            cur.execute(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema=%s AND table_name=%s AND column_name=%s",
+                (schema, table_name, path_col),
+            )
+            if cur.fetchone() is None:
+                raise RuntimeError(
+                    f"DAZ CMS table '{schema}.{table_name}' does not contain the "
+                    f"expected path column '{path_col}'. Cannot safely determine content roots."
+                )
+
+            cur.execute(f'SELECT "{path_col}" FROM "{schema}"."{table_name}" ORDER BY 1')
+            roots = []
+            seen = set()
+            for row in cur.fetchall():
+                value = str(row[0] or "").strip()
+                if not value:
                     continue
-                cur.execute(f' SELECT "{path_col}" FROM "{schema}"."{table_name}"')
-                roots = []
-                for row in cur.fetchall():
-                    value = str(row[0] or "").strip()
-                    if value and value not in roots:
-                        roots.append(value)
-                if roots:
-                    return [Path(root).expanduser() for root in roots]
-        raise RuntimeError(
-            f"Connected to the DAZ CMS, but could not find content roots in schema '{schema}'. "
-            "Expected a base_path/content_folder table with a path column."
-        )
+                # Deduplicate without changing the original path shown to the user.
+                key = value.rstrip("\\\\/")
+                if key.casefold() not in seen:
+                    roots.append(value)
+                    seen.add(key.casefold())
+
+        if not roots:
+            raise RuntimeError(
+                f"DAZ CMS table '{schema}.{table_name}' contains no content roots."
+            )
+        return [Path(root).expanduser() for root in roots]
 
     def get_cms_product_base_categories(self, conn, schema):
         """Map products to DAZ base directories through CMS content-folder relationships."""
