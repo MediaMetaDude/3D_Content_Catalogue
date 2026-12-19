@@ -1592,16 +1592,21 @@ class MainWindow:
         buttons = QHBoxLayout()
         self.saveInstallerRootButton = QPushButton("Save Location")
         self.saveInstallerRootButton.clicked.connect(self.save_installer_root)
-        self.scanInstallersButton = QPushButton("Scan and Match Installers")
-        self.scanInstallersButton.clicked.connect(self.scan_installers)
-        self.refreshInstallerImagesButton = QPushButton("Refresh Images from Saved Archive Paths")
-        self.refreshInstallerImagesButton.setToolTip(
-            "Check only folders containing archive paths already stored in the catalogue; does not repeat product matching."
+        self.scanInstallersButton = QPushButton("Complete Full Scan")
+        self.scanInstallersButton.setToolTip(
+            "Normally needed only once for a fresh catalogue database, or when you want to rebuild all installer matches. "
+            "Scans all configured installer folders and may take some time."
         )
-        self.refreshInstallerImagesButton.clicked.connect(self.refresh_images_from_saved_archive_paths)
+        self.scanInstallersButton.clicked.connect(lambda: self.scan_installers(update_only=False))
+        self.updateInstallersButton = QPushButton("Update Scan")
+        self.updateInstallersButton.setToolTip(
+            "Use after adding new products, installer archives (ZIP, RAR, 7Z, EXE, MSI or PKG), or matching images. "
+            "Checks the configured folders but only matches archives not already recorded, then refreshes artwork paths."
+        )
+        self.updateInstallersButton.clicked.connect(lambda: self.scan_installers(update_only=True))
         buttons.addWidget(self.saveInstallerRootButton)
         buttons.addWidget(self.scanInstallersButton)
-        buttons.addWidget(self.refreshInstallerImagesButton)
+        buttons.addWidget(self.updateInstallersButton)
         buttons.addStretch(1)
         layout.addLayout(buttons)
         self.installerSummary = QLabel("No scan run yet.")
@@ -1711,8 +1716,8 @@ class MainWindow:
         prefix, product_number, product_name = match.groups()
         return {"prefix": prefix.upper(), "number": str(int(product_number)), "name": product_name}
 
-    def refresh_images_from_saved_archive_paths(self):
-        """Find sibling artwork for archive paths already stored in the catalogue, without rescanning/matching all installers."""
+    def refresh_images_from_saved_archive_paths(self, show_message=True):
+        """Find sibling artwork for archive paths already stored in the catalogue, without rematching installers."""
         image_exts = {".jpg", ".jpeg", ".png", ".webp"}
         archive_rows = self.db.rows("SELECT product_id, path FROM archives ORDER BY product_id, path")
         if not archive_rows:
@@ -1769,14 +1774,15 @@ class MainWindow:
             updated += 1
 
         self.refresh_all()
-        QMessageBox.information(
-            self.ui,
-            "Refresh installer images",
+        summary = (
             f"Checked {len(archive_rows):,} saved archive path(s). Updated image paths: {updated:,}. "
             f"Archive files missing from disk: {missing:,}. Existing valid detail-image paths were kept."
         )
+        if show_message:
+            QMessageBox.information(self.ui, "Refresh installer images", summary)
+        return summary
 
-    def scan_installers(self):
+    def scan_installers(self, update_only=False):
         root_text = self.installerRootEdit.text().strip()
         root = Path(root_text).expanduser() if root_text else None
         if root is None or not root.is_dir():
@@ -1786,12 +1792,22 @@ class MainWindow:
         archive_exts = {".zip", ".rar", ".7z", ".exe", ".msi", ".pkg"}
         image_exts = {".jpg", ".jpeg", ".png", ".webp"}
         files = [f for f in root.rglob("*") if f.is_file()]
+        all_archives_found = [f for f in files if f.suffix.casefold() in archive_exts]
+        known_archive_paths = {
+            str(row["path"] or "").casefold()
+            for row in self.db.rows("SELECT path FROM archives")
+        }
+        archives_found = (
+            [f for f in all_archives_found if str(f).casefold() not in known_archive_paths]
+            if update_only else all_archives_found
+        )
+        # The update operation still enumerates paths to discover additions, but avoids
+        # the expensive product-matching loop for archives already recorded in the DB.
         images_by_stem = {}
         for file in files:
             if file.suffix.casefold() in image_exts:
                 images_by_stem.setdefault(self.filename_key(file.stem), []).append(file)
         products = self.db.rows("SELECT id,name,store,store_product_id,store_prefix,thumbnail_path,detail_image_path FROM products")
-        archives_found = [f for f in files if f.suffix.casefold() in archive_exts]
         matched = 0; ambiguous = 0; unmatched = 0; report = []
         for archive in archives_found:
             parsed = self.parse_installer_stem(archive.stem)
@@ -1858,12 +1874,23 @@ class MainWindow:
             for col, value in enumerate(values):
                 self.installerReport.setItem(row, col, SortableTableWidgetItem(str(value)))
         self.installerReport.setSortingEnabled(True)
-        self.installerSummary.setText(
-            f"Scanned {len(archives_found):,} installer file(s). Matched: {matched:,}; "
-            f"unmatched: {unmatched:,}; ambiguous: {ambiguous:,}. Matching archives were added to product records."
-        )
+        image_refresh_summary = ""
+        if update_only:
+            image_refresh_summary = self.refresh_images_from_saved_archive_paths(show_message=False)
+        operation = "Update scan" if update_only else "Complete full scan"
+        skipped = len(all_archives_found) - len(archives_found) if update_only else 0
+        summary_parts = [
+            f"{operation}: checked {len(files):,} file(s) across the configured installer folders.",
+            f"Installer archives processed: {len(archives_found):,}.",
+            f"Matched: {matched:,}; unmatched: {unmatched:,}; ambiguous: {ambiguous:,}."
+        ]
+        if update_only:
+            summary_parts.append(f"Previously recorded archives skipped: {skipped:,}.")
+            summary_parts.append("Existing archive artwork paths refreshed.")
+        summary_parts.append("Matching archive paths were saved to product records.")
+        self.installerSummary.setText(" ".join(summary_parts))
         self.refresh_all()
-        QMessageBox.information(self.ui, "Installer scan complete", self.installerSummary.text())
+        QMessageBox.information(self.ui, operation, self.installerSummary.text())
 
     def setup_product_details_panel(self):
         """Add a compact, resizable quick-summary panel beside the catalogue."""
