@@ -500,36 +500,27 @@ class MainWindow:
                 "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", "")}
 
     def apply_theme(self, *_):
+        """Load the selected external QSS theme, with a safe fallback."""
         if not hasattr(self, "ui"):
             return
-        if self.ui.themeCombo.currentText() == "Dark":
-            self.ui.setStyleSheet("""
-                QWidget { background:#252a2d; color:#eeeeee; }
-                QLineEdit,QPlainTextEdit,QTableWidget,QSpinBox { background:#343b3f; color:#f4f4f4; border:1px solid #59666b; padding:5px 8px; border-radius:8px; }
-                QComboBox { background:#343b3f; color:#f4f4f4; border:1px solid #59666b; padding:5px 9px; border-radius:9px; min-height:22px; }
-                QComboBox:hover { border-color:#789493; }
-                QComboBox:focus { border-color:#83aaa6; }
-                QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:25px; border:0; border-top-right-radius:8px; border-bottom-right-radius:8px; }
-                QComboBox::down-arrow { width:9px; height:9px; }
-                QComboBox QAbstractItemView { background:#343b3f; color:#f4f4f4; selection-background-color:#426c6c; border:1px solid #59666b; outline:0; }
-                QPushButton { background:#426c6c; color:white; padding:7px 12px; border:1px solid #527f7e; border-radius:9px; }
-                QPushButton:hover { background:#4d7d7c; }
-                QTabBar::tab { padding:8px 12px; }
-            """)
-        else:
-            self.ui.setStyleSheet("""
-                QWidget { background:#f7f8f6; color:#30383a; }
-                QLineEdit,QPlainTextEdit,QTableWidget,QSpinBox { background:white; color:#30383a; border:1px solid #cbd4d2; padding:5px 8px; border-radius:8px; }
-                QComboBox { background:white; color:#30383a; border:1px solid #cbd4d2; padding:5px 9px; border-radius:9px; min-height:22px; }
-                QComboBox:hover { border-color:#9abbb4; }
-                QComboBox:focus { border-color:#78a99f; }
-                QComboBox::drop-down { subcontrol-origin:padding; subcontrol-position:top right; width:25px; border:0; border-top-right-radius:8px; border-bottom-right-radius:8px; }
-                QComboBox::down-arrow { width:9px; height:9px; }
-                QComboBox QAbstractItemView { background:white; color:#30383a; selection-background-color:#dcebe8; border:1px solid #cbd4d2; outline:0; }
-                QPushButton { background:#dcebe8; color:#244646; padding:7px 12px; border:1px solid #b9d1cc; border-radius:9px; }
-                QPushButton:hover { background:#c9e0dc; }
-                QTabBar::tab { padding:8px 12px; }
-            """)
+
+        theme_name = "dark.qss" if self.ui.themeCombo.currentText() == "Dark" else "light.qss"
+        theme_path = Path(__file__).resolve().parent / "styles" / theme_name
+        try:
+            stylesheet = theme_path.read_text(encoding="utf-8")
+        except OSError:
+            stylesheet = """
+                QWidget { background: #f7f8f6; color: #30383a; }
+                QLineEdit, QPlainTextEdit, QTableWidget, QSpinBox, QComboBox {
+                    background: white; color: #30383a;
+                    border: 1px solid #cbd4d2; padding: 5px 8px; border-radius: 7px;
+                }
+                QPushButton { background: #dcebe8; color: #244646;
+                    padding: 7px 12px; border: 1px solid #b9d1cc; border-radius: 8px; }
+                QPushButton:hover { background: #c9e0dc; }
+                QTabBar::tab { padding: 8px 12px; }
+            """
+        self.ui.setStyleSheet(stylesheet)
 
     def backend_changed(self, *_):
         maria = self.ui.backendCombo.currentText() == "MariaDB"
