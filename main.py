@@ -11,7 +11,7 @@ from PySide6.QtGui import QIcon, QPixmap, QPainter, QPainterPath
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
-    QMessageBox, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QMessageBox, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QAbstractItemView as ItemView,
     QSplitter, QScrollArea, QFrame, QTextEdit,
@@ -1600,7 +1600,10 @@ class MainWindow:
         self.installerReport.horizontalHeader().setSortIndicatorShown(True)
         self.installerReport.setHorizontalHeaderLabels(["Product", "Match", "Installer", "Preview image"])
         self.installerReport.setSelectionBehavior(ItemView.SelectionBehavior.SelectRows)
+        self.installerReport.setSelectionMode(ItemView.SelectionMode.ExtendedSelection)
         self.installerReport.setEditTriggers(ItemView.EditTrigger.NoEditTriggers)
+        self.installerReport.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.installerReport.customContextMenuRequested.connect(self.copy_installer_report_context_menu)
         # Let users drag row boundaries to inspect long installer/image paths.
         self.installerReport.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.installerReport.verticalHeader().setDefaultSectionSize(36)
@@ -1609,6 +1612,40 @@ class MainWindow:
         self.installerReport.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.installerReport.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.installerReport, 1)
+
+    def copy_installer_report_rows(self):
+        """Copy selected installer report rows as tab-separated text for troubleshooting."""
+        rows = sorted({index.row() for index in self.installerReport.selectionModel().selectedRows()})
+        if not rows:
+            rows = sorted({index.row() for index in self.installerReport.selectedIndexes()})
+        if not rows:
+            QMessageBox.information(self.ui, "Copy installer report", "Select one or more report rows first.")
+            return
+        headers = [
+            self.installerReport.horizontalHeaderItem(col).text()
+            for col in range(self.installerReport.columnCount())
+        ]
+        lines = ["\t".join(headers)]
+        for row in rows:
+            values = []
+            for col in range(self.installerReport.columnCount()):
+                item = self.installerReport.item(row, col)
+                values.append(item.text() if item else "")
+            lines.append("\t".join(values))
+        QApplication.clipboard().setText("\n".join(lines))
+        self.ui.statusLabel.setText(f"Copied {len(rows)} installer report row(s) to the clipboard.")
+
+    def copy_installer_report_context_menu(self, position):
+        menu = QMenu(self.installerReport)
+        copy_action = menu.addAction("Copy selected rows")
+        copy_all_action = menu.addAction("Copy all report rows")
+        chosen = menu.exec(self.installerReport.viewport().mapToGlobal(position))
+        if chosen == copy_action:
+            self.copy_installer_report_rows()
+        elif chosen == copy_all_action:
+            self.installerReport.selectAll()
+            self.copy_installer_report_rows()
+            self.installerReport.clearSelection()
 
     def browse_installer_root(self):
         path = QFileDialog.getExistingDirectory(self.ui, "Choose installer folder", self.installerRootEdit.text().strip())
