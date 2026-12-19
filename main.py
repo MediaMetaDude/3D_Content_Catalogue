@@ -1574,7 +1574,11 @@ class MainWindow:
             "it does not move, rename, extract, or install files.\n\n"
             "Product preview images are detected when their filename matches the installer archive filename "
             "(the same name before the extension, for example .zip, .rar or .7z). For best results, keep each "
-            "image named the same as its matching installer."
+            "image named similarly to its matching installer; spaces and punctuation are ignored.\n\n"
+            "Please note: this program is designed to HELP you organise and identify your 3D content, not work "
+            "miracles! Automatic matching depends on the information and filenames available. Some items may be "
+            "unmatched or ambiguous and will need you to check them manually. Always review results before relying "
+            "on an automatic match."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
