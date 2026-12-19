@@ -171,7 +171,8 @@ class Database:
         # never the DAZ CMS connection.
         migrations = [
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
-            ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT")
+            ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
+            ("detail_image_path", "TEXT")
         ]
         for column, kind in migrations:
             try:
@@ -517,7 +518,7 @@ class ProductDetailsDialog(QDialog):
         self.name_label.setText(name)
         self.subtitle_label.setText(store + (f"  ·  {creator}" if creator else ""))
 
-        image_path = str(product["thumbnail_path"] or "").strip()
+        image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
             self.image_label.setPixmap(QPixmap())
@@ -1600,6 +1601,10 @@ class MainWindow:
         self.installerReport.setHorizontalHeaderLabels(["Product", "Match", "Installer", "Preview image"])
         self.installerReport.setSelectionBehavior(ItemView.SelectionBehavior.SelectRows)
         self.installerReport.setEditTriggers(ItemView.EditTrigger.NoEditTriggers)
+        # Let users drag row boundaries to inspect long installer/image paths.
+        self.installerReport.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.installerReport.verticalHeader().setDefaultSectionSize(36)
+        self.installerReport.setWordWrap(True)
         self.installerReport.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.installerReport.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.installerReport.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
@@ -1653,7 +1658,7 @@ class MainWindow:
         for file in files:
             if file.suffix.casefold() in image_exts:
                 images_by_stem.setdefault(self.filename_key(file.stem), []).append(file)
-        products = self.db.rows("SELECT id,name,store,store_product_id,store_prefix,thumbnail_path FROM products")
+        products = self.db.rows("SELECT id,name,store,store_product_id,store_prefix,thumbnail_path,detail_image_path FROM products")
         archives_found = [f for f in files if f.suffix.casefold() in archive_exts]
         matched = 0; ambiguous = 0; unmatched = 0; report = []
         for archive in archives_found:
@@ -1664,7 +1669,15 @@ class MainWindow:
                 continue
             archive_key = self.filename_key(archive.stem)
             image_candidates = images_by_stem.get(archive_key, [])
-            image_path = str(image_candidates[0]) if len(image_candidates) == 1 else ""
+            # If several formats share the installer stem, prefer the largest image.
+            # Keep the original file untouched; the UI scales it for display.
+            image_path = ""
+            if image_candidates:
+                def image_area(candidate):
+                    image = QPixmap(str(candidate))
+                    return image.width() * image.height()
+                image_candidates = sorted(image_candidates, key=image_area, reverse=True)
+                image_path = str(image_candidates[0])
             candidates = []
             for product in products:
                 stored_number = self.numeric_product_id(product["store_product_id"])
@@ -1698,6 +1711,10 @@ class MainWindow:
             existing = self.db.rows("SELECT id FROM archives WHERE product_id=? AND path=? LIMIT 1", (product["id"], str(archive)))
             if not existing:
                 self.db.execute("INSERT INTO archives(product_id,path) VALUES (?,?)", (product["id"], str(archive)))
+            if image_path and str(product["detail_image_path"] or "").strip() != image_path:
+                # Keep low-resolution CMS/support thumbnails for the catalogue grid;
+                # use installer artwork separately for the larger product detail views.
+                self.db.execute("UPDATE products SET detail_image_path=? WHERE id=?", (image_path, product["id"]))
             if image_path and not str(product["thumbnail_path"] or "").strip():
                 self.db.execute("UPDATE products SET thumbnail_path=? WHERE id=?", (image_path, product["id"]))
             matched += 1
@@ -1848,7 +1865,7 @@ class MainWindow:
         creator = str(product["creator"] or "").strip()
         self.productDetailsHint.setText(store + (f"  ·  {creator}" if creator else ""))
 
-        image_path = str(product["thumbnail_path"] or "").strip()
+        image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
             self.productDetailsImage.setPixmap(QPixmap())
