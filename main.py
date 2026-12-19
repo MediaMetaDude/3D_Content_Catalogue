@@ -426,8 +426,8 @@ class ProductDetailsDialog(QDialog):
         self.controller = controller
         self.product_id = int(product_id)
         self.setWindowTitle("Product Details")
-        self.resize(820, 760)
-        self.setMinimumSize(620, 520)
+        self.resize(1040, 900)
+        self.setMinimumSize(760, 680)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 18, 18, 18)
@@ -455,8 +455,8 @@ class ProductDetailsDialog(QDialog):
         self.image_label = QLabel("No thumbnail available")
         self.image_label.setObjectName("productPageImage")
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_label.setMinimumHeight(220)
-        self.image_label.setMaximumHeight(380)
+        self.image_label.setMinimumHeight(420)
+        self.image_label.setMaximumHeight(640)
         self.image_label.setWordWrap(True)
         body.addWidget(self.image_label)
 
@@ -525,7 +525,7 @@ class ProductDetailsDialog(QDialog):
         else:
             self.image_label.setText("")
             self.image_label.setPixmap(pixmap.scaled(
-                440, 360, Qt.AspectRatioMode.KeepAspectRatio,
+                820, 600, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation
             ))
 
@@ -1768,8 +1768,8 @@ class MainWindow:
         self.productDetailsImage = QLabel("No thumbnail available", self.productDetailsContent)
         self.productDetailsImage.setObjectName("productDetailsImage")
         self.productDetailsImage.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.productDetailsImage.setMinimumHeight(220)
-        self.productDetailsImage.setMaximumHeight(300)
+        self.productDetailsImage.setMinimumHeight(320)
+        self.productDetailsImage.setMaximumHeight(460)
         self.productDetailsImage.setWordWrap(True)
         content_layout.addWidget(self.productDetailsImage)
 
@@ -1853,7 +1853,7 @@ class MainWindow:
         else:
             self.productDetailsImage.setText("")
             self.productDetailsImage.setPixmap(pixmap.scaled(
-                340, 280, Qt.AspectRatioMode.KeepAspectRatio,
+                420, 440, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation
             ))
 
