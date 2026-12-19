@@ -1097,6 +1097,7 @@ class MainWindow:
             # Keep Runtime/Support metadata as a fallback for unmapped products.
             support_lookup = self.support_metadata_for_roots(roots)
             imported = skipped = missing_images = no_reference = 0
+            stores_assigned = prefixes_assigned = 0
             categories_inferred = 0
             multi_root_products = 0
             report = []
@@ -1130,23 +1131,19 @@ class MainWindow:
                 # Prefer the configured store spelling and prefix when the CMS store name
                 # matches one of the user's entries (case/punctuation insensitive).
                 cms_store_name = store_map.get(str(store_id), str(store_id if store_id is not None else ""))
+                # Match CMS store names only when the normalized names are identical.
+                # Fuzzy matching is unsafe here: two unrelated stores can be assigned to
+                # each other simply because their metadata happens to score similarly.
                 configured_store = configured_store_map.get(normalise_store_name(cms_store_name))
-                if configured_store is None and cms_store_name:
-                    scored = [(store_name_match_score(row["name"], [cms_store_name]), row) for row in configured_stores]
-                    scored = [item for item in scored if item[0] >= 0.82]
-                    if scored:
-                        scored.sort(key=lambda item: item[0], reverse=True)
-                        if len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.06:
-                            configured_store = scored[0][1]
                 store_name = configured_store["name"] if configured_store else cms_store_name
                 store_prefix = str(configured_store["prefix"] or "") if configured_store else ""
-                # The DAZ CMS store_id mapping is inconsistent across versions. The support
-                # file name is often reliable (e.g. DAZ_3D_74271 / Renderosity_89848), so
-                # use the configured prefix matching that file and this product's token.
+
+                # Runtime/Support filenames often identify the store explicitly, e.g.
+                # DAZ_3D_74271 or Renderosity_89848. Prefer these exact filename clues
+                # over CMS store IDs, which vary between DAZ CMS versions. Do not use
+                # the XML Vendor field as a store name: it often identifies the creator.
                 support_matches = support_lookup.get(name.casefold().strip(), [])
                 token_text = str(token or "").strip().casefold()
-                # If the CMS product title does not exactly match the support-file
-                # ProductName, try the ProductToken and filename suffix across support files.
                 if token_text:
                     all_support = [entry for entries in support_lookup.values() for entry in entries]
                     token_matches = [entry for entry in all_support if
@@ -1154,32 +1151,50 @@ class MainWindow:
                         re.search(r"(?:^|_)" + re.escape(token_text) + r"$", str(entry.get("support_stem", "")).casefold())]
                     if token_matches:
                         support_matches = token_matches
+
+                exact_support_stores = {}
                 for support_match in support_matches:
                     stem = str(support_match.get("support_stem", "")).strip()
-                    # Strip the known product token from the tail where possible, leaving the store-ish portion.
-                    stem_without_token = stem
                     token_value = str(support_match.get("product_token", "") or token or "").strip()
+                    stem_without_token = stem
                     if token_value and stem_without_token.casefold().endswith(token_value.casefold()):
                         stem_without_token = stem_without_token[: -len(token_value)].rstrip(" _-.")
-                    candidates = [
-                        support_match.get("store_id", ""), support_match.get("vendor", ""),
-                        stem_without_token, stem, cms_store_name,
-                    ]
-                    scored = [(store_name_match_score(configured["name"], candidates), configured)
-                              for configured in configured_stores]
-                    scored = [item for item in scored if item[0] >= 0.82]
-                    if scored:
-                        scored.sort(key=lambda item: item[0], reverse=True)
-                        # If two stores are similarly plausible, do not guess.
-                        if len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.06:
-                            matched_store = scored[0][1]
-                            if not store_prefix:
-                                store_prefix = str(matched_store["prefix"] or "")
-                            if not configured_store:
-                                store_name = matched_store["name"]
-                                configured_store = matched_store
-                    if store_prefix:
-                        break
+                    candidates = (
+                        support_match.get("store_id", ""),
+                        stem_without_token,
+                        stem,
+                    )
+                    for configured in configured_stores:
+                        target = normalise_store_name(configured["name"])
+                        if not target:
+                            continue
+                        for candidate in candidates:
+                            candidate_norm = normalise_store_name(candidate)
+                            if not candidate_norm:
+                                continue
+                            # Exact normalized store name, or store name followed only
+                            # by a numeric product ID in the support filename.
+                            if candidate_norm == target:
+                                exact_support_stores[configured["name"]] = configured
+                                break
+                            if candidate_norm.startswith(target):
+                                suffix = candidate_norm[len(target):]
+                                if suffix.isdigit():
+                                    exact_support_stores[configured["name"]] = configured
+                                    break
+
+                # A single explicit support-file match is authoritative. If support
+                # metadata disagrees or points to multiple stores, do not guess; retain
+                # only an exact CMS store-name match when one exists.
+                if len(exact_support_stores) == 1:
+                    matched_store = next(iter(exact_support_stores.values()))
+                    configured_store = matched_store
+                    store_name = matched_store["name"]
+                    store_prefix = str(matched_store["prefix"] or "")
+                elif len(exact_support_stores) > 1:
+                    if not configured_store:
+                        store_name = ""
+                    store_prefix = ""
                 existing = self.db.rows("SELECT id FROM products WHERE cms_guid=? AND cms_guid IS NOT NULL AND cms_guid<>'' LIMIT 1", (str(guid or ""),)) if guid else []
                 if not existing and token:
                     existing = self.db.rows("SELECT id FROM products WHERE lower(name)=lower(?) AND store_product_id=? LIMIT 1", (name, str(token)))
@@ -1195,8 +1210,10 @@ class MainWindow:
                             categories_inferred += 1
                         if store_name and not str(current[0]["store"] or "").strip():
                             updates["store"] = store_name
+                            stores_assigned += 1
                         if store_prefix and not str(current[0]["store_prefix"] or "").strip():
                             updates["store_prefix"] = store_prefix
+                            prefixes_assigned += 1
                         if updates:
                             assignments = ", ".join(f"{column}=?" for column in updates)
                             self.db.execute(f"UPDATE products SET {assignments} WHERE id=?", tuple(updates.values()) + (existing[0]["id"],))
@@ -1210,6 +1227,10 @@ class MainWindow:
                          resolved_thumb, str(description or ""), str(guid or ""), str(store_id or ""),
                          str(thumb_path or ""), status))
                     imported += 1
+                    if store_name:
+                        stores_assigned += 1
+                    if store_prefix:
+                        prefixes_assigned += 1
                     if category:
                         categories_inferred += 1
                 report.append((name, store_name, str(thumb_path or ""), status))
@@ -1223,7 +1244,8 @@ class MainWindow:
             self.cmsSummary.setText(
                 f"{'Update complete' if update_only else 'Full import complete'}. CMS products checked: {cms_total_rows:,}; "
                 f"products selected for processing: {len(cms_rows):,}; added to catalogue: {imported:,}; "
-                f"already present/skipped: {skipped:,}; thumbnail files missing: {missing_images:,}; "
+                f"already present/skipped: {skipped:,}; stores assigned/filled: {stores_assigned:,}; "
+                f"prefixes assigned/filled: {prefixes_assigned:,}; thumbnail files missing: {missing_images:,}; "
                 f"no thumbnail reference: {no_reference:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
                 f"DAZ CMS connection remained read-only. "
