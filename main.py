@@ -1760,18 +1760,21 @@ class MainWindow:
             image_candidates.sort(key=image_area, reverse=True)
             image_path = str(image_candidates[0])
             existing = self.db.rows(
-                "SELECT detail_image_path FROM products WHERE id=? LIMIT 1", (row["product_id"],)
+                "SELECT detail_image_path, thumbnail_path FROM products WHERE id=? LIMIT 1",
+                (row["product_id"],)
             )
             if not existing:
                 continue
-            current = str(existing[0]["detail_image_path"] or "").strip()
-            # Keep a valid saved detail image if one already exists; repair missing/stale paths.
-            if current and Path(current).is_file():
-                continue
-            self.db.execute(
-                "UPDATE products SET detail_image_path=? WHERE id=?", (image_path, row["product_id"])
-            )
-            updated += 1
+            current_detail = str(existing[0]["detail_image_path"] or "").strip()
+            current_thumbnail = str(existing[0]["thumbnail_path"] or "").strip()
+            # Installer-folder artwork is the preferred product image. Replace support/CMS
+            # thumbnails and older valid paths when a matching sibling image is available.
+            if current_detail != image_path or current_thumbnail != image_path:
+                self.db.execute(
+                    "UPDATE products SET detail_image_path=?, thumbnail_path=? WHERE id=?",
+                    (image_path, image_path, row["product_id"])
+                )
+                updated += 1
 
         self.refresh_all()
         summary = (
@@ -1859,12 +1862,16 @@ class MainWindow:
             existing = self.db.rows("SELECT id FROM archives WHERE product_id=? AND path=? LIMIT 1", (product["id"], str(archive)))
             if not existing:
                 self.db.execute("INSERT INTO archives(product_id,path) VALUES (?,?)", (product["id"], str(archive)))
-            if image_path and str(product["detail_image_path"] or "").strip() != image_path:
-                # Keep low-resolution CMS/support thumbnails for the catalogue grid;
-                # use installer artwork separately for the larger product detail views.
-                self.db.execute("UPDATE products SET detail_image_path=? WHERE id=?", (image_path, product["id"]))
-            if image_path and not str(product["thumbnail_path"] or "").strip():
-                self.db.execute("UPDATE products SET thumbnail_path=? WHERE id=?", (image_path, product["id"]))
+            if image_path and (
+                str(product["detail_image_path"] or "").strip() != image_path
+                or str(product["thumbnail_path"] or "").strip() != image_path
+            ):
+                # Prefer the larger artwork stored beside the installer for both the
+                # catalogue thumbnail and the full product details view.
+                self.db.execute(
+                    "UPDATE products SET detail_image_path=?, thumbnail_path=? WHERE id=?",
+                    (image_path, image_path, product["id"])
+                )
             matched += 1
             report.append((str(product["name"]), "Matched", str(archive), image_path))
         self.installerReport.setSortingEnabled(False)
