@@ -1053,17 +1053,37 @@ class MainWindow:
                 self.settings["cms_personal_tags_reset_v1"] = True
                 SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
             if update_only:
-                # Compare lightweight product identifiers first. Only missing products
-                # proceed through the expensive content-root/category/tag/support scan.
-                local_rows = self.db.rows("SELECT name, store_product_id, cms_guid FROM products")
-                local_guids = {str(row["cms_guid"] or "").strip() for row in local_rows if str(row["cms_guid"] or "").strip()}
-                local_token_names = {
-                    (str(row["name"] or "").casefold().strip(), str(row["store_product_id"] or "").strip())
+                # Skip products already present and fully identified, but allow records
+                # with missing store/prefix metadata through so Update Catalogue can
+                # backfill them from the configured Stores list and Runtime/Support.
+                local_rows = self.db.rows(
+                    "SELECT name, store_product_id, cms_guid, store, store_prefix FROM products"
+                )
+                local_by_guid = {
+                    str(row["cms_guid"] or "").strip(): row
+                    for row in local_rows if str(row["cms_guid"] or "").strip()
+                }
+                local_by_token_name = {
+                    (str(row["name"] or "").casefold().strip(),
+                     str(row["store_product_id"] or "").strip()): row
                     for row in local_rows if str(row["store_product_id"] or "").strip()
                 }
-                cms_rows = [row for row in cms_rows if
-                    not ((str(row[6] or "").strip() and str(row[6]).strip() in local_guids) or
-                         (str(row[3] or "").strip() and (str(row[1] or "").casefold().strip(), str(row[3]).strip()) in local_token_names))]
+                rows_to_process = []
+                for cms_row in cms_rows:
+                    cms_name = str(cms_row[1] or "").casefold().strip()
+                    cms_token = str(cms_row[3] or "").strip()
+                    cms_guid = str(cms_row[6] or "").strip()
+                    existing_row = local_by_guid.get(cms_guid) if cms_guid else None
+                    if existing_row is None and cms_token:
+                        existing_row = local_by_token_name.get((cms_name, cms_token))
+                    if existing_row is None:
+                        rows_to_process.append(cms_row)
+                        continue
+                    needs_store = not str(existing_row["store"] or "").strip()
+                    needs_prefix = not str(existing_row["store_prefix"] or "").strip()
+                    if needs_store or needs_prefix:
+                        rows_to_process.append(cms_row)
+                cms_rows = rows_to_process
             roots = self.get_cms_content_roots(conn, schema)
             # Prefer actual CMS content-folder relationships for the main category.
             base_categories, base_category_note = self.get_cms_product_base_categories(conn, schema)
