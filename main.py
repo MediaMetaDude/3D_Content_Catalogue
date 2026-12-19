@@ -766,20 +766,31 @@ class MainWindow:
         table.setSortingEnabled(False)
         self.setup_table(table)
         table.setRowCount(0)
+
+        # Fetch archive counts in one query instead of issuing a separate SQL query
+        # for every product. Startup and refresh were becoming slow on large catalogues
+        # because this method is also used to populate the main product table.
+        archive_counts = {}
+        if rows:
+            counts = self.db.rows(
+                "SELECT product_id, COUNT(*) AS archive_count FROM archives GROUP BY product_id"
+            )
+            archive_counts = {int(item["product_id"]): int(item["archive_count"]) for item in counts}
+
         for rowdata in rows:
             r = table.rowCount()
             table.insertRow(r)
-            pid = rowdata["id"]
-            archives = self.db.rows("SELECT path FROM archives WHERE product_id=?", (pid,))
+            pid = int(rowdata["id"])
+            archive_count = archive_counts.get(pid, 0)
             values = [pid, rowdata["name"], rowdata["creator"], self.display_store_name(rowdata["store"]),
                       rowdata["store_product_id"], rowdata["category"], rowdata["tags"],
-                      f"{len(archives)} file(s)"]
+                      f"{archive_count} file(s)"]
             for c, val in enumerate(values):
                 item = SortableTableWidgetItem("" if val is None else str(val))
                 if c == 0:
-                    item.setData(Qt.ItemDataRole.UserRole, int(pid))
+                    item.setData(Qt.ItemDataRole.UserRole, pid)
                 elif c == 7:
-                    item.setData(Qt.ItemDataRole.UserRole, len(archives))
+                    item.setData(Qt.ItemDataRole.UserRole, archive_count)
                 table.setItem(r, c, item)
         table.resizeRowsToContents()
         table.setSortingEnabled(True)
