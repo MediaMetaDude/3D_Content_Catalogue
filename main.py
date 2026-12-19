@@ -1595,6 +1595,15 @@ class MainWindow:
         self.installerSummary = QLabel("No scan run yet.")
         self.installerSummary.setWordWrap(True)
         layout.addWidget(self.installerSummary)
+        report_actions = QHBoxLayout()
+        copy_selected_button = QPushButton("Copy Selected Rows")
+        copy_selected_button.clicked.connect(self.copy_installer_report_rows)
+        copy_all_button = QPushButton("Copy All Rows")
+        copy_all_button.clicked.connect(self.copy_all_installer_report_rows)
+        report_actions.addWidget(copy_selected_button)
+        report_actions.addWidget(copy_all_button)
+        report_actions.addStretch(1)
+        layout.addLayout(report_actions)
         self.installerReport = QTableWidget(0, 4)
         self.installerReport.setSortingEnabled(True)
         self.installerReport.horizontalHeader().setSortIndicatorShown(True)
@@ -1634,6 +1643,15 @@ class MainWindow:
             lines.append("\t".join(values))
         QApplication.clipboard().setText("\n".join(lines))
         self.ui.statusLabel.setText(f"Copied {len(rows)} installer report row(s) to the clipboard.")
+
+    def copy_all_installer_report_rows(self):
+        """Copy the complete installer report, including its column headings."""
+        if self.installerReport.rowCount() == 0:
+            QMessageBox.information(self.ui, "Copy installer report", "There are no report rows to copy yet.")
+            return
+        self.installerReport.selectAll()
+        self.copy_installer_report_rows()
+        self.installerReport.clearSelection()
 
     def copy_installer_report_context_menu(self, position):
         menu = QMenu(self.installerReport)
