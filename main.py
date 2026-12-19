@@ -479,11 +479,12 @@ class ProductDetailsDialog(QDialog):
         body.setContentsMargins(4, 4, 4, 4)
         body.setSpacing(12)
 
-        self.image_label = QLabel("No thumbnail available")
+        self.image_label = AspectPixmapLabel("No thumbnail available")
         self.image_label.setObjectName("productPageImage")
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image_label.setMinimumHeight(420)
         self.image_label.setMaximumHeight(640)
+        self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.image_label.setWordWrap(True)
         body.addWidget(self.image_label)
 
@@ -547,14 +548,11 @@ class ProductDetailsDialog(QDialog):
         image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
-            self.image_label.setPixmap(QPixmap())
+            self.image_label.set_source_pixmap(QPixmap())
             self.image_label.setText("No thumbnail available")
         else:
             self.image_label.setText("")
-            self.image_label.setPixmap(pixmap.scaled(
-                820, 600, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation
-            ))
+            self.image_label.set_source_pixmap(pixmap)
 
         fields = [
             ("Creator", creator),
