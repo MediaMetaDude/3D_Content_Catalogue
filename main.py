@@ -631,11 +631,11 @@ class MainWindow:
         self.exportCatalogueButton = QPushButton("Export Catalogue…")
         self.importCatalogueButton = QPushButton("Import Catalogue…")
         settings_tab = self.ui.findChild(QWidget, "settingsTab")
-        settings_buttons = settings_tab.findChild(QWidget, "settingsButtons") if settings_tab else None
-        if settings_buttons and settings_buttons.layout():
+        settings_buttons = settings_tab.findChild(QHBoxLayout, "settingsButtons") if settings_tab else None
+        if settings_buttons:
             for button in (self.exportSetupButton, self.importSetupButton,
                            self.exportCatalogueButton, self.importCatalogueButton):
-                settings_buttons.layout().addWidget(button)
+                settings_buttons.addWidget(button)
         self.exportSetupButton.clicked.connect(self.export_setup)
         self.importSetupButton.clicked.connect(self.import_setup)
         self.exportCatalogueButton.clicked.connect(self.export_catalogue)
