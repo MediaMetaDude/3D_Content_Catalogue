@@ -2613,6 +2613,10 @@ class MainWindow:
             )
             if image_index >= 0:
                 content_layout.removeWidget(old_image)
+                # Detach the Designer placeholder immediately: deleteLater() alone
+                # leaves it briefly visible over the live details panel.
+                old_image.hide()
+                old_image.setParent(None)
                 old_image.deleteLater()
                 self.productDetailsImage = AspectPixmapLabel(
                     "No thumbnail available", self.productDetailsContent
