@@ -3081,15 +3081,19 @@ class MainWindow:
         return False
 
     def shutdown_owned_cms(self):
-        """Gracefully stop the DAZ CMS only when it is safe to do so."""
-        if os.name != "nt":
+        """Stop only the DAZ CMS process launched by this catalogue instance."""
+        if (
+            os.name != "nt"
+            or not self._cms_started_by_this_app
+            or self._cms_started_executable is None
+            or self._cms_started_data_dir is None
+        ):
             return
 
-        try:
-            executable, data_dir = self._cms_cluster_paths()
-        except Exception:
-            return
-
+        # Use the exact cluster this instance launched, not settings that may have
+        # changed while the catalogue was running.
+        executable = self._cms_started_executable
+        data_dir = self._cms_started_data_dir
         pid_file = data_dir / "postmaster.pid"
         if not pid_file.is_file():
             return
