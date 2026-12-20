@@ -4,7 +4,7 @@ QWidget {
     selection-background-color: #365e5b; selection-color: #ffffff;
 }
 QMainWindow, QDialog { background: #202729; }
-QTabWidget::pane { border: 1px solid #3c4a4b; border-radius: 8px; top: -1px; }
+QTabWidget::pane { border: 1px solid #3c4a4b; border-radius: 8px; top: 0px; background: transparent; }
 QTabBar::tab {
     background: #2a3436; color: #bdccca;
     padding: 9px 14px; margin-right: 3px;
