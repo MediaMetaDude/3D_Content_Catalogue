@@ -1395,8 +1395,17 @@ class MainWindow:
         self.cmsReport.setHorizontalHeaderLabels(["Product", "Store ID", "Thumbnail path", "Thumbnail status"])
         self.cmsReport.setSelectionBehavior(ItemView.SelectionBehavior.SelectRows)
         self.cmsReport.setEditTriggers(ItemView.EditTrigger.NoEditTriggers)
-        self.cmsReport.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.cmsReport.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        # Keep every CMS report column user-resizable. Stretch mode on selected columns
+        # made the table difficult to adjust and could clip the final heading.
+        cms_header = self.cmsReport.horizontalHeader()
+        cms_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        cms_header.setMinimumSectionSize(80)
+        self.cmsReport.setColumnWidth(0, 260)  # Product
+        self.cmsReport.setColumnWidth(1, 100)  # Store ID
+        self.cmsReport.setColumnWidth(2, 360)  # Thumbnail path
+        self.cmsReport.setColumnWidth(3, 160)  # Thumbnail status
+        self.cmsReport.setHorizontalScrollMode(ItemView.ScrollMode.ScrollPerPixel)
+        self.cmsReport.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         layout.addWidget(self.cmsReport, 1)
 
     def save_cms_settings(self):
