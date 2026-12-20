@@ -685,10 +685,17 @@ class MainWindow:
             or sqlite_path.text()))
         db_form.addRow("SQLite database file", sqlite_row)
         mariadb_host = QLineEdit(self.settings.get("maria_host", "localhost"), dialog)
+        mariadb_port = QSpinBox(dialog)
+        mariadb_port.setRange(1, 65535)
+        mariadb_port.setValue(int(self.settings.get("maria_port", 3306)))
         mariadb_user = QLineEdit(self.settings.get("maria_user", ""), dialog)
+        mariadb_password = QLineEdit(self.settings.get("maria_password", ""), dialog)
+        mariadb_password.setEchoMode(QLineEdit.EchoMode.Password)
         mariadb_name = QLineEdit(self.settings.get("maria_database", "3d_content_catalogue"), dialog)
         db_form.addRow("MariaDB host", mariadb_host)
+        db_form.addRow("MariaDB port", mariadb_port)
         db_form.addRow("MariaDB username", mariadb_user)
+        db_form.addRow("MariaDB password", mariadb_password)
         db_form.addRow("MariaDB database", mariadb_name)
         layout.addWidget(db_group)
 
@@ -719,7 +726,7 @@ class MainWindow:
             is_sqlite = backend.currentText() == "SQLite"
             sqlite_path.setEnabled(is_sqlite)
             sqlite_browse.setEnabled(is_sqlite)
-            for widget in (mariadb_host, mariadb_user, mariadb_name):
+            for widget in (mariadb_host, mariadb_port, mariadb_user, mariadb_password, mariadb_name):
                 widget.setEnabled(not is_sqlite)
         backend.currentTextChanged.connect(update_backend_fields)
         update_backend_fields()
@@ -735,7 +742,9 @@ class MainWindow:
                 "sqlite_path": sqlite_path.text().strip() or str(DEFAULT_DB),
                 "installer_root": installer_path.text().strip(),
                 "maria_host": mariadb_host.text().strip() or "localhost",
+                "maria_port": mariadb_port.value(),
                 "maria_user": mariadb_user.text().strip(),
+                "maria_password": mariadb_password.text(),
                 "maria_database": mariadb_name.text().strip() or "3d_content_catalogue",
             })
         try:
@@ -1389,7 +1398,8 @@ class MainWindow:
                 for column in ("thumbnail_path", "detail_image_path"):
                     value = str(image_row[column] or "").strip()
                     normalized = value.replace("\\", "/").casefold()
-                    if "/runtime/support/" in normalized:
+                    path_segments = normalized.strip("/")
+                    if "/runtime/support/" in f"/{path_segments}/" or path_segments.startswith("runtime/support/"):
                         image_updates[column] = ""
                 if image_updates:
                     assignments = ", ".join(f"{column}=?" for column in image_updates)
