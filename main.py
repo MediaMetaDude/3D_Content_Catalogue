@@ -865,53 +865,13 @@ class MainWindow:
         self.ui.sqlitePathEdit.setText(self.settings.get("sqlite_path", str(DEFAULT_DB)))
         self.ui.mariaHostEdit.setText(self.settings.get("maria_host", "localhost"))
         self.ui.mariaPortSpin.setValue(int(self.settings.get("maria_port", 3306)))
-        self.install_port_step_buttons(self.ui.mariaPortSpin)
-
-    def install_port_step_buttons(self, spin):
-        """Replace unreliable native spin-box arrows with explicit side-by-side buttons."""
-        from PySide6.QtWidgets import QSpinBox, QToolButton
-
-        if getattr(spin, "_port_step_buttons_installed", False):
-            return
-        spin._port_step_buttons_installed = True
-        spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-
-        parent = spin.parentWidget()
-        parent_layout = parent.layout() if parent else None
-        if parent_layout is None:
-            return
-
-        row = QWidget(parent)
-        row.setObjectName("portSpinControl")
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.setSpacing(4)
-        row_layout.addWidget(spin, 1)
-
-        decrease = QToolButton(row)
-        decrease.setObjectName("portStepButton")
-        decrease.setText("−")
-        decrease.setAccessibleName("Decrease port")
-        decrease.setToolTip("Decrease port number")
-        increase = QToolButton(row)
-        increase.setObjectName("portStepButton")
-        increase.setText("+")
-        increase.setAccessibleName("Increase port")
-        increase.setToolTip("Increase port number")
-        for button in (decrease, increase):
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setFixedSize(30, max(28, spin.sizeHint().height()))
-            row_layout.addWidget(button)
-
-        decrease.clicked.connect(lambda: spin.setValue(spin.value() - 1))
-        increase.clicked.connect(lambda: spin.setValue(spin.value() + 1))
-        parent_layout.replaceWidget(spin, row)
-        spin.setParent(row)
-        row.setMinimumWidth(150)
-
-        self.ui.mariaUserEdit.setText(self.settings.get("maria_user", ""))
-        self.ui.mariaPasswordEdit.setText(self.settings.get("maria_password", ""))
-        self.ui.mariaDatabaseEdit.setText(self.settings.get("maria_database", "3d_content_catalogue"))
+        self.ui.mariaPortSpin.setButtonSymbols(self.ui.mariaPortSpin.ButtonSymbols.NoButtons)
+        self.ui.mariaPortDecreaseButton.clicked.connect(
+            lambda: self.ui.mariaPortSpin.setValue(self.ui.mariaPortSpin.value() - 1)
+        )
+        self.ui.mariaPortIncreaseButton.clicked.connect(
+            lambda: self.ui.mariaPortSpin.setValue(self.ui.mariaPortSpin.value() + 1)
+        )
 
     def collect_settings(self):
         return {"theme": self.ui.themeCombo.currentText(), "backend": self.ui.backendCombo.currentText(),
