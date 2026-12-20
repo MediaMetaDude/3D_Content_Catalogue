@@ -589,7 +589,10 @@ class MainWindow:
 
     def __init__(self):
         APP_DIR.mkdir(parents=True, exist_ok=True)
+        first_run = not SETTINGS_FILE.exists()
         self.settings = self.load_settings()
+        if first_run:
+            self.run_first_run_setup()
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
         # Manifest Import is retired; remove its Designer tab without requiring a UI-file edit.
@@ -647,6 +650,98 @@ class MainWindow:
             try: defaults.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
             except Exception: pass
         return defaults
+
+    def run_first_run_setup(self):
+        """Collect basic database and installer-location settings on first launch."""
+        from PySide6.QtWidgets import QFormLayout, QDialogButtonBox
+
+        dialog = QDialog()
+        dialog.setWindowTitle("Welcome to 3D Content Catalogue")
+        dialog.setMinimumWidth(560)
+        layout = QVBoxLayout(dialog)
+        heading = QLabel("Initial Catalogue Setup")
+        heading.setStyleSheet("font-size: 18px; font-weight: bold;")
+        layout.addWidget(heading)
+        intro = QLabel(
+            "Choose where the catalogue database will live and, if available, where your installer archives are stored. "
+            "You can change these settings later. You can also skip the installer folder and configure it later."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        db_group = QFrame(dialog)
+        db_form = QFormLayout(db_group)
+        backend = QComboBox(dialog)
+        backend.addItems(["SQLite", "MariaDB"])
+        backend.setCurrentText(self.settings.get("backend", "SQLite"))
+        db_form.addRow("Database type", backend)
+        sqlite_path = QLineEdit(self.settings.get("sqlite_path", str(DEFAULT_DB)), dialog)
+        sqlite_row = QHBoxLayout()
+        sqlite_row.addWidget(sqlite_path, 1)
+        sqlite_browse = QPushButton("Browse…", dialog)
+        sqlite_row.addWidget(sqlite_browse)
+        sqlite_browse.clicked.connect(lambda: sqlite_path.setText(
+            QFileDialog.getSaveFileName(dialog, "Choose catalogue database", sqlite_path.text(), "SQLite database (*.sqlite3 *.db);;All files (*)")[0]
+            or sqlite_path.text()))
+        db_form.addRow("SQLite database file", sqlite_row)
+        mariadb_host = QLineEdit(self.settings.get("maria_host", "localhost"), dialog)
+        mariadb_user = QLineEdit(self.settings.get("maria_user", ""), dialog)
+        mariadb_name = QLineEdit(self.settings.get("maria_database", "3d_content_catalogue"), dialog)
+        db_form.addRow("MariaDB host", mariadb_host)
+        db_form.addRow("MariaDB username", mariadb_user)
+        db_form.addRow("MariaDB database", mariadb_name)
+        layout.addWidget(db_group)
+
+        installer_group = QFrame(dialog)
+        installer_form = QFormLayout(installer_group)
+        installer_path = QLineEdit(self.settings.get("installer_root", ""), dialog)
+        installer_row = QHBoxLayout()
+        installer_row.addWidget(installer_path, 1)
+        installer_browse = QPushButton("Browse…", dialog)
+        installer_row.addWidget(installer_browse)
+        installer_browse.clicked.connect(lambda: installer_path.setText(
+            QFileDialog.getExistingDirectory(dialog, "Choose installer folder", installer_path.text() or str(Path.home()))
+            or installer_path.text()))
+        installer_form.addRow("Installer folder (optional)", installer_row)
+        layout.addWidget(installer_group)
+
+        disclaimer = QLabel(
+            "The first scan of a large collection may take several minutes or longer, especially on slower drives. "
+            "During a large import or scan, the application may appear temporarily unresponsive. Please allow it time to finish "
+            "and avoid closing it while it is working. Progress/status messages will be shown where possible."
+        )
+        disclaimer.setWordWrap(True)
+        disclaimer.setFrameShape(QFrame.Shape.StyledPanel)
+        disclaimer.setContentsMargins(8, 8, 8, 8)
+        layout.addWidget(disclaimer)
+
+        def update_backend_fields():
+            is_sqlite = backend.currentText() == "SQLite"
+            sqlite_path.setEnabled(is_sqlite)
+            sqlite_browse.setEnabled(is_sqlite)
+            for widget in (mariadb_host, mariadb_user, mariadb_name):
+                widget.setEnabled(not is_sqlite)
+        backend.currentTextChanged.connect(update_backend_fields)
+        update_backend_fields()
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        # Closing/cancelling setup keeps the safe SQLite defaults and lets the app start.
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.settings.update({
+                "backend": backend.currentText(),
+                "sqlite_path": sqlite_path.text().strip() or str(DEFAULT_DB),
+                "installer_root": installer_path.text().strip(),
+                "maria_host": mariadb_host.text().strip() or "localhost",
+                "maria_user": mariadb_user.text().strip(),
+                "maria_database": mariadb_name.text().strip() or "3d_content_catalogue",
+            })
+        try:
+            SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+        except OSError:
+            pass
 
     def fill_settings(self):
         self.ui.themeCombo.setCurrentText(self.settings.get("theme", "Light (recommended)"))
@@ -1266,6 +1361,9 @@ class MainWindow:
                     if needs_store or needs_prefix:
                         rows_to_process.append(cms_row)
                 cms_rows = rows_to_process
+            from PySide6.QtWidgets import QApplication
+            self.cmsSummary.setText("Reading DAZ CMS content roots and product categories…")
+            QApplication.processEvents()
             roots = self.get_cms_content_roots(conn, schema)
             # Prefer actual CMS content-folder relationships for the main category.
             base_categories, base_category_note = self.get_cms_product_base_categories(conn, schema)
@@ -1276,23 +1374,44 @@ class MainWindow:
             def normalise_store_name(value):
                 return normalise_store_text(value)
             configured_store_map = {normalise_store_name(row["name"]): row for row in configured_stores}
-            # Keep Runtime/Support metadata as a fallback for unmapped products.
+            # Support metadata may still help infer product/store metadata, but Support
+            # artwork is deliberately never assigned as a catalogue thumbnail.
             support_lookup = self.support_metadata_for_roots(roots)
-            imported = skipped = missing_images = no_reference = 0
+            imported = skipped = 0
             stores_assigned = prefixes_assigned = 0
             categories_inferred = 0
             multi_root_products = 0
             report = []
+            # Clear legacy CMS Support artwork paths from existing records, while
+            # preserving installer/custom artwork stored outside Runtime/Support.
+            for image_row in self.db.rows("SELECT id, thumbnail_path, detail_image_path FROM products"):
+                image_updates = {}
+                for column in ("thumbnail_path", "detail_image_path"):
+                    value = str(image_row[column] or "").strip()
+                    normalized = value.replace("\\", "/").casefold()
+                    if "/runtime/support/" in normalized:
+                        image_updates[column] = ""
+                if image_updates:
+                    assignments = ", ".join(f"{column}=?" for column in image_updates)
+                    self.db.execute(
+                        f"UPDATE products SET {assignments} WHERE id=?",
+                        tuple(image_updates.values()) + (image_row["id"],)
+                    )
             self.cmsReport.setSortingEnabled(False)
             self.cmsReport.setRowCount(0)
-            for cms_product_id, name, store_id, token, artists, description, guid, thumb_path in cms_rows:
+            from PySide6.QtWidgets import QApplication
+            for cms_index, (cms_product_id, name, store_id, token, artists, description, guid, thumb_path) in enumerate(cms_rows, 1):
+                if cms_index == 1 or cms_index % 25 == 0:
+                    self.cmsSummary.setText(f"Importing CMS products: {cms_index:,} of {len(cms_rows):,}…")
+                    QApplication.processEvents()
                 name = str(name or "").strip()
                 if not name:
                     skipped += 1
                     continue
-                resolved_thumb, status = self.resolve_cms_thumbnail(thumb_path, roots)
-                if status == "File missing": missing_images += 1
-                elif status == "No reference": no_reference += 1
+                # Do not assign DAZ Runtime/Support thumbnails. Installer Matching is
+                # the sole automatic source of product artwork; unmatched products stay blank.
+                resolved_thumb = ""
+                status = "Awaiting installer image match"
                 # Use the base directory as the primary category source. Match on token
                 # and normalized name; only use name-only matching if the token is absent.
                 product_category = base_categories.get((str(token or "").strip(), name.casefold().strip()))
@@ -1427,12 +1546,11 @@ class MainWindow:
                 f"{'Update complete' if update_only else 'Full import complete'}. CMS products checked: {cms_total_rows:,}; "
                 f"products selected for processing: {len(cms_rows):,}; added to catalogue: {imported:,}; "
                 f"already present/skipped: {skipped:,}; stores assigned/filled: {stores_assigned:,}; "
-                f"prefixes assigned/filled: {prefixes_assigned:,}; thumbnail files missing: {missing_images:,}; "
-                f"no thumbnail reference: {no_reference:,}; categories assigned: {categories_inferred:,}; "
+                f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
                 f"DAZ CMS connection remained read-only. "
                 + (f"Note: {base_category_note}. " if base_category_note else "Categories primarily use DAZ CMS base directories. ")
-                + "Products without a linked content root may use unambiguous Runtime/Support metadata as a fallback."
+                + "Runtime/Support artwork is not assigned; run Installer Matching to locate suitable product images."
             )
             QMessageBox.information(self.ui, "CMS catalogue operation complete", self.cmsSummary.text())
         except Exception as exc:
@@ -1823,7 +1941,21 @@ class MainWindow:
         self.save_installer_root()
         archive_exts = {".zip", ".rar", ".7z", ".exe", ".msi", ".pkg"}
         image_exts = {".jpg", ".jpeg", ".png", ".webp"}
-        files = [f for f in root.rglob("*") if f.is_file()]
+        from PySide6.QtWidgets import QApplication
+        files = []
+        self.installerSummary.setText("Scanning installer folders… large collections may take a while.")
+        QApplication.processEvents()
+        for scan_index, file_path in enumerate(root.rglob("*"), 1):
+            try:
+                if file_path.is_file():
+                    files.append(file_path)
+            except OSError:
+                continue
+            if scan_index % 500 == 0:
+                self.installerSummary.setText(
+                    f"Scanning installer folders… checked {scan_index:,} filesystem entries."
+                )
+                QApplication.processEvents()
         all_archives_found = [f for f in files if f.suffix.casefold() in archive_exts]
         known_archive_paths = {
             str(row["path"] or "").casefold()
@@ -1841,7 +1973,12 @@ class MainWindow:
                 images_by_stem.setdefault(self.filename_key(file.stem), []).append(file)
         products = self.db.rows("SELECT id,name,store,store_product_id,store_prefix,thumbnail_path,detail_image_path FROM products")
         matched = 0; ambiguous = 0; unmatched = 0; report = []
-        for archive in archives_found:
+        for archive_index, archive in enumerate(archives_found, 1):
+            if archive_index == 1 or archive_index % 25 == 0:
+                self.installerSummary.setText(
+                    f"Matching installer archives: {archive_index:,} of {len(archives_found):,}…"
+                )
+                QApplication.processEvents()
             parsed = self.parse_installer_stem(archive.stem)
             if not parsed:
                 unmatched += 1
