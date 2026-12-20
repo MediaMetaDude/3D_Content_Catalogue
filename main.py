@@ -828,10 +828,12 @@ class MainWindow:
         if not path:
             return
         try:
-            settings = dict(self.collect_settings())
-            # Keep credentials and machine-specific database targets local.
-            for key in ("maria_password", "cms_password", "sqlite_path"):
-                settings.pop(key, None)
+            current_settings = self.collect_settings()
+            # Export only portable preferences; database targets and credentials stay local.
+            settings = {
+                "theme": current_settings.get("theme", "Light (recommended)"),
+                "installer_root": current_settings.get("installer_root", "")
+            }
             stores = self._json_rows("stores")
             payload = {
                 "format": "3d-content-catalogue-setup",
