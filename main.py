@@ -633,10 +633,11 @@ class ProductDetailsDialog:
             else:
                 archive_status = "? Status unknown"
 
-        # Installation is not inferred from archive presence. Until we have a
-        # reliable installation source, show an honest neutral unknown indicator.
+        # Installation is sourced from the DAZ CMS product list; archive availability
+        # is evaluated independently from the catalogue archive records above.
+        installation_status = self.controller.cms_installation_status(name)
         metadata_lines.extend([
-            "Installation: ? Unknown (not yet tracked)",
+            f"Installation: {installation_status}",
             f"Archive: {archive_status}",
         ])
         self.metadata.setPlainText("\n".join(metadata_lines))
@@ -673,6 +674,8 @@ class MainWindow:
         self._cms_started_by_this_app = False
         self._cms_started_executable = None
         self._cms_started_data_dir = None
+        # Lazy, session-local cache of names from DAZ CMS tblProduct.
+        self._installed_cms_names = None
         APP_DIR.mkdir(parents=True, exist_ok=True)
         first_run = not SETTINGS_FILE.exists()
         self.settings = self.load_settings()
@@ -1668,6 +1671,71 @@ class MainWindow:
             "The DAZ CMS server did not accept a database connection within 25 seconds. "
             f"Last connection error: {last_error}."
         )
+
+    @staticmethod
+    def _normalise_product_name(value):
+        """Normalise product names for case-insensitive, whitespace-tolerant matching."""
+        return " ".join(str(value or "").split()).casefold()
+
+    def cms_installation_status(self, product_name):
+        """Return installation status using DAZ CMS tblProduct.fldProductName.
+
+        The CMS list is read once per application session and cached. This avoids
+        reconnecting for every product page and does not inspect individual files.
+        A failed CMS connection is not cached, so the next request can retry.
+        """
+        if self._installed_cms_names is None:
+            conn = None
+            try:
+                conn = self.open_readonly_cms()
+                configured_schema = self.cmsSchemaEdit.text().strip() or "dzcontent"
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", configured_schema):
+                    raise RuntimeError("CMS schema must contain only letters, numbers and underscores.")
+
+                with conn.cursor() as cur:
+                    # Locate the exact legacy product-name field. Prefer the configured
+                    # schema, but support installations where the legacy tables are in
+                    # public or another schema.
+                    cur.execute(
+                        "SELECT table_schema FROM information_schema.columns "
+                        "WHERE lower(table_name)=lower(%s) AND lower(column_name)=lower(%s) "
+                        "ORDER BY CASE WHEN table_schema=%s THEN 0 "
+                        "WHEN table_schema='public' THEN 1 ELSE 2 END, table_schema",
+                        ("tblProduct", "fldProductName", configured_schema),
+                    )
+                    schema_rows = cur.fetchall()
+                    if not schema_rows:
+                        raise RuntimeError(
+                            "Could not find tblProduct.fldProductName in the DAZ CMS database."
+                        )
+                    product_schema = str(schema_rows[0][0])
+                    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", product_schema):
+                        raise RuntimeError("The CMS product table schema name is invalid.")
+                    cur.execute(
+                        f'SELECT "fldProductName" FROM "{product_schema}"."tblProduct" '
+                        'WHERE "fldProductName" IS NOT NULL'
+                    )
+                    self._installed_cms_names = {
+                        self._normalise_product_name(row[0])
+                        for row in cur.fetchall()
+                        if self._normalise_product_name(row[0])
+                    }
+                if not self._installed_cms_names:
+                    self._installed_cms_names = set()
+            except Exception as exc:
+                return f"? Unknown (CMS unavailable: {exc})"
+            finally:
+                if conn is not None:
+                    try:
+                        conn.rollback()
+                        conn.close()
+                    except Exception:
+                        pass
+
+        key = self._normalise_product_name(product_name)
+        if key and key in self._installed_cms_names:
+            return "✓ Installed"
+        return "✗ Not in DAZ CMS"
 
     def get_cms_content_roots(self, conn, schema):
         """Read the authoritative DAZ CMS content roots from tblBasePath.
