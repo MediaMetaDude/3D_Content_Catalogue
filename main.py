@@ -12,7 +12,7 @@ from datetime import datetime
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PySide6.QtCore import QFile, Qt, QSize, QTimer
+from PySide6.QtCore import QFile, Qt, QSize
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QPainterPath
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
