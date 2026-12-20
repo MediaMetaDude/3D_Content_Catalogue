@@ -2632,61 +2632,47 @@ class MainWindow:
                 left_layout.addItem(item)
 
         self.catalogueSplitter.addWidget(left)
-        panel = QFrame(self.catalogueSplitter)
-        panel.setObjectName("productDetailsPanel")
-        panel.setMinimumWidth(270)
-        panel_layout = QVBoxLayout(panel)
-        panel_layout.setContentsMargins(10, 10, 10, 10)
-        panel_layout.setSpacing(6)
+        panel = load_ui("ProductDetailsPanel.ui", self.catalogueSplitter)
+        self.productDetailsTitle = panel.findChild(QLabel, "productDetailsTitle")
+        self.productDetailsHint = panel.findChild(QLabel, "productDetailsHint")
+        self.productDetailsScroll = panel.findChild(QScrollArea, "productDetailsScroll")
+        self.productDetailsContent = panel.findChild(QWidget, "productDetailsContent")
+        self.productDetailsMeta = panel.findChild(QLabel, "productDetailsMeta")
+        self.productDetailsPageButton = panel.findChild(QPushButton, "productDetailsPageButton")
+        self.productDetailsEditButton = panel.findChild(QPushButton, "productDetailsEditButton")
+        old_image = panel.findChild(QLabel, "productDetailsImage")
+        content_layout = self.productDetailsContent.layout()
 
-        self.productDetailsTitle = QLabel("Product Details", panel)
-        self.productDetailsTitle.setObjectName("productDetailsTitle")
-        self.productDetailsTitle.setWordWrap(True)
-        self.productDetailsTitle.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        panel_layout.addWidget(self.productDetailsTitle)
+        # Keep rounded artwork rendering in Python while all panel geometry,
+        # spacing and widget placement are editable in ProductDetailsPanel.ui.
+        if old_image is not None and content_layout is not None:
+            image_index = next(
+                (i for i in range(content_layout.count())
+                 if content_layout.itemAt(i).widget() is old_image),
+                -1,
+            )
+            if image_index >= 0:
+                content_layout.removeWidget(old_image)
+                old_image.deleteLater()
+                self.productDetailsImage = AspectPixmapLabel(
+                    "No thumbnail available", self.productDetailsContent
+                )
+                self.productDetailsImage.setObjectName("productDetailsImage")
+                self.productDetailsImage.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.productDetailsImage.setMinimumHeight(220)
+                self.productDetailsImage.setMaximumHeight(620)
+                self.productDetailsImage.setSizePolicy(
+                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+                )
+                self.productDetailsImage.setWordWrap(True)
+                content_layout.insertWidget(image_index, self.productDetailsImage, 1)
+            else:
+                self.productDetailsImage = old_image
+        else:
+            self.productDetailsImage = old_image
 
-        self.productDetailsHint = QLabel("Select a product to view its details.", panel)
-        self.productDetailsHint.setObjectName("productDetailsHint")
-        self.productDetailsHint.setWordWrap(True)
-        self.productDetailsHint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        panel_layout.addWidget(self.productDetailsHint)
-
-        self.productDetailsScroll = QScrollArea(panel)
-        self.productDetailsScroll.setWidgetResizable(True)
-        self.productDetailsScroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.productDetailsContent = QWidget(self.productDetailsScroll)
-        content_layout = QVBoxLayout(self.productDetailsContent)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(4)
-
-        self.productDetailsImage = AspectPixmapLabel("No thumbnail available", self.productDetailsContent)
-        self.productDetailsImage.setObjectName("productDetailsImage")
-        self.productDetailsImage.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.productDetailsImage.setMinimumHeight(220)
-        self.productDetailsImage.setMaximumHeight(620)
-        self.productDetailsImage.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.productDetailsImage.setWordWrap(True)
-        content_layout.addWidget(self.productDetailsImage, 1)
-
-        self.productDetailsMeta = QLabel("Select a product to see its key information.", self.productDetailsContent)
-        self.productDetailsMeta.setObjectName("productDetailsMeta")
-        self.productDetailsMeta.setWordWrap(True)
-        self.productDetailsMeta.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        self.productDetailsMeta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        content_layout.addWidget(self.productDetailsMeta)
-
-        self.productDetailsScroll.setWidget(self.productDetailsContent)
-        panel_layout.addWidget(self.productDetailsScroll, 1)
-
-        self.productDetailsPageButton = QPushButton("View Product Page…", panel)
-        self.productDetailsPageButton.setEnabled(False)
         self.productDetailsPageButton.clicked.connect(self.open_product_page_from_details)
-        panel_layout.addWidget(self.productDetailsPageButton)
-
-        self.productDetailsEditButton = QPushButton("Edit Product…", panel)
-        self.productDetailsEditButton.setEnabled(False)
         self.productDetailsEditButton.clicked.connect(self.edit_product_from_details)
-        panel_layout.addWidget(self.productDetailsEditButton)
 
         self.catalogueSplitter.addWidget(panel)
         self.catalogueSplitter.setStretchFactor(0, 3)
