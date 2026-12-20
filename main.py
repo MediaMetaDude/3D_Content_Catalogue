@@ -668,7 +668,7 @@ class MainWindow:
     # editing, and sorting; it is not useful as a visible catalogue field.
     HEADERS = ["DB ID", "Product", "Creator", "Store", "Product ID", "Type", "Tags", "Archives"]
 
-    def __init__(self):
+    def __init__(self, startup_backend_override=None):
         # Track only a CMS process launched by this catalogue instance. Never assume
         # an already-running DAZ CMS belongs to us.
         self._cms_started_by_this_app = False
@@ -681,6 +681,10 @@ class MainWindow:
         self.settings = self.load_settings()
         if first_run:
             self.run_first_run_setup()
+        # A startup-only fallback must not overwrite the user's saved backend.
+        # It remains in effect for this session unless the user explicitly saves settings.
+        if startup_backend_override:
+            self.settings["backend"] = startup_backend_override
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
         # Manifest Import is retired; remove its Designer tab without requiring a UI-file edit.
@@ -3116,11 +3120,47 @@ class MainWindow:
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("3D Content Catalogue")
-    try:
-        window = MainWindow()
-    except Exception as exc:
-        QMessageBox.critical(None, "Startup error", str(exc))
-        return 1
+    startup_backend_override = None
+
+    while True:
+        try:
+            window = MainWindow(startup_backend_override=startup_backend_override)
+            break
+        except Exception as exc:
+            # If the saved backend is MariaDB but the server is unavailable, offer
+            # recovery choices instead of making the whole catalogue unusable.
+            try:
+                saved_settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                saved_settings = {}
+
+            if saved_settings.get("backend", "SQLite") == "MariaDB" and startup_backend_override is None:
+                dialog = QMessageBox()
+                dialog.setIcon(QMessageBox.Icon.Warning)
+                dialog.setWindowTitle("Database connection failed")
+                dialog.setText("The catalogue could not connect to MariaDB.")
+                dialog.setInformativeText(
+                    f"{exc}\n\nYou can retry the connection, open the catalogue with SQLite "
+                    "for this session, or exit. Your saved MariaDB settings will not be changed "
+                    "unless you explicitly save settings while using SQLite."
+                )
+                retry_button = dialog.addButton("Retry", QMessageBox.ButtonRole.AcceptRole)
+                sqlite_button = dialog.addButton(
+                    "Use SQLite for this session", QMessageBox.ButtonRole.ActionRole
+                )
+                dialog.addButton("Exit", QMessageBox.ButtonRole.RejectRole)
+                dialog.exec()
+                clicked = dialog.clickedButton()
+                if clicked is retry_button:
+                    continue
+                if clicked is sqlite_button:
+                    startup_backend_override = "SQLite"
+                    continue
+                return 1
+
+            QMessageBox.critical(None, "Startup error", str(exc))
+            return 1
+
     window.show()
     app.aboutToQuit.connect(window.shutdown_owned_cms)
     return app.exec()
