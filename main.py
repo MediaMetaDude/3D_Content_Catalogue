@@ -364,6 +364,11 @@ class ProductDialog(QDialog):
         if thumb_found:
             thumb_layout, thumb_index = thumb_found
             thumb_layout.removeWidget(old_thumb)
+            # Hide and detach the Designer placeholder immediately. deleteLater()
+            # alone leaves it alive until Qt processes deferred-delete events, so
+            # it can briefly paint at its old default position (0, 0, 100, 30).
+            old_thumb.hide()
+            old_thumb.setParent(None)
             old_thumb.deleteLater()
             self.ui.thumbnailPathEdit = DropLineEdit(self.ui, on_files=self.drop_thumbnail_files)
             self.ui.thumbnailPathEdit.setObjectName("thumbnailPathEdit")
@@ -373,6 +378,10 @@ class ProductDialog(QDialog):
         if list_found:
             parent_layout, list_index = list_found
             parent_layout.removeWidget(old_list)
+            # Prevent the detached Designer placeholder from painting while its
+            # deferred deletion is pending.
+            old_list.hide()
+            old_list.setParent(None)
             old_list.deleteLater()
             self.ui.archiveList = DropListWidget(self.ui, on_files=self.add_archive_paths)
             self.ui.archiveList.setObjectName("archiveList")
@@ -2876,92 +2885,7 @@ class MainWindow:
         # Populate again now that the controller is available, so legacy numeric
         # store IDs are resolved to their display names in the product form.
         dialog.populate()
-        # Temporary diagnostics for the unexplained white "Products" pill.
-        # Run after the dialog is shown and Qt has activated its layouts; logging
-        # before exec() reports placeholder 100x30 geometries and can include
-        # widgets that are queued for deletion.
-        def log_edit_product_widgets():
-            try:
-                from PySide6.QtWidgets import QTabBar, QTabWidget
-                diagnostic_lines = ["EDIT PRODUCT WIDGET DIAGNOSTICS (after show/layout)"]
-                def describe_widget(widget, depth=0):
-                    if widget is None:
-                        return
-                    class_name = type(widget).__name__
-                    object_name = widget.objectName()
-                    geometry = widget.geometry()
-                    details = []
-                    if isinstance(widget, QLabel):
-                        details.append("text=" + repr(widget.text()[:120]))
-                    if isinstance(widget, QTabBar):
-                        details.append("tabs=" + repr([widget.tabText(i) for i in range(widget.count())]))
-                    if isinstance(widget, QTabWidget):
-                        details.append("tabs=" + repr([widget.tabText(i) for i in range(widget.count())]))
-                    style = widget.styleSheet().replace("\\n", " ")[:180]
-                    if style:
-                        details.append("style=" + repr(style))
-                    diagnostic_lines.append(
-                        "  " * depth + f"{class_name} objectName={object_name!r} "
-                        f"geometry=({geometry.x()},{geometry.y()},{geometry.width()},{geometry.height()}) "
-                        + " ".join(details)
-                    )
-                    for child in widget.children():
-                        if isinstance(child, QWidget):
-                            describe_widget(child, depth + 1)
-                describe_widget(dialog.ui)
 
-                # The reported white pill may be painted by a widget behind the
-                # dialog, so also record the main window's tab widgets and any
-                # labels containing "Products", plus the dialog's parent chain.
-                diagnostic_lines.append("EDIT PRODUCT PARENT CHAIN")
-                ancestor = dialog.ui
-                depth = 0
-                while ancestor is not None and depth < 8:
-                    geometry = ancestor.geometry()
-                    diagnostic_lines.append(
-                        f"  depth={depth} {type(ancestor).__name__} "
-                        f"objectName={ancestor.objectName()!r} "
-                        f"geometry=({geometry.x()},{geometry.y()},{geometry.width()},{geometry.height()}) "
-                        f"visible={ancestor.isVisible()} style={ancestor.styleSheet()[:180]!r}"
-                    )
-                    ancestor = ancestor.parentWidget()
-                    depth += 1
-
-                main_ui = getattr(self, "ui", None)
-                if main_ui is not None:
-                    diagnostic_lines.append("MAIN WINDOW TAB/LABEL DIAGNOSTICS")
-                    def find_tabs_and_product_labels(widget, depth=0):
-                        if widget is None:
-                            return
-                        class_name = type(widget).__name__
-                        if class_name in ("QTabBar", "QTabWidget") or (
-                            isinstance(widget, QLabel) and "product" in widget.text().casefold()
-                        ):
-                            geometry = widget.geometry()
-                            extra = ""
-                            if class_name == "QTabBar":
-                                extra = " tabs=" + repr([widget.tabText(i) for i in range(widget.count())])
-                            elif class_name == "QTabWidget":
-                                extra = " tabs=" + repr([widget.tabText(i) for i in range(widget.count())])
-                            elif isinstance(widget, QLabel):
-                                extra = " text=" + repr(widget.text()[:120])
-                            diagnostic_lines.append(
-                                "  " * depth + f"{class_name} objectName={widget.objectName()!r} "
-                                f"geometry=({geometry.x()},{geometry.y()},{geometry.width()},{geometry.height()}) "
-                                f"visible={widget.isVisible()}{extra} style={widget.styleSheet()[:180]!r}"
-                            )
-                        for child in widget.children():
-                            if isinstance(child, QWidget):
-                                find_tabs_and_product_labels(child, depth + 1)
-                    find_tabs_and_product_labels(main_ui)
-
-                app = QApplication.instance()
-                if app is not None and app.styleSheet():
-                    diagnostic_lines.append("APPLICATION STYLESHEET=" + repr(app.styleSheet()[:300]))
-                write_cms_debug_log("\\n".join(diagnostic_lines))
-            except Exception:
-                write_cms_debug_log("Edit Product widget diagnostics failed:\\n" + traceback.format_exc())
-        QTimer.singleShot(0, log_edit_product_widgets)
         if dialog.exec() == QDialog.DialogCode.Accepted: self.refresh_all()
 
     def selected_id(self, table):
