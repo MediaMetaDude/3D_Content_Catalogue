@@ -51,8 +51,16 @@ QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
 QListWidget::item { padding: 5px; border-radius: 6px; }
 QListWidget::item:selected { background: #365e5b; color: #ffffff; }
 QWidget#productDetailsPanel { background: #293335; border: 1px solid #3c4a4b; border-radius: 10px; }
-QLabel#productDetailsTitle { color: #a8d7cd; font-size: 16px; font-weight: 600; }
-QLabel#productDetailsHint { color: #9cadaa; }
+QLabel#productDetailsTitle {
+    color: #a8d7cd; font-size: 16px; font-weight: 600;
+    background: #303c3e; border: 1px solid #3c4a4b;
+    border-radius: 9px; padding: 8px 10px;
+}
+QLabel#productDetailsHint {
+    color: #bdccca; background: #293335;
+    border: 1px solid #3c4a4b; border-radius: 8px;
+    padding: 6px 10px;
+}
 
 QLabel#productDetailsImage {
     background: #252f31; color: #9cadaa;
