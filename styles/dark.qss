@@ -73,12 +73,20 @@ QLabel#productPageImage {
 QWidget#productDetailsPanel { padding: 2px; }
 QLabel#productDetailsMeta { line-height: 1.35; }
 
-/* Product names and subtitles are ordinary text, not rounded cards. */
-QLabel#productPageName, QLabel#productPageSubtitle {
-    background: transparent;
-    border: none;
-    border-radius: 0px;
-    padding: 0px;
+/* Rounded product title and store/vendor header on the product details page. */
+QLabel#productPageName {
+    background: #303c3e;
+    color: #a8d7cd;
+    border: 1px solid #3c4a4b;
+    border-radius: 9px;
+    padding: 8px 12px;
+}
+QLabel#productPageSubtitle {
+    background: #293335;
+    color: #bdccca;
+    border: 1px solid #3c4a4b;
+    border-radius: 8px;
+    padding: 6px 12px;
 }
 QLabel#productDetailsSectionHeading {
     background: transparent;
