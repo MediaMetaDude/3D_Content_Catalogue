@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
     QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
-    QComboBox, QListWidgetItem,
+    QComboBox, QListWidgetItem, QProgressBar,
     QSplitter, QScrollArea, QFrame, QSizePolicy,
 )
 
@@ -93,11 +93,9 @@ class ThumbnailBatchWorker(QRunnable):
             if not image_path.is_file():
                 return QImage()
             stat = image_path.stat()
-            cache_dir = thumbnail_cache_directory()
-            fingerprint = hashlib.sha256(
-                f"{image_path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{size}|{radius}".encode("utf-8", errors="replace")
-            ).hexdigest()
-            cache_path = cache_dir / f"{fingerprint}.png"
+            cache_path = thumbnail_cache_path_for_source(image_path, size, radius)
+            if cache_path is None:
+                return QImage()
             return cls._load_image_cached(
                 str(image_path), stat.st_mtime_ns, stat.st_size, size, radius, str(cache_path)
             )
@@ -150,6 +148,83 @@ class ThumbnailGridReceiver(QObject):
             QTimer.singleShot(0, lambda: self.owner._load_thumbnail_batch(
                 self.key, self.rows, self.generation, next_start, self
             ))
+
+
+class ThumbnailCacheWorkerSignals(QObject):
+    progress = Signal(str, int, int, str)
+    finished = Signal(str, int, int, str)
+
+
+class ThumbnailCacheWorker(QRunnable):
+    """Build/update the persistent cache or remove cache files no longer referenced."""
+    def __init__(self, mode, rows):
+        super().__init__()
+        self.mode = mode
+        self.rows = rows
+        self.signals = ThumbnailCacheWorkerSignals()
+
+    def run(self):
+        total = len(self.rows)
+        completed = 0
+        missing = 0
+        try:
+            cache_dir = thumbnail_cache_directory()
+            if self.mode == "clean":
+                expected = set()
+                for index, row in enumerate(self.rows, 1):
+                    try:
+                        source = str(row["thumbnail_path"] or "").strip()
+                    except Exception:
+                        source = ""
+                    cache_path = thumbnail_cache_path_for_source(source)
+                    if cache_path is not None:
+                        expected.add(str(cache_path.resolve()).casefold())
+                    completed = index
+                    if index % 100 == 0 or index == total:
+                        self.signals.progress.emit(
+                            self.mode, completed, total, f"Checking catalogue images: {completed:,} of {total:,}"
+                        )
+                removed = 0
+                if cache_dir.is_dir():
+                    for entry in cache_dir.iterdir():
+                        if not entry.is_file():
+                            continue
+                        if entry.suffix.lower() == ".png" and str(entry.resolve()).casefold() not in expected:
+                            try:
+                                entry.unlink()
+                                removed += 1
+                            except OSError:
+                                missing += 1
+                self.signals.finished.emit(self.mode, removed, missing,
+                    f"Cache cleanup complete. Removed {removed:,} obsolete image(s)." if not missing
+                    else f"Cache cleanup complete. Removed {removed:,} obsolete image(s); {missing:,} could not be removed.")
+                return
+
+            ready = 0
+            for index, row in enumerate(self.rows, 1):
+                try:
+                    source = str(row["thumbnail_path"] or "").strip()
+                except Exception:
+                    source = ""
+                if not source or not Path(source).is_file():
+                    missing += 1
+                else:
+                    image = ThumbnailBatchWorker.load_thumbnail(source)
+                    if image.isNull():
+                        missing += 1
+                    else:
+                        ready += 1
+                completed = index
+                if index % 10 == 0 or index == total:
+                    self.signals.progress.emit(
+                        self.mode, completed, total, f"Building/updating cache: {completed:,} of {total:,}"
+                    )
+            self.signals.finished.emit(
+                self.mode, ready, missing,
+                f"Cache update complete. {ready:,} thumbnail(s) ready; {missing:,} product(s) have no usable thumbnail."
+            )
+        except Exception as exc:
+            self.signals.finished.emit(self.mode, completed, missing, f"Cache operation failed: {exc}")
 
 
 class AspectPixmapLabel(QLabel):
@@ -273,6 +348,21 @@ def thumbnail_cache_directory():
         # MariaDB has no local database file; use the application's local data folder.
         catalogue_folder = APP_DIR
     return catalogue_folder / "cache" / "thumbnails"
+
+
+def thumbnail_cache_path_for_source(path, size=120, radius=12):
+    """Return the persistent cache filename for a source image, or None if unavailable."""
+    try:
+        image_path = Path(str(path or "")).expanduser()
+        if not image_path.is_file():
+            return None
+        stat = image_path.stat()
+        fingerprint = hashlib.sha256(
+            f"{image_path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{size}|{radius}".encode("utf-8", errors="replace")
+        ).hexdigest()
+        return thumbnail_cache_directory() / f"{fingerprint}.png"
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return None
 
 
 def load_ui(filename, parent=None):
@@ -866,6 +956,7 @@ class MainWindow:
         self.add_cms_import_tab()
         self.add_store_tab()
         self.add_installer_tab()
+        self.add_thumbnail_cache_tab()
         self.setup_product_details_panel()
         self.add_view_switches()
         self.ui.productsTable.itemSelectionChanged.connect(self.update_product_details_from_table)
@@ -3019,6 +3110,118 @@ class MainWindow:
     def edit_product_from_details(self):
         if self.current_details_product_id is not None:
             self.edit_product_by_id(self.current_details_product_id)
+
+    def add_thumbnail_cache_tab(self):
+        """Add explicit controls for preparing and cleaning the persistent thumbnail cache."""
+        self.thumbnailCacheTab = QWidget()
+        self.thumbnailCacheTab.setObjectName("thumbnailCacheTab")
+        self.ui.mainTabs.addTab(self.thumbnailCacheTab, "Thumbnail Cache")
+        layout = QVBoxLayout(self.thumbnailCacheTab)
+
+        heading = QLabel("Thumbnail Cache")
+        heading.setStyleSheet("font-size: 18px; font-weight: bold;")
+        layout.addWidget(heading)
+
+        description = QLabel(
+            "Prepare thumbnails here before switching to thumbnail view. The cache is stored in "
+            "the configured catalogue folder under cache/thumbnails. Build / Update reuses valid "
+            "cached images and generates only missing or changed thumbnails. Cleanup removes cached "
+            "images that are no longer referenced by products in this catalogue."
+        )
+        description.setWordWrap(True)
+        layout.addWidget(description)
+
+        actions = QHBoxLayout()
+        self.thumbnailCacheUpdateButton = QPushButton("Build / Update Cache")
+        self.thumbnailCacheUpdateButton.setToolTip(
+            "Prepare cached thumbnails for every product without opening thumbnail view."
+        )
+        self.thumbnailCacheCleanButton = QPushButton("Remove Obsolete Cache Images")
+        self.thumbnailCacheCleanButton.setToolTip(
+            "Delete cache images that are not referenced by the current catalogue or its current source images."
+        )
+        actions.addWidget(self.thumbnailCacheUpdateButton)
+        actions.addWidget(self.thumbnailCacheCleanButton)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+
+        self.thumbnailCacheProgress = QProgressBar()
+        self.thumbnailCacheProgress.setRange(0, 100)
+        self.thumbnailCacheProgress.setValue(0)
+        self.thumbnailCacheProgress.setTextVisible(True)
+        layout.addWidget(self.thumbnailCacheProgress)
+
+        self.thumbnailCacheStatus = QLabel("Cache has not been checked this session.")
+        self.thumbnailCacheStatus.setWordWrap(True)
+        layout.addWidget(self.thumbnailCacheStatus)
+        layout.addStretch(1)
+
+        self.thumbnailCacheUpdateButton.clicked.connect(self.update_thumbnail_cache)
+        self.thumbnailCacheCleanButton.clicked.connect(self.clean_thumbnail_cache)
+
+    def _start_thumbnail_cache_operation(self, mode):
+        if getattr(self, "_thumbnail_cache_worker_active", False):
+            return
+        try:
+            rows = self.db.rows("SELECT id, name, thumbnail_path FROM products ORDER BY name COLLATE NOCASE")
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Thumbnail Cache", f"Could not read catalogue products.\\n\\n{exc}")
+            return
+
+        self._thumbnail_cache_worker_active = True
+        self.thumbnailCacheUpdateButton.setEnabled(False)
+        self.thumbnailCacheCleanButton.setEnabled(False)
+        self.thumbnailCacheProgress.setRange(0, max(1, len(rows)))
+        self.thumbnailCacheProgress.setValue(0)
+        self.thumbnailCacheStatus.setText(
+            "Preparing thumbnail cache…" if mode == "update" else "Checking for obsolete cached images…"
+        )
+
+        worker = ThumbnailCacheWorker(mode, rows)
+        worker.signals.progress.connect(self._thumbnail_cache_progress)
+        worker.signals.finished.connect(self._thumbnail_cache_finished)
+        # Keep Python wrappers alive until the worker has completed.
+        if not hasattr(self, "_thumbnail_cache_workers"):
+            self._thumbnail_cache_workers = []
+        self._thumbnail_cache_workers.append(worker)
+        worker.signals.finished.connect(lambda *_args, w=worker: self._release_thumbnail_cache_worker(w))
+        QThreadPool.globalInstance().start(worker)
+
+    @Slot(str, int, int, str)
+    def _thumbnail_cache_progress(self, mode, completed, total, message):
+        self.thumbnailCacheProgress.setRange(0, max(1, total))
+        self.thumbnailCacheProgress.setValue(completed)
+        self.thumbnailCacheStatus.setText(message)
+
+    @Slot(str, int, int, str)
+    def _thumbnail_cache_finished(self, mode, result_count, issue_count, message):
+        self._thumbnail_cache_worker_active = False
+        self.thumbnailCacheUpdateButton.setEnabled(True)
+        self.thumbnailCacheCleanButton.setEnabled(True)
+        self.thumbnailCacheProgress.setRange(0, 1)
+        self.thumbnailCacheProgress.setValue(1)
+        self.thumbnailCacheStatus.setText(message)
+
+    def _release_thumbnail_cache_worker(self, worker):
+        workers = getattr(self, "_thumbnail_cache_workers", [])
+        if worker in workers:
+            workers.remove(worker)
+
+    def update_thumbnail_cache(self):
+        self._start_thumbnail_cache_operation("update")
+
+    def clean_thumbnail_cache(self):
+        choice = QMessageBox.question(
+            self.ui,
+            "Remove Obsolete Cache Images",
+            "This will delete cached thumbnail files that are no longer referenced by the current catalogue, "
+            "including cache files for products that have been removed. Original product images and catalogue "
+            "records will not be deleted. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if choice == QMessageBox.StandardButton.Yes:
+            self._start_thumbnail_cache_operation("clean")
 
     def add_view_switches(self):
         # Add per-page Text / Thumbnails toggles and visual grids without altering the existing Designer tables.
