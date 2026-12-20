@@ -24,7 +24,7 @@ QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus {
 }
 QComboBox { padding: 5px 8px; min-height: 22px; }
 QSpinBox, QDoubleSpinBox { padding-right: 5px; }
-QToolButton#portStepButton {
+QToolButton#mariaPortDecreaseButton, QToolButton#mariaPortIncreaseButton {
     background: #3a484a;
     color: #f0f7f6;
     border: 1px solid #536769;
@@ -32,11 +32,11 @@ QToolButton#portStepButton {
     font-size: 16px;
     font-weight: 600;
 }
-QToolButton#portStepButton:hover {
+QToolButton#mariaPortDecreaseButton:hover, QToolButton#mariaPortIncreaseButton:hover {
     background: #526b6d;
     border-color: #79aaa1;
 }
-QToolButton#portStepButton:pressed {
+QToolButton#mariaPortDecreaseButton:pressed, QToolButton#mariaPortIncreaseButton:pressed {
     background: #2f5a55;
 }
 QComboBox::drop-down { width: 24px; border: none; }
