@@ -286,9 +286,8 @@ class Database:
 
 class DropLineEdit(QLineEdit):
     """Line edit that accepts a file dragged from Explorer or Dolphin."""
-    def __init__(self, parent=None, file_filter=None, on_files=None):
+    def __init__(self, parent=None, on_files=None):
         super().__init__(parent)
-        self.file_filter = file_filter
         self.on_files = on_files
         self.setAcceptDrops(True)
 
@@ -640,7 +639,6 @@ class ProductDetailsDialog:
         )
 
     def copy_all_details(self):
-        from PySide6.QtWidgets import QApplication
         parts = [
             self.name_label.text(),
             self.subtitle_label.text(),
@@ -678,12 +676,6 @@ class MainWindow:
             self.settings["backend"] = startup_backend_override
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
-        # Manifest Import is retired; remove its Designer tab without requiring a UI-file edit.
-        manifest_tab = getattr(self.ui, "manifestTab", None)
-        if manifest_tab is not None:
-            manifest_index = self.ui.mainTabs.indexOf(manifest_tab)
-            if manifest_index >= 0:
-                self.ui.mainTabs.removeTab(manifest_index)
         self.ui.resize(1120, 760)
         self.apply_theme()
         self.ui.catalogueSearchButton.clicked.connect(self.search_catalogue)
@@ -1068,7 +1060,7 @@ class MainWindow:
                 "format": "3d-content-catalogue-backup",
                 "version": 1,
                 "tables": tables,
-                "exported_at": __import__("datetime").datetime.now().astimezone().isoformat()
+                "exported_at": datetime.now().astimezone().isoformat()
             }
             Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
             QMessageBox.information(
@@ -2004,7 +1996,6 @@ class MainWindow:
                     if needs_store or needs_prefix:
                         rows_to_process.append(cms_row)
                 cms_rows = rows_to_process
-            from PySide6.QtWidgets import QApplication
             self.cmsSummary.setText("Reading DAZ CMS content roots and product categories…")
             QApplication.processEvents()
             roots = self.get_cms_content_roots(conn, schema)
@@ -2043,7 +2034,6 @@ class MainWindow:
                     )
             self.cmsReport.setSortingEnabled(False)
             self.cmsReport.setRowCount(0)
-            from PySide6.QtWidgets import QApplication
             for cms_index, (cms_product_id, name, store_id, token, artists, description, guid, thumb_path) in enumerate(cms_rows, 1):
                 if cms_index == 1 or cms_index % 25 == 0:
                     self.cmsSummary.setText(f"Importing CMS products: {cms_index:,} of {len(cms_rows):,}…")
