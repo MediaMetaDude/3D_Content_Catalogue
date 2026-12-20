@@ -1744,56 +1744,7 @@ class MainWindow:
             result[key] = {"primary": ordered[0][0], "all": [name for name, _ in ordered]}
         return result, ""
 
-    def get_cms_product_search_tags(self, conn, schema):
-        """Read only genuine CMS keywords; never turn content filenames/types into product tags.
 
-        DAZ's vendor_words often contains filenames such as *.duf. Those describe individual
-        content files, not product-level tags, and can make the catalogue's Tags column huge.
-        Keep the explicitly maintained user_words and auto_words only, filtering file paths
-        and filename-like entries as a further safeguard.
-        """
-        tags_by_product = {}
-        with conn.cursor() as cur:
-            cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name='content'", (schema,))
-            columns = {row[0] for row in cur.fetchall()}
-            if "product_id" not in columns:
-                return tags_by_product
-            word_columns = [name for name in ("auto_words", "user_words") if name in columns]
-            if not word_columns:
-                return tags_by_product
-            selected_words = ", ".join(f'c."{col}"' for col in word_columns)
-            cur.execute(f'SELECT c."product_id", {selected_words} FROM "{schema}"."content" c')
-            for row in cur.fetchall():
-                product_id = str(row[0])
-                bucket = tags_by_product.setdefault(product_id, [])
-                for value in row[1:]:
-                    if not value:
-                        continue
-                    for part in str(value).split(","):
-                        tag = part.strip()
-                        if not tag or re.search(r"\.(?:duf|dsf|dsx|dsa|png|jpe?g|tif?f|exr|obj|fbx|cr2|pz2|pp2)(?:$|[?#])", tag, re.I):
-                            continue
-                        if "/" in tag or "\\" in tag:
-                            continue
-                        if tag.casefold() not in {existing.casefold() for existing in bucket}:
-                            bucket.append(tag)
-        return {key: ", ".join(values[:30]) for key, values in tags_by_product.items() if values}
-
-    @staticmethod
-    def clean_filename_tags(value):
-        """Remove file-name tags accidentally imported earlier, preserving other/manual tags."""
-        kept = []
-        for part in str(value or "").split(","):
-            tag = part.strip()
-            if not tag:
-                continue
-            if re.search(r"\.(?:duf|dsf|dsx|dsa|png|jpe?g|tif?f|exr|obj|fbx|cr2|pz2|pp2)(?:$|[?#])", tag, re.I):
-                continue
-            if "/" in tag or "\\" in tag:
-                continue
-            if tag.casefold() not in {item.casefold() for item in kept}:
-                kept.append(tag)
-        return ", ".join(kept)
 
     def test_cms_connection(self):
         self.save_cms_settings()
@@ -1833,17 +1784,6 @@ class MainWindow:
                 try: conn.rollback(); conn.close()
                 except Exception: pass
 
-    def resolve_cms_thumbnail(self, relative_path, roots):
-        raw = str(relative_path or "").strip()
-        if not raw:
-            return "", "No reference"
-        # DAZ stores a root-relative content path such as /Runtime/Support/name.jpg.
-        rel = raw.replace("\\", "/").lstrip("/")
-        for root in roots:
-            candidate = Path(root).expanduser() / Path(rel)
-            if candidate.is_file():
-                return str(candidate.resolve()), "Loaded path exists"
-        return raw, "File missing"
 
     def import_cms_products(self, update_only=False):
         """Import all CMS products, or cheaply identify and process only new products."""
@@ -2909,18 +2849,6 @@ class MainWindow:
     def edit_product(self, *_):
         self.edit_product_from_table(self.ui.productsTable)
 
-    def edit_product_row(self, table, row):
-        """Open the product from the row that emitted a double-click signal."""
-        id_item = table.item(row, 0) if row >= 0 else None
-        if id_item is None:
-            self.ui.statusLabel.setText("Could not open product: this row has no catalogue ID.")
-            return
-        try:
-            pid = int(id_item.text())
-        except (TypeError, ValueError):
-            self.ui.statusLabel.setText("Could not open product: the catalogue ID is invalid.")
-            return
-        self.edit_product_by_id(pid)
 
     def edit_product_from_table(self, table):
         # Resolve the ID from the current index first; Qt's currentRow can lag the
