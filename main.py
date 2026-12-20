@@ -653,7 +653,7 @@ class MainWindow:
 
     def run_first_run_setup(self):
         """Collect basic database and installer-location settings on first launch."""
-        from PySide6.QtWidgets import QFormLayout, QDialogButtonBox
+        from PySide6.QtWidgets import QFormLayout, QDialogButtonBox, QSpinBox
 
         dialog = QDialog()
         dialog.setWindowTitle("Welcome to 3D Content Catalogue")
