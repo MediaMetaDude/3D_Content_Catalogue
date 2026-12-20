@@ -11,7 +11,7 @@ from PySide6.QtGui import QIcon, QPixmap, QPainter, QPainterPath
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
-    QMessageBox, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
+    QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QAbstractItemView as ItemView,
     QSplitter, QScrollArea, QFrame, QTextEdit, QSizePolicy,
@@ -156,8 +156,32 @@ class Database:
             cur.execute(sql.replace("?", "%s"), params)
             return cur
         cur = self.conn.execute(sql, params)
-        self.conn.commit()
+        # Do not auto-commit individual statements while an explicit transaction is active.
+        if not getattr(self, "_transaction_active", False):
+            self.conn.commit()
         return cur
+
+    def begin_transaction(self):
+        """Begin a transaction for multi-step operations such as catalogue restore."""
+        if getattr(self, "_transaction_active", False):
+            raise RuntimeError("A database transaction is already active.")
+        if self.settings.get("backend", "SQLite") == "MariaDB":
+            self.conn.begin()
+        else:
+            self.conn.execute("BEGIN")
+        self._transaction_active = True
+
+    def commit_transaction(self):
+        if getattr(self, "_transaction_active", False):
+            self.conn.commit()
+            self._transaction_active = False
+
+    def rollback_transaction(self):
+        if getattr(self, "_transaction_active", False):
+            try:
+                self.conn.rollback()
+            finally:
+                self._transaction_active = False
 
     def create_schema(self):
         if self.settings.get("backend", "SQLite") == "MariaDB":
@@ -936,12 +960,15 @@ class MainWindow:
             QMessageBox.critical(self.ui, "Export Catalogue Failed", str(exc))
 
     def import_catalogue(self):
-        """Restore a full catalogue backup, replacing the current catalogue after confirmation."""
+        """Restore a full catalogue backup with progress feedback and transaction safety."""
         path, _ = QFileDialog.getOpenFileName(
             self.ui, "Import Catalogue", str(Path.home()), "JSON files (*.json)"
         )
         if not path:
             return
+
+        progress = None
+        transaction_started = False
         try:
             payload = json.loads(Path(path).read_text(encoding="utf-8"))
             if payload.get("format") != "3d-content-catalogue-backup" or payload.get("version") != 1:
@@ -954,7 +981,9 @@ class MainWindow:
                 self.ui, "Replace Catalogue",
                 "This will REPLACE all products, archive links and store definitions in the currently "
                 "connected catalogue database. This cannot be undone. Export a backup first if you need "
-                "to preserve the current contents. Continue?",
+                "to preserve the current contents.\n\n"
+                "Large backups may take a little while to restore. The application will show progress "
+                "while it works. Please do not close the application during the restore.\n\nContinue?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No
             )
@@ -969,10 +998,41 @@ class MainWindow:
             product_cols = table_columns("products")
             archive_cols = table_columns("archives")
             store_cols = table_columns("stores")
+            total = len(stores) + len(products) + len(archives) + 3
+            progress = QProgressDialog(
+                "Preparing to restore catalogue…", "Cancel", 0, max(total, 1), self.ui
+            )
+            progress.setWindowTitle("Restoring Catalogue Backup")
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setMinimumDuration(0)
+            progress.setAutoClose(False)
+            progress.setAutoReset(False)
+            progress.setValue(0)
+            progress.setLabelText(
+                f"Restoring backup with {len(products):,} products, "
+                f"{len(archives):,} archive links and {len(stores):,} stores.\n"
+                "Large backups can take a little while. Please wait…"
+            )
+            QApplication.processEvents()
+
+            done = 0
+            def update_progress(label):
+                nonlocal done
+                done += 1
+                progress.setLabelText(label)
+                progress.setValue(min(done, total))
+                QApplication.processEvents()
+                if progress.wasCanceled():
+                    raise InterruptedError("Catalogue restore was cancelled.")
+
+            self.db.begin_transaction()
+            transaction_started = True
             self.db.execute("DELETE FROM archives")
             self.db.execute("DELETE FROM products")
             self.db.execute("DELETE FROM stores")
-            for item in stores:
+            update_progress("Cleared existing catalogue records…")
+
+            for index, item in enumerate(stores, 1):
                 row = {key: value for key, value in item.items() if key in store_cols}
                 if row.get("name"):
                     cols = list(row)
@@ -981,25 +1041,37 @@ class MainWindow:
                         "INSERT INTO stores (" + ", ".join(cols) + ") VALUES (" + marks + ")",
                         tuple(row[col] for col in cols)
                     )
-            for item in products:
+                if index % 25 == 0 or index == len(stores):
+                    update_progress(f"Restoring stores: {index:,} of {len(stores):,}…")
+
+            for index, item in enumerate(products, 1):
                 row = {key: value for key, value in item.items() if key in product_cols}
-                if not row.get("name"):
-                    continue
-                cols = list(row)
-                marks = ", ".join("?" for _ in cols)
-                self.db.execute(
-                    "INSERT INTO products (" + ", ".join(cols) + ") VALUES (" + marks + ")",
-                    tuple(row[col] for col in cols)
-                )
+                if row.get("name"):
+                    cols = list(row)
+                    marks = ", ".join("?" for _ in cols)
+                    self.db.execute(
+                        "INSERT INTO products (" + ", ".join(cols) + ") VALUES (" + marks + ")",
+                        tuple(row[col] for col in cols)
+                    )
+                if index % 50 == 0 or index == len(products):
+                    update_progress(f"Restoring products: {index:,} of {len(products):,}…")
+
             valid_ids = {int(item["id"]) for item in products if item.get("id") is not None}
-            for item in archives:
+            for index, item in enumerate(archives, 1):
                 try:
-                    if int(item.get("product_id")) not in valid_ids:
+                    product_id = int(item.get("product_id"))
+                    if product_id not in valid_ids:
+                        if index % 50 == 0 or index == len(archives):
+                            update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…")
                         continue
                 except (TypeError, ValueError):
+                    if index % 50 == 0 or index == len(archives):
+                        update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…")
                     continue
                 row = {key: value for key, value in item.items() if key in archive_cols}
                 if not row.get("product_id") or not row.get("path"):
+                    if index % 50 == 0 or index == len(archives):
+                        update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…")
                     continue
                 cols = list(row)
                 marks = ", ".join("?" for _ in cols)
@@ -1007,15 +1079,50 @@ class MainWindow:
                     "INSERT INTO archives (" + ", ".join(cols) + ") VALUES (" + marks + ")",
                     tuple(row[col] for col in cols)
                 )
+                if index % 50 == 0 or index == len(archives):
+                    update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…")
+
+            progress.setLabelText("Committing restored catalogue…")
+            QApplication.processEvents()
+            self.db.commit_transaction()
+            transaction_started = False
+            progress.setValue(total)
+            progress.setLabelText("Catalogue restore complete.")
+            QApplication.processEvents()
+            progress.close()
+            progress = None
+
             self.refresh_all()
             self.refresh_stores()
             QMessageBox.information(
                 self.ui, "Import Catalogue",
-                f"Catalogue restored.\nProducts in backup: {len(products)}\n"
+                f"Catalogue restored successfully.\n\nProducts in backup: {len(products)}\n"
                 f"Archive links in backup: {len(archives)}\nStores in backup: {len(stores)}"
             )
+        except InterruptedError:
+            if transaction_started:
+                self.db.rollback_transaction()
+                transaction_started = False
+            if progress is not None:
+                progress.close()
+                progress = None
+            QMessageBox.information(
+                self.ui, "Import Cancelled",
+                "The catalogue restore was cancelled. The database changes were rolled back."
+            )
         except Exception as exc:
-            QMessageBox.critical(self.ui, "Import Catalogue Failed", str(exc))
+            if transaction_started:
+                try:
+                    self.db.rollback_transaction()
+                except Exception:
+                    pass
+            if progress is not None:
+                progress.close()
+            QMessageBox.critical(
+                self.ui, "Import Catalogue Failed",
+                "The catalogue could not be restored. Any database changes made during this "
+                "restore were rolled back.\n\nDetails: " + str(exc)
+            )
 
     def save_settings(self):
         new = self.collect_settings()
