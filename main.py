@@ -2577,7 +2577,6 @@ class MainWindow:
         self.save_installer_root()
         archive_exts = {".zip", ".rar", ".7z", ".exe", ".msi", ".pkg"}
         image_exts = {".jpg", ".jpeg", ".png", ".webp"}
-        from PySide6.QtWidgets import QApplication
         files = []
         self.installerSummary.setText("Scanning installer folders… large collections may take a while.")
         QApplication.processEvents()
