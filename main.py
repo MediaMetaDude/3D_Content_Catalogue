@@ -1462,7 +1462,18 @@ class MainWindow:
         try:
             opts_text = opts_file.read_text(encoding="utf-8", errors="replace")
             write_cms_debug_log(f"postmaster.opts contents: {opts_text.strip()}")
-            args = shlex.split(opts_text, posix=True)
+            # PostgreSQL's Windows postmaster.opts may leave the executable path
+            # unquoted even when it contains spaces, while quoting the remaining args.
+            # shlex.split() then incorrectly turns "C:/Program Files/..." into
+            # separate tokens. Extract the executable through its .exe suffix first,
+            # then parse the remaining arguments normally.
+            executable_match = re.match(r'^\\s*(.+?\\.exe)(?=\\s|$)', opts_text, flags=re.IGNORECASE)
+            if executable_match:
+                executable_text = executable_match.group(1).strip().strip('"')
+                remaining_text = opts_text[executable_match.end():]
+                args = [executable_text] + shlex.split(remaining_text, posix=True)
+            else:
+                args = shlex.split(opts_text, posix=True)
         except OSError as exc:
             write_cms_debug_log(f"Could not read postmaster.opts: {exc}")
             raise RuntimeError(f"Could not read DAZ CMS startup details: {exc}") from exc
