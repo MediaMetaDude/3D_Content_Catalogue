@@ -1015,12 +1015,9 @@ class MainWindow:
             )
             QApplication.processEvents()
 
-            done = 0
-            def update_progress(label):
-                nonlocal done
-                done += 1
+            def update_progress(label, completed):
                 progress.setLabelText(label)
-                progress.setValue(min(done, total))
+                progress.setValue(min(completed, total))
                 QApplication.processEvents()
                 if progress.wasCanceled():
                     raise InterruptedError("Catalogue restore was cancelled.")
@@ -1030,7 +1027,7 @@ class MainWindow:
             self.db.execute("DELETE FROM archives")
             self.db.execute("DELETE FROM products")
             self.db.execute("DELETE FROM stores")
-            update_progress("Cleared existing catalogue records…")
+            update_progress("Cleared existing catalogue records…", 1)
 
             for index, item in enumerate(stores, 1):
                 row = {key: value for key, value in item.items() if key in store_cols}
@@ -1042,7 +1039,7 @@ class MainWindow:
                         tuple(row[col] for col in cols)
                     )
                 if index % 25 == 0 or index == len(stores):
-                    update_progress(f"Restoring stores: {index:,} of {len(stores):,}…")
+                    update_progress(f"Restoring stores: {index:,} of {len(stores):,}…", 1 + index)
 
             for index, item in enumerate(products, 1):
                 row = {key: value for key, value in item.items() if key in product_cols}
@@ -1054,7 +1051,7 @@ class MainWindow:
                         tuple(row[col] for col in cols)
                     )
                 if index % 50 == 0 or index == len(products):
-                    update_progress(f"Restoring products: {index:,} of {len(products):,}…")
+                    update_progress(f"Restoring products: {index:,} of {len(products):,}…", 1 + len(stores) + index)
 
             valid_ids = {int(item["id"]) for item in products if item.get("id") is not None}
             for index, item in enumerate(archives, 1):
@@ -1062,11 +1059,11 @@ class MainWindow:
                     product_id = int(item.get("product_id"))
                     if product_id not in valid_ids:
                         if index % 50 == 0 or index == len(archives):
-                            update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…")
+                            update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…", 1 + len(stores) + len(products) + index)
                         continue
                 except (TypeError, ValueError):
                     if index % 50 == 0 or index == len(archives):
-                        update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…")
+                        update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…", 1 + len(stores) + len(products) + index)
                     continue
                 row = {key: value for key, value in item.items() if key in archive_cols}
                 if not row.get("product_id") or not row.get("path"):
