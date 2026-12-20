@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import time
 from datetime import datetime
+from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -2910,11 +2911,17 @@ class MainWindow:
             catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
 
     @staticmethod
-    def rounded_thumbnail(path, size=120, radius=12):
-        source = QPixmap(str(path))
+    @lru_cache(maxsize=512)
+    def _rounded_thumbnail_cached(path, modified_ns, file_size, size, radius):
+        """Decode, scale and round a thumbnail once per file version and size."""
+        source = QPixmap(path)
         if source.isNull():
             return QPixmap()
-        source = source.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        source = source.scaled(
+            size, size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
         result = QPixmap(source.size())
         result.fill(Qt.GlobalColor.transparent)
         painter = QPainter(result)
@@ -2926,14 +2933,26 @@ class MainWindow:
         painter.end()
         return result
 
+    @classmethod
+    def rounded_thumbnail(cls, path, size=120, radius=12):
+        # Include modification time and size in the cache key so replacing an
+        # artwork file does not leave the old image cached indefinitely.
+        try:
+            image_path = Path(path)
+            stat = image_path.stat()
+            return cls._rounded_thumbnail_cached(
+                str(image_path), stat.st_mtime_ns, stat.st_size, size, radius
+            )
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return QPixmap()
+
     def display_results(self, key, rows):
         table_name = {"catalogue":"productsTable", "advanced":"advancedResultsTable", "browse":"browseResultsTable"}.get(key)
         if table_name:
             self.fill_table(getattr(self.ui, table_name), rows)
         if key in self.view_stacks:
             # Keep the result set, but don't load/scale every product image during
-            # startup when the user is viewing the text table. Large catalogues
-            # were eagerly decoding thousands of thumbnails even when hidden.
+            # startup when the user is viewing the text table.
             self.result_rows[key] = list(rows)
             stack, grid, _mode = self.view_stacks[key]
             if stack.currentIndex() == 1:
@@ -2943,12 +2962,16 @@ class MainWindow:
         if key not in self.view_stacks:
             return
 
-        # Build the grid in small batches. Decoding and rounding every image in
-        # one loop blocked the UI for many seconds on large catalogues, especially
-        # when thumbnail paths refer to files that are no longer available.
         grid = self.view_stacks[key][1]
         rows = self.result_rows.get(key, [])
-        grid.clear()
+
+        # Keep the already-built grid when merely switching views. This avoids
+        # rebuilding thousands of QListWidgetItems and reloading the same images.
+        loaded_rows = getattr(self, "_thumbnail_grid_rows", None)
+        if loaded_rows is None:
+            loaded_rows = self._thumbnail_grid_rows = {}
+        if loaded_rows.get(key) is rows and grid.count() == len(rows):
+            return
 
         generations = getattr(self, "_thumbnail_load_generations", None)
         if generations is None:
@@ -2956,10 +2979,23 @@ class MainWindow:
         generation = generations.get(key, 0) + 1
         generations[key] = generation
 
+        # Add every placeholder first so Qt can calculate the full scroll range
+        # before any image decoding starts. Thumbnail icons are filled in later.
+        grid.setUpdatesEnabled(False)
+        grid.clear()
+        for row in rows:
+            name = str(row["name"] or "Unnamed product")
+            item = QListWidgetItem("🖼\n" + name)
+            item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
+            grid.addItem(item)
+        grid.setUpdatesEnabled(True)
+        grid.viewport().update()
+        loaded_rows[key] = rows
+
         batch_size = 24
 
         def add_batch(start):
-            # Ignore queued work from a previous view switch or refreshed result set.
+            # Ignore queued work from a previous result set or view rebuild.
             if generations.get(key) != generation or key not in self.view_stacks:
                 return
             current_grid = self.view_stacks[key][1]
@@ -2967,25 +3003,27 @@ class MainWindow:
                 return
 
             end = min(start + batch_size, len(rows))
-            for row in rows[start:end]:
-                name = str(row["name"] or "Unnamed product")
-                item = QListWidgetItem(name)
-                item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
-                current_grid.addItem(item)
-
+            for index in range(start, end):
+                row = rows[index]
                 try:
                     thumb = str(row["thumbnail_path"] or "").strip()
                 except Exception:
                     thumb = ""
 
-                if thumb and Path(thumb).is_file():
+                if not thumb:
+                    continue
+                try:
+                    if not Path(thumb).is_file():
+                        continue
                     pixmap = self.rounded_thumbnail(thumb)
-                    if not pixmap.isNull():
+                except (OSError, RuntimeError, TypeError, ValueError):
+                    continue
+
+                if not pixmap.isNull():
+                    item = current_grid.item(index)
+                    if item is not None:
                         item.setIcon(QIcon(pixmap))
-                    else:
-                        item.setText("🖼\n" + name)
-                else:
-                    item.setText("🖼\n" + name)
+                        item.setText(str(row["name"] or "Unnamed product"))
 
             if end < len(rows):
                 QTimer.singleShot(0, lambda next_start=end: add_batch(next_start))
