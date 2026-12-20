@@ -742,7 +742,18 @@ class MainWindow:
         self.add_view_switches()
         self.ui.productsTable.itemSelectionChanged.connect(self.update_product_details_from_table)
         self.ui.backendCombo.currentIndexChanged.connect(self.backend_changed)
+        self.ui.mariaPortDecreaseButton.clicked.connect(
+            lambda: self.ui.mariaPortSpin.setValue(max(
+                self.ui.mariaPortSpin.minimum(), self.ui.mariaPortSpin.value() - 1
+            ))
+        )
+        self.ui.mariaPortIncreaseButton.clicked.connect(
+            lambda: self.ui.mariaPortSpin.setValue(min(
+                self.ui.mariaPortSpin.maximum(), self.ui.mariaPortSpin.value() + 1
+            ))
+        )
         self.fill_settings()
+        self.backend_changed()
         self.refresh_all()
         self.fill_table(self.ui.advancedResultsTable, [])
         self.fill_table(self.ui.browseResultsTable, [])
@@ -866,12 +877,10 @@ class MainWindow:
         self.ui.mariaHostEdit.setText(self.settings.get("maria_host", "localhost"))
         self.ui.mariaPortSpin.setValue(int(self.settings.get("maria_port", 3306)))
         self.ui.mariaPortSpin.setButtonSymbols(self.ui.mariaPortSpin.ButtonSymbols.NoButtons)
-        self.ui.mariaPortDecreaseButton.clicked.connect(
-            lambda: self.ui.mariaPortSpin.setValue(self.ui.mariaPortSpin.value() - 1)
-        )
-        self.ui.mariaPortIncreaseButton.clicked.connect(
-            lambda: self.ui.mariaPortSpin.setValue(self.ui.mariaPortSpin.value() + 1)
-        )
+        # Keep the field directly editable; the adjacent buttons provide small
+        # increments without relying on the spinbox's built-in arrow controls.
+        self.ui.mariaPortSpin.setReadOnly(False)
+        self.ui.mariaPortSpin.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def collect_settings(self):
         return {"theme": self.ui.themeCombo.currentText(), "backend": self.ui.backendCombo.currentText(),
@@ -943,8 +952,18 @@ class MainWindow:
 
     def backend_changed(self, *_):
         maria = self.ui.backendCombo.currentText() == "MariaDB"
-        for name in ("mariaHostEdit", "mariaPortSpin", "mariaUserEdit", "mariaPasswordEdit", "mariaDatabaseEdit"):
+        # Enable the whole composite control as well as each child. Qt disables
+        # descendants when a parent is disabled, so enabling only the spinbox
+        # cannot make it interactive if the wrapper has been disabled.
+        self.ui.mariaPortControl.setEnabled(maria)
+        for name in (
+            "mariaHostEdit", "mariaPortSpin", "mariaPortDecreaseButton",
+            "mariaPortIncreaseButton", "mariaUserEdit", "mariaPasswordEdit",
+            "mariaDatabaseEdit",
+        ):
             getattr(self.ui, name).setEnabled(maria)
+        self.ui.mariaPortSpin.setReadOnly(False)
+        self.ui.mariaPortSpin.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.ui.sqlitePathEdit.setEnabled(not maria)
 
     def _json_rows(self, table):
