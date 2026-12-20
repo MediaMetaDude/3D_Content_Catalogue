@@ -2876,6 +2876,41 @@ class MainWindow:
         # Populate again now that the controller is available, so legacy numeric
         # store IDs are resolved to their display names in the product form.
         dialog.populate()
+        # Temporary diagnostics for the unexplained white "Products" pill in
+        # the Edit Product window. Record the live widget hierarchy, including
+        # labels, tab widgets and their geometry/style, so we can identify the
+        # actual runtime widget instead of guessing at stylesheet selectors.
+        try:
+            from PySide6.QtWidgets import QTabBar, QTabWidget
+            diagnostic_lines = ["EDIT PRODUCT WIDGET DIAGNOSTICS"]
+            def describe_widget(widget, depth=0):
+                if widget is None:
+                    return
+                class_name = type(widget).__name__
+                object_name = widget.objectName()
+                geometry = widget.geometry()
+                details = []
+                if isinstance(widget, QLabel):
+                    details.append("text=" + repr(widget.text()[:120]))
+                if isinstance(widget, QTabBar):
+                    details.append("tabs=" + repr([widget.tabText(i) for i in range(widget.count())]))
+                if isinstance(widget, QTabWidget):
+                    details.append("tabs=" + repr([widget.tabText(i) for i in range(widget.count())]))
+                style = widget.styleSheet().replace("\\n", " ")[:180]
+                if style:
+                    details.append("style=" + repr(style))
+                diagnostic_lines.append(
+                    "  " * depth + f"{class_name} objectName={object_name!r} "
+                    f"geometry=({geometry.x()},{geometry.y()},{geometry.width()},{geometry.height()}) "
+                    + " ".join(details)
+                )
+                for child in widget.children():
+                    if isinstance(child, QWidget):
+                        describe_widget(child, depth + 1)
+            describe_widget(dialog.ui)
+            write_cms_debug_log("\\n".join(diagnostic_lines))
+        except Exception:
+            write_cms_debug_log("Edit Product widget diagnostics failed:\\n" + traceback.format_exc())
         if dialog.exec() == QDialog.DialogCode.Accepted: self.refresh_all()
 
     def selected_id(self, table):
