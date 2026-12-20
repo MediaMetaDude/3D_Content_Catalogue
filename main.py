@@ -3,6 +3,10 @@ import sqlite3
 import sys
 import re
 import difflib
+import os
+import shlex
+import subprocess
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -1394,21 +1398,150 @@ class MainWindow:
             "connect_timeout": 8,
         }
 
+    def _connect_readonly_cms_once(self, psycopg2):
+        """Open and verify a read-only connection without attempting server startup."""
+        conn = psycopg2.connect(**self.cms_connection_values())
+        try:
+            conn.set_session(readonly=True, autocommit=False)
+            # Fail closed if the server did not establish a read-only transaction.
+            with conn.cursor() as cur:
+                cur.execute("SHOW default_transaction_read_only")
+                value = cur.fetchone()[0]
+                if str(value).lower() not in ("on", "true", "1"):
+                    raise RuntimeError("PostgreSQL did not confirm read-only mode; connection aborted.")
+            return conn
+        except Exception:
+            conn.close()
+            raise
+
+    def _cms_cluster_paths(self):
+        """Discover the DAZ CMS cluster using the current Windows user's AppData path.
+
+        The user-specific directory is derived from APPDATA/home; no account name or
+        PostgreSQL installation path is hard-coded. A saved override supports custom
+        DAZ CMS cluster locations.
+        """
+        configured = str(self.settings.get("cms_data_dir", "") or "").strip()
+        if configured:
+            data_dir = Path(configured).expanduser()
+        else:
+            appdata = os.environ.get("APPDATA")
+            base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+            data_dir = base / "DAZ 3D" / "cms" / "ContentCluster"
+
+        opts_file = data_dir / "postmaster.opts"
+        if not opts_file.is_file():
+            raise RuntimeError(
+                "Could not find the DAZ CMS startup details (postmaster.opts) at "
+                f"{opts_file}. Check the CMS installation or configure its data directory."
+            )
+
+        try:
+            args = shlex.split(opts_file.read_text(encoding="utf-8", errors="replace"), posix=True)
+        except OSError as exc:
+            raise RuntimeError(f"Could not read DAZ CMS startup details: {exc}") from exc
+        if len(args) < 3:
+            raise RuntimeError("The DAZ CMS postmaster.opts file does not contain a usable startup command.")
+
+        executable = Path(args[0]).expanduser()
+        data_arg = None
+        for index, arg in enumerate(args[1:], start=1):
+            if arg == "-D" and index + 1 < len(args):
+                data_arg = args[index + 1]
+                break
+            if arg.startswith("-D") and len(arg) > 2:
+                data_arg = arg[2:]
+                break
+        if not data_arg:
+            raise RuntimeError("Could not find PostgreSQL's -D data-directory argument in postmaster.opts.")
+
+        recorded_data_dir = Path(data_arg).expanduser()
+        # The recorded command is authoritative for the data directory, but an explicit
+        # setting remains useful for non-standard installations and stale opts files.
+        if not recorded_data_dir.is_dir():
+            raise RuntimeError(f"The DAZ CMS data directory does not exist: {recorded_data_dir}")
+        if not executable.is_file():
+            raise RuntimeError(f"The PostgreSQL executable recorded by DAZ CMS was not found: {executable}")
+        if not (recorded_data_dir / "PG_VERSION").is_file():
+            raise RuntimeError(f"The selected directory does not look like a PostgreSQL cluster: {recorded_data_dir}")
+        return executable, recorded_data_dir
+
+    def _start_daz_cms_if_stopped(self):
+        """Start the existing DAZ CMS cluster only when its PID file is absent."""
+        configured = str(self.settings.get("cms_data_dir", "") or "").strip()
+        if configured:
+            discovery_dir = Path(configured).expanduser()
+        else:
+            appdata = os.environ.get("APPDATA")
+            base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+            discovery_dir = base / "DAZ 3D" / "cms" / "ContentCluster"
+
+        pid_file = discovery_dir / "postmaster.pid"
+        if pid_file.exists():
+            raise RuntimeError(
+                "The DAZ CMS postmaster.pid file exists, but the database connection failed. "
+                "To avoid starting a second PostgreSQL instance, the catalogue has not launched another server. "
+                "Close DAZ Studio and DIM, wait for the CMS to stop, then retry; if the problem persists, "
+                "check the CMS installation."
+            )
+
+        executable, data_dir = self._cms_cluster_paths()
+        # Do not start a different cluster if postmaster.opts points elsewhere.
+        if data_dir.resolve() != discovery_dir.resolve():
+            raise RuntimeError(
+                "The DAZ CMS data directory in postmaster.opts does not match the discovered cluster folder. "
+                "For safety, automatic startup was cancelled."
+            )
+
+        creationflags = 0
+        if os.name == "nt":
+            creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        try:
+            subprocess.Popen(
+                [str(executable), "-D", str(data_dir)],
+                cwd=str(executable.parent),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                creationflags=creationflags,
+            )
+        except OSError as exc:
+            raise RuntimeError(f"Could not start the DAZ CMS PostgreSQL process: {exc}") from exc
+
     def open_readonly_cms(self):
         try:
             import psycopg2
         except ImportError as exc:
-            raise RuntimeError("PostgreSQL support is not installed. Run: pip install psycopg2-binary") from exc
-        conn = psycopg2.connect(**self.cms_connection_values())
-        conn.set_session(readonly=True, autocommit=False)
-        # Fail closed if the server did not establish a read-only transaction.
-        with conn.cursor() as cur:
-            cur.execute("SHOW default_transaction_read_only")
-            value = cur.fetchone()[0]
-            if str(value).lower() not in ("on", "true", "1"):
-                conn.close()
-                raise RuntimeError("PostgreSQL did not confirm read-only mode; connection aborted.")
-        return conn
+            raise RuntimeError("PostgreSQL support is not installed. Install psycopg2-binary to use DAZ CMS import.") from exc
+
+        try:
+            return self._connect_readonly_cms_once(psycopg2)
+        except Exception as initial_error:
+            # Only attempt startup after a failed connection. Never launch a second
+            # server if the PID file indicates that the cluster may already be running.
+            try:
+                self._start_daz_cms_if_stopped()
+            except Exception as start_error:
+                raise RuntimeError(
+                    "Could not connect to DAZ CMS, and automatic startup was not possible. "
+                    f"Connection error: {initial_error}\nStartup check: {start_error}"
+                ) from initial_error
+
+        # PostgreSQL can take a few seconds to initialise its existing cluster.
+        deadline = time.monotonic() + 25.0
+        last_error = None
+        while time.monotonic() < deadline:
+            try:
+                return self._connect_readonly_cms_once(psycopg2)
+            except Exception as exc:
+                last_error = exc
+                time.sleep(0.5)
+
+        raise RuntimeError(
+            "The DAZ CMS server was launched, but it did not accept a database connection within 25 seconds. "
+            f"Last connection error: {last_error}"
+        )
 
     def get_cms_content_roots(self, conn, schema):
         """Read the authoritative DAZ CMS content roots from tblBasePath.
