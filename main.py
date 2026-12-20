@@ -66,7 +66,19 @@ class AspectPixmapLabel(QLabel):
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        super().setPixmap(scaled)
+        # Clip the displayed artwork itself to rounded corners; a stylesheet
+        # border-radius only rounds the label background, not its pixmap.
+        rounded = QPixmap(scaled.size())
+        rounded.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(rounded)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        clip = QPainterPath()
+        radius = min(14.0, scaled.width() / 8, scaled.height() / 8)
+        clip.addRoundedRect(0, 0, scaled.width(), scaled.height(), radius, radius)
+        painter.setClipPath(clip)
+        painter.drawPixmap(0, 0, scaled)
+        painter.end()
+        super().setPixmap(rounded)
 
 
 class SortableTableWidgetItem(QTableWidgetItem):
@@ -511,10 +523,12 @@ class ProductDetailsDialog(QDialog):
         self.name_label = QLabel()
         self.name_label.setWordWrap(True)
         self.name_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.name_label.setObjectName("productPageName")
         self.name_label.setStyleSheet("font-size: 20px; font-weight: 600;")
         root.addWidget(self.name_label)
 
         self.subtitle_label = QLabel()
+        self.subtitle_label.setObjectName("productPageSubtitle")
         self.subtitle_label.setWordWrap(True)
         self.subtitle_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         root.addWidget(self.subtitle_label)
