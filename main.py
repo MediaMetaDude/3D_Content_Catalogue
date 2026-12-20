@@ -742,16 +742,11 @@ class MainWindow:
         self.add_view_switches()
         self.ui.productsTable.itemSelectionChanged.connect(self.update_product_details_from_table)
         self.ui.backendCombo.currentIndexChanged.connect(self.backend_changed)
-        self.ui.mariaPortDecreaseButton.clicked.connect(
-            lambda: self.ui.mariaPortSpin.setValue(max(
-                self.ui.mariaPortSpin.minimum(), self.ui.mariaPortSpin.value() - 1
-            ))
-        )
-        self.ui.mariaPortIncreaseButton.clicked.connect(
-            lambda: self.ui.mariaPortSpin.setValue(min(
-                self.ui.mariaPortSpin.maximum(), self.ui.mariaPortSpin.value() + 1
-            ))
-        )
+        self.ui.mariaPortDecreaseButton.clicked.connect(lambda: self.adjust_maria_port(-1))
+        self.ui.mariaPortIncreaseButton.clicked.connect(lambda: self.adjust_maria_port(1))
+        from PySide6.QtGui import QIntValidator
+        self.ui.mariaPortSpin.setValidator(QIntValidator(1, 65535, self.ui.mariaPortSpin))
+        self.ui.mariaPortSpin.setMaxLength(5)
         self.fill_settings()
         self.backend_changed()
         self.refresh_all()
@@ -875,18 +870,28 @@ class MainWindow:
         self.ui.backendCombo.setCurrentText(self.settings.get("backend", "SQLite"))
         self.ui.sqlitePathEdit.setText(self.settings.get("sqlite_path", str(DEFAULT_DB)))
         self.ui.mariaHostEdit.setText(self.settings.get("maria_host", "localhost"))
-        self.ui.mariaPortSpin.setValue(int(self.settings.get("maria_port", 3306)))
-        self.ui.mariaPortSpin.setButtonSymbols(self.ui.mariaPortSpin.ButtonSymbols.NoButtons)
-        # Keep the field directly editable; the adjacent buttons provide small
-        # increments without relying on the spinbox's built-in arrow controls.
-        self.ui.mariaPortSpin.setReadOnly(False)
-        self.ui.mariaPortSpin.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        try:
+            port = max(1, min(65535, int(self.settings.get("maria_port", 3306))))
+        except (TypeError, ValueError):
+            port = 3306
+        self.ui.mariaPortSpin.setText(str(port))
+
+    def maria_port_value(self):
+        try:
+            return max(1, min(65535, int(self.ui.mariaPortSpin.text())))
+        except (TypeError, ValueError):
+            return 3306
+
+    def adjust_maria_port(self, delta):
+        self.ui.mariaPortSpin.setText(
+            str(max(1, min(65535, self.maria_port_value() + delta)))
+        )
 
     def collect_settings(self):
         return {"theme": self.ui.themeCombo.currentText(), "backend": self.ui.backendCombo.currentText(),
                 "sqlite_path": self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB),
                 "maria_host": self.ui.mariaHostEdit.text().strip() or "localhost",
-                "maria_port": self.ui.mariaPortSpin.value(), "maria_user": self.ui.mariaUserEdit.text().strip(),
+                "maria_port": self.maria_port_value(), "maria_user": self.ui.mariaUserEdit.text().strip(),
                 "maria_password": self.ui.mariaPasswordEdit.text(),
                 "maria_database": self.ui.mariaDatabaseEdit.text().strip() or "3d_content_catalogue",
                 "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", "")}
@@ -962,8 +967,6 @@ class MainWindow:
             "mariaDatabaseEdit",
         ):
             getattr(self.ui, name).setEnabled(maria)
-        self.ui.mariaPortSpin.setReadOnly(False)
-        self.ui.mariaPortSpin.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.ui.sqlitePathEdit.setEnabled(not maria)
 
     def _json_rows(self, table):
