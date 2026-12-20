@@ -460,7 +460,7 @@ class ProductDialog(QDialog):
             return
         values = (
             name, self.ui.creatorEdit.text().strip(), self.ui.storeEdit.text().strip(),
-            self.ui.storeProductIdEdit.text().strip(), self.ui.storePrefixEdit.text().strip().upper()[:2],
+            self.ui.storeProductIdEdit.text().strip(), self.ui.storePrefixEdit.text().strip().upper(),
             self.ui.categoryEdit.text().strip(), self.ui.tagsEdit.text().strip(),
             self.ui.thumbnailPathEdit.text().strip(), self.ui.descriptionEdit.toPlainText().strip()
         )
