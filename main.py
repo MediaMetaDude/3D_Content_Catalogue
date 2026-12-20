@@ -636,6 +636,11 @@ class MainWindow:
     HEADERS = ["ID", "Product", "Creator", "Store", "Product ID", "Type", "Tags", "Archives"]
 
     def __init__(self):
+        # Track only a CMS process launched by this catalogue instance. Never assume
+        # an already-running DAZ CMS belongs to us.
+        self._cms_started_by_this_app = False
+        self._cms_started_executable = None
+        self._cms_started_data_dir = None
         APP_DIR.mkdir(parents=True, exist_ok=True)
         first_run = not SETTINGS_FILE.exists()
         self.settings = self.load_settings()
@@ -1558,7 +1563,10 @@ class MainWindow:
                     close_fds=True,
                     creationflags=creationflags,
                 )
-            write_cms_debug_log("subprocess.Popen returned successfully.")
+            self._cms_started_by_this_app = True
+            self._cms_started_executable = executable
+            self._cms_started_data_dir = data_dir
+            write_cms_debug_log("subprocess.Popen returned successfully; this catalogue instance now tracks the CMS it launched.")
         except Exception as exc:
             write_cms_debug_log(f"Failed to launch PostgreSQL: {type(exc).__name__}: {exc}")
             write_cms_debug_log(traceback.format_exc())
@@ -2972,6 +2980,65 @@ class MainWindow:
         self.refresh_all()
         self.ui.statusLabel.setText("Product entry deleted; source archive files were left untouched.")
 
+    def _daz_clients_are_running(self):
+        """Return True if DAZ Studio or DIM appears to be running on Windows."""
+        if os.name != "nt":
+            return False
+        for process_name in ("DAZStudio.exe", "DAZStudio.exe", "DAZ Install Manager.exe", "DIM.exe"):
+            try:
+                result = subprocess.run(
+                    ["tasklist", "/FI", f"IMAGENAME eq {process_name}", "/FO", "CSV", "/NH"],
+                    capture_output=True, text=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except Exception as exc:
+                write_cms_debug_log(f"Could not check for {process_name}: {type(exc).__name__}: {exc}")
+                # Fail safe: if we cannot confirm the clients are closed, do not stop CMS.
+                return True
+            output = (result.stdout or "").casefold()
+            if process_name.casefold() in output:
+                write_cms_debug_log(f"Detected running DAZ client process: {process_name}")
+                return True
+        return False
+
+    def shutdown_owned_cms(self):
+        """Request a normal shutdown only for the CMS process launched by this app."""
+        if not self._cms_started_by_this_app:
+            write_cms_debug_log("Application exit: no CMS instance was launched by this catalogue instance; leaving CMS untouched.")
+            return
+        executable = self._cms_started_executable
+        data_dir = self._cms_started_data_dir
+        write_cms_debug_log(f"Application exit: considering shutdown of owned CMS at {data_dir}")
+        if self._daz_clients_are_running():
+            write_cms_debug_log("Leaving owned CMS running because DAZ Studio/DIM is running or client status could not be verified.")
+            return
+        if not executable or not data_dir:
+            write_cms_debug_log("Cannot shut down owned CMS because executable/data directory tracking is incomplete.")
+            return
+        pg_ctl = executable.with_name("pg_ctl.exe")
+        if not pg_ctl.is_file():
+            write_cms_debug_log(f"Cannot request graceful shutdown: pg_ctl.exe not found at {pg_ctl}; leaving CMS running.")
+            return
+        command = [str(pg_ctl), "-D", str(data_dir), "stop", "-m", "fast", "-w", "-t", "20"]
+        write_cms_debug_log(f"Requesting graceful shutdown of catalogue-started CMS: {command!r}")
+        try:
+            result = subprocess.run(
+                command, cwd=str(executable.parent), stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=25,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
+            )
+            write_cms_debug_log(f"pg_ctl shutdown exit code: {result.returncode}")
+            if result.stdout:
+                write_cms_debug_log(f"pg_ctl stdout: {result.stdout.strip()}")
+            if result.stderr:
+                write_cms_debug_log(f"pg_ctl stderr: {result.stderr.strip()}")
+            if result.returncode == 0:
+                write_cms_debug_log("Graceful shutdown request completed successfully.")
+            else:
+                write_cms_debug_log("Graceful shutdown did not report success; leaving further recovery to PostgreSQL/DAZ.")
+        except Exception as exc:
+            write_cms_debug_log(f"Graceful shutdown attempt failed: {type(exc).__name__}: {exc}")
+            write_cms_debug_log(traceback.format_exc())
+
     def show(self):
         self.ui.show()
 
@@ -2985,6 +3052,7 @@ def main():
         QMessageBox.critical(None, "Startup error", str(exc))
         return 1
     window.show()
+    app.aboutToQuit.connect(window.shutdown_owned_cms)
     return app.exec()
 
 
