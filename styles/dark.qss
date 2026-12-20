@@ -23,38 +23,20 @@ QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus {
     border: 1px solid #75aaa0;
 }
 QComboBox { padding: 5px 8px; min-height: 22px; }
-QSpinBox, QDoubleSpinBox {
-    padding-right: 42px;
-}
-QSpinBox::up-button, QDoubleSpinBox::up-button {
-    subcontrol-origin: border;
-    subcontrol-position: right center;
-    width: 18px;
-    height: 100%;
+QSpinBox, QDoubleSpinBox { padding-right: 5px; }
+QToolButton#portStepButton {
     background: #3a484a;
-    border: none;
-    border-radius: 0;
+    color: #f0f7f6;
+    border: 1px solid #536769;
+    border-radius: 5px;
+    font-size: 16px;
+    font-weight: 600;
 }
-QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover {
-    background: #4b5d5f;
+QToolButton#portStepButton:hover {
+    background: #526b6d;
+    border-color: #79aaa1;
 }
-QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed {
-    background: #2f5a55;
-}
-QSpinBox::down-button, QDoubleSpinBox::down-button {
-    subcontrol-origin: border;
-    subcontrol-position: right center;
-    right: 18px;
-    width: 18px;
-    height: 100%;
-    background: #3a484a;
-    border: none;
-    border-radius: 0;
-}
-QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {
-    background: #4b5d5f;
-}
-QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {
+QToolButton#portStepButton:pressed {
     background: #2f5a55;
 }
 QComboBox::drop-down { width: 24px; border: none; }
