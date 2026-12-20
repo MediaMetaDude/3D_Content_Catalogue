@@ -31,16 +31,30 @@ QSpinBox::up-button, QDoubleSpinBox::up-button {
     subcontrol-position: top right;
     width: 18px;
     height: 50%;
+    background: #3a484a;
     border: none;
     border-top-right-radius: 5px;
+}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover {
+    background: #4b5d5f;
+}
+QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed {
+    background: #2f5a55;
 }
 QSpinBox::down-button, QDoubleSpinBox::down-button {
     subcontrol-origin: border;
     subcontrol-position: bottom right;
     width: 18px;
     height: 50%;
+    background: #3a484a;
     border: none;
     border-bottom-right-radius: 5px;
+}
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {
+    background: #4b5d5f;
+}
+QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {
+    background: #2f5a55;
 }
 QComboBox::drop-down { width: 24px; border: none; }
 QComboBox QAbstractItemView {
