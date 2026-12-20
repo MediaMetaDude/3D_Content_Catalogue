@@ -590,21 +590,50 @@ class ProductDetailsDialog:
             else:
                 self.image_label.setPixmap(pixmap)
 
-        fields = [
-            ("Creator", creator),
-            ("Store", store),
-            ("Product ID", product["store_product_id"]),
-            ("Store prefix", product["store_prefix"]),
-            ("Type", product["category"]),
-            ("Tags", product["tags"]),
-        ]
-        self.metadata.setPlainText("\n".join(
-            f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
-        ))
-        self.description.setPlainText(str(product["description"] or "—"))
         archive_rows = self.controller.db.rows(
             "SELECT path FROM archives WHERE product_id=? ORDER BY path", (self.product_id,)
         )
+
+        def display_value(value):
+            return str(value).strip() if value else "—"
+
+        # Pair short metadata fields so the panel uses less vertical space.
+        metadata_lines = [
+            f"Creator: {display_value(creator)}    |    Store: {display_value(store)}",
+            f"Product ID: {display_value(product['store_product_id'])}    |    Store prefix: {display_value(product['store_prefix'])}",
+            f"Type: {display_value(product['category'])}    |    Tags: {display_value(product['tags'])}",
+        ]
+
+        # Archive availability is based on the recorded path, without treating an
+        # unavailable drive as proof that an archive was deleted. Installation
+        # status is deliberately reported as unknown until a reliable source is wired in.
+        if not archive_rows:
+            archive_status = "No archive recorded"
+        else:
+            states = []
+            for archive_row in archive_rows:
+                archive_path = Path(str(archive_row["path"]))
+                try:
+                    if archive_path.is_file():
+                        states.append("available")
+                    elif archive_path.anchor and not Path(archive_path.anchor).exists():
+                        states.append("location unavailable")
+                    else:
+                        states.append("not found")
+                except (OSError, ValueError):
+                    states.append("status unknown")
+            if all(state == "available" for state in states):
+                archive_status = f"Available ({len(states)})"
+            elif "location unavailable" in states:
+                archive_status = "Location unavailable"
+            elif "not found" in states:
+                archive_status = "One or more files not found"
+            else:
+                archive_status = "Status unknown"
+
+        metadata_lines.append(f"Installation: Not yet tracked    |    Archive: {archive_status}")
+        self.metadata.setPlainText("\n".join(metadata_lines))
+        self.description.setPlainText(str(product["description"] or "—"))
         self.archives.setPlainText(
             "\n".join(str(row["path"]) for row in archive_rows)
             if archive_rows else "No package archives recorded."
@@ -626,7 +655,9 @@ class ProductDetailsDialog:
 
 
 class MainWindow:
-    HEADERS = ["ID", "Product", "Creator", "Store", "Product ID", "Type", "Tags", "Archives"]
+    # Keep the database ID as the hidden first column for stable row selection,
+    # editing, and sorting; it is not useful as a visible catalogue field.
+    HEADERS = ["DB ID", "Product", "Creator", "Store", "Product ID", "Type", "Tags", "Archives"]
 
     def __init__(self):
         # Track only a CMS process launched by this catalogue instance. Never assume
@@ -1209,6 +1240,7 @@ class MainWindow:
     def setup_table(self, table):
         table.setColumnCount(len(self.HEADERS))
         table.setHorizontalHeaderLabels(self.HEADERS)
+        table.setColumnHidden(0, True)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
