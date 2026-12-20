@@ -674,7 +674,7 @@ class MainWindow:
         self._cms_started_by_this_app = False
         self._cms_started_executable = None
         self._cms_started_data_dir = None
-        # Lazy, session-local cache of names from DAZ CMS tblProduct.
+        # Lazy cache of names from DAZ CMS tblProduct; the toolbar can invalidate it.
         self._installed_cms_names = None
         APP_DIR.mkdir(parents=True, exist_ok=True)
         first_run = not SETTINGS_FILE.exists()
@@ -1677,12 +1677,37 @@ class MainWindow:
         """Normalise product names for case-insensitive, whitespace-tolerant matching."""
         return " ".join(str(value or "").split()).casefold()
 
+    def refresh_installation_status(self):
+        """Invalidate the cached DAZ CMS product list and reload it on demand."""
+        self._installed_cms_names = None
+
+        # Load the refreshed list immediately so any connection/query error is
+        # reported now rather than leaving the user with a misleading success.
+        probe_name = ""
+        current_id = getattr(self, "current_details_product_id", None)
+        if current_id is not None:
+            try:
+                rows = self.db.rows("SELECT name FROM products WHERE id=?", (int(current_id),))
+                if rows:
+                    probe_name = str(rows[0]["name"] or "")
+            except Exception:
+                pass
+
+        status = self.cms_installation_status(probe_name)
+        if status.startswith("? Unknown"):
+            message = "Could not refresh DAZ CMS installation status. " + status
+        else:
+            message = "Installation status refreshed from DAZ CMS."
+            if probe_name:
+                message += f" Current product: {status}."
+        self.ui.statusLabel.setText(message)
+
     def cms_installation_status(self, product_name):
         """Return installation status using DAZ CMS tblProduct.fldProductName.
 
-        The CMS list is read once per application session and cached. This avoids
-        reconnecting for every product page and does not inspect individual files.
-        A failed CMS connection is not cached, so the next request can retry.
+        The list is cached for fast product-page lookups, until the user clicks
+        Refresh Install Status. A failed CMS connection is not cached, so the
+        next request can retry. Individual content files are not inspected.
         """
         if self._installed_cms_names is None:
             conn = None
@@ -2742,6 +2767,14 @@ class MainWindow:
 
         toolbar = self.ui.catalogueTab.findChild(QHBoxLayout, "catalogueToolbar")
         if toolbar is not None:
+            self.refreshInstallationStatusButton = QPushButton("Refresh Install Status", self.ui.catalogueTab)
+            self.refreshInstallationStatusButton.setObjectName("refreshInstallationStatusButton")
+            self.refreshInstallationStatusButton.setToolTip(
+                "Reload installed product names from DAZ CMS after installing or uninstalling with DIM"
+            )
+            self.refreshInstallationStatusButton.clicked.connect(self.refresh_installation_status)
+            toolbar.addWidget(self.refreshInstallationStatusButton)
+
             self.productDetailsToggleButton = QPushButton("Hide Details", self.ui.catalogueTab)
             self.productDetailsToggleButton.setObjectName("productDetailsToggleButton")
             self.productDetailsToggleButton.setToolTip("Show or hide the Product Details panel")
