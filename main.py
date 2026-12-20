@@ -1538,7 +1538,10 @@ class MainWindow:
 
         creationflags = 0
         if os.name == "nt":
-            creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            # PostgreSQL is a console executable. DETACHED_PROCESS can still result
+            # in visible console windows on some Windows launch paths; CREATE_NO_WINDOW
+            # suppresses those windows while stdout/stderr are captured in the debug log.
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         command = [str(executable), "-D", str(data_dir)]
         log_path = cms_debug_log_path()
         write_cms_debug_log(f"Launching PostgreSQL command: {command!r}")
