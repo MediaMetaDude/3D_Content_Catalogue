@@ -536,8 +536,8 @@ class ProductDetailsDialog:
             self.image_label = AspectPixmapLabel("No thumbnail available", old_image.parentWidget())
             self.image_label.setObjectName("productPageImage")
             self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.image_label.setMinimumSize(360, 360)
-            self.image_label.setMaximumHeight(620)
+            self.image_label.setMinimumSize(420, 420)
+            self.image_label.setMaximumHeight(720)
             self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             self.image_label.setWordWrap(True)
             replaced_item = layout.replaceWidget(old_image, self.image_label)
@@ -597,18 +597,20 @@ class ProductDetailsDialog:
         def display_value(value):
             return str(value).strip() if value else "—"
 
-        # Pair short metadata fields so the panel uses less vertical space.
+        # Keep each metadata field on its own line for a cleaner, scannable panel.
         metadata_lines = [
-            f"Creator: {display_value(creator)}    |    Store: {display_value(store)}",
-            f"Product ID: {display_value(product['store_product_id'])}    |    Store prefix: {display_value(product['store_prefix'])}",
-            f"Type: {display_value(product['category'])}    |    Tags: {display_value(product['tags'])}",
+            f"Creator: {display_value(creator)}",
+            f"Store: {display_value(store)}",
+            f"Product ID: {display_value(product['store_product_id'])}",
+            f"Store prefix: {display_value(product['store_prefix'])}",
+            f"Type: {display_value(product['category'])}",
+            f"Tags: {display_value(product['tags'])}",
         ]
 
-        # Archive availability is based on the recorded path, without treating an
-        # unavailable drive as proof that an archive was deleted. Installation
-        # status is deliberately reported as unknown until a reliable source is wired in.
+        # Archive availability is based on recorded paths. Do not treat an
+        # unavailable drive as proof that an archive has been deleted.
         if not archive_rows:
-            archive_status = "No archive recorded"
+            archive_status = "— No archive recorded"
         else:
             states = []
             for archive_row in archive_rows:
@@ -623,15 +625,20 @@ class ProductDetailsDialog:
                 except (OSError, ValueError):
                     states.append("status unknown")
             if all(state == "available" for state in states):
-                archive_status = f"Available ({len(states)})"
+                archive_status = f"✓ Available ({len(states)})"
             elif "location unavailable" in states:
-                archive_status = "Location unavailable"
+                archive_status = "⚠ Location unavailable"
             elif "not found" in states:
-                archive_status = "One or more files not found"
+                archive_status = "✗ One or more files not found"
             else:
-                archive_status = "Status unknown"
+                archive_status = "? Status unknown"
 
-        metadata_lines.append(f"Installation: Not yet tracked    |    Archive: {archive_status}")
+        # Installation is not inferred from archive presence. Until we have a
+        # reliable installation source, show an honest neutral unknown indicator.
+        metadata_lines.extend([
+            "Installation: ? Unknown (not yet tracked)",
+            f"Archive: {archive_status}",
+        ])
         self.metadata.setPlainText("\n".join(metadata_lines))
         self.description.setPlainText(str(product["description"] or "—"))
         self.archives.setPlainText(
