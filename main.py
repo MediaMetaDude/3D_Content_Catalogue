@@ -552,17 +552,20 @@ class ProductDetailsDialog:
 
         found = find_layout_item(self.ui.productPageScrollContent.layout(), old_image)
         if found:
-            layout, index = found
-            layout.removeWidget(old_image)
-            old_image.deleteLater()
-            self.image_label = AspectPixmapLabel("No thumbnail available", self.ui.productPageScrollContent)
+            layout, _index = found
+            self.image_label = AspectPixmapLabel("No thumbnail available", old_image.parentWidget())
             self.image_label.setObjectName("productPageImage")
             self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.image_label.setMinimumHeight(420)
-            self.image_label.setMaximumHeight(640)
+            self.image_label.setMinimumSize(280, 280)
+            self.image_label.setMaximumHeight(480)
             self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             self.image_label.setWordWrap(True)
-            layout.insertWidget(index, self.image_label)
+            replaced_item = layout.replaceWidget(old_image, self.image_label)
+            if replaced_item is None:
+                self.image_label.deleteLater()
+                self.image_label = old_image
+            else:
+                old_image.deleteLater()
         else:
             self.image_label = old_image
 
