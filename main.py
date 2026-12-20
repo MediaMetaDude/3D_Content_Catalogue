@@ -49,9 +49,15 @@ class AspectPixmapLabel(QLabel):
     def __init__(self, text="", parent=None):
         super().__init__(text, parent)
         self._source_pixmap = QPixmap()
+        self._rescaling_pixmap = False
 
     def set_source_pixmap(self, pixmap):
-        self._source_pixmap = QPixmap(pixmap) if pixmap and not pixmap.isNull() else QPixmap()
+        # Copy the source image once; never use the already-rounded display
+        # pixmap as the source for subsequent resize operations.
+        if isinstance(pixmap, QPixmap) and not pixmap.isNull():
+            self._source_pixmap = QPixmap(pixmap)
+        else:
+            self._source_pixmap = QPixmap()
         self._rescale_pixmap()
 
     def resizeEvent(self, event):
@@ -59,26 +65,34 @@ class AspectPixmapLabel(QLabel):
         self._rescale_pixmap()
 
     def _rescale_pixmap(self):
+        # QLabel.setPixmap() can cause another resize/geometry event. Ignore
+        # re-entrant calls so a thumbnail cannot recurse until stack overflow.
+        if self._rescaling_pixmap:
+            return
         if self._source_pixmap.isNull() or self.width() < 1 or self.height() < 1:
             return
-        scaled = self._source_pixmap.scaled(
-            self.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        # Clip the displayed artwork itself to rounded corners; a stylesheet
-        # border-radius only rounds the label background, not its pixmap.
-        rounded = QPixmap(scaled.size())
-        rounded.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(rounded)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        clip = QPainterPath()
-        radius = min(14.0, scaled.width() / 8, scaled.height() / 8)
-        clip.addRoundedRect(0, 0, scaled.width(), scaled.height(), radius, radius)
-        painter.setClipPath(clip)
-        painter.drawPixmap(0, 0, scaled)
-        painter.end()
-        super().setPixmap(rounded)
+        self._rescaling_pixmap = True
+        try:
+            scaled = self._source_pixmap.scaled(
+                self.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            # Clip the displayed artwork itself to rounded corners; a stylesheet
+            # border-radius only rounds the label background, not its pixmap.
+            rounded = QPixmap(scaled.size())
+            rounded.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(rounded)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            clip = QPainterPath()
+            radius = min(14.0, scaled.width() / 8, scaled.height() / 8)
+            clip.addRoundedRect(0, 0, scaled.width(), scaled.height(), radius, radius)
+            painter.setClipPath(clip)
+            painter.drawPixmap(0, 0, scaled)
+            painter.end()
+            super().setPixmap(rounded)
+        finally:
+            self._rescaling_pixmap = False
 
 
 class SortableTableWidgetItem(QTableWidgetItem):
