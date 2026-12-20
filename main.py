@@ -259,6 +259,7 @@ DEFAULT_DB = APP_DIR / "catalogue.sqlite3"
 UI_DIR = Path(__file__).resolve().parent / "ui"
 
 
+@lru_cache(maxsize=1)
 def thumbnail_cache_directory():
     """Return the persistent thumbnail cache under the configured catalogue folder."""
     try:
