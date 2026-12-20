@@ -1,4 +1,5 @@
 import json
+import hashlib
 import sqlite3
 import sys
 import re
@@ -41,7 +42,16 @@ class ThumbnailBatchWorker(QRunnable):
 
     @staticmethod
     @lru_cache(maxsize=512)
-    def _load_image_cached(path, modified_ns, file_size, size, radius):
+    def _load_image_cached(path, modified_ns, file_size, size, radius, cache_path):
+        # Persistent cache first: on later application launches, avoid decoding and
+        # processing the original product image again.
+        try:
+            cached = QImage(cache_path)
+            if not cached.isNull():
+                return cached
+        except (OSError, RuntimeError, TypeError, ValueError):
+            pass
+
         source = QImage(path)
         if source.isNull():
             return QImage()
@@ -59,17 +69,37 @@ class ThumbnailBatchWorker(QRunnable):
         painter.setClipPath(clip)
         painter.drawImage(0, 0, source)
         painter.end()
+
+        # Write a temporary PNG then replace the cache entry, so an interrupted
+        # write cannot leave a half-written thumbnail masquerading as valid.
+        try:
+            target = Path(cache_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(target.stem + f".{os.getpid()}.{modified_ns}.tmp.png")
+            if result.save(str(temporary), "PNG"):
+                try:
+                    temporary.replace(target)
+                except OSError:
+                    temporary.unlink(missing_ok=True)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            # The catalogue must still work if its cache directory is unavailable.
+            pass
         return result
 
     @classmethod
     def load_thumbnail(cls, path, size=120, radius=12):
         try:
             image_path = Path(path)
-            stat = image_path.stat()
             if not image_path.is_file():
                 return QImage()
+            stat = image_path.stat()
+            cache_dir = thumbnail_cache_directory()
+            fingerprint = hashlib.sha256(
+                f"{image_path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{size}|{radius}".encode("utf-8", errors="replace")
+            ).hexdigest()
+            cache_path = cache_dir / f"{fingerprint}.png"
             return cls._load_image_cached(
-                str(image_path), stat.st_mtime_ns, stat.st_size, size, radius
+                str(image_path), stat.st_mtime_ns, stat.st_size, size, radius, str(cache_path)
             )
         except (OSError, RuntimeError, TypeError, ValueError):
             return QImage()
@@ -227,6 +257,21 @@ APP_DIR = Path.home() / "3D_Content_Catalogue"
 SETTINGS_FILE = APP_DIR / "settings.json"
 DEFAULT_DB = APP_DIR / "catalogue.sqlite3"
 UI_DIR = Path(__file__).resolve().parent / "ui"
+
+
+def thumbnail_cache_directory():
+    """Return the persistent thumbnail cache under the configured catalogue folder."""
+    try:
+        settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8")) if SETTINGS_FILE.is_file() else {}
+    except (OSError, ValueError, TypeError):
+        settings = {}
+    if settings.get("backend", "SQLite") == "SQLite":
+        db_path = Path(settings.get("sqlite_path") or DEFAULT_DB).expanduser()
+        catalogue_folder = db_path.parent
+    else:
+        # MariaDB has no local database file; use the application's local data folder.
+        catalogue_folder = APP_DIR
+    return catalogue_folder / "cache" / "thumbnails"
 
 
 def load_ui(filename, parent=None):
