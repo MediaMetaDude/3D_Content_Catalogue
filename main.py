@@ -12,7 +12,7 @@ from datetime import datetime
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PySide6.QtCore import QFile, Qt, QSize
+from PySide6.QtCore import QFile, Qt, QSize, QTimer
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QPainterPath
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
@@ -2799,25 +2799,56 @@ class MainWindow:
     def populate_thumbnail_grid(self, key):
         if key not in self.view_stacks:
             return
+
+        # Build the grid in small batches. Decoding and rounding every image in
+        # one loop blocked the UI for many seconds on large catalogues, especially
+        # when thumbnail paths refer to files that are no longer available.
         grid = self.view_stacks[key][1]
         rows = self.result_rows.get(key, [])
         grid.clear()
+
+        generations = getattr(self, "_thumbnail_load_generations", None)
+        if generations is None:
+            generations = self._thumbnail_load_generations = {}
+        generation = generations.get(key, 0) + 1
+        generations[key] = generation
+
         from PySide6.QtGui import QIcon
-        for row in rows:
-            item = QListWidgetItem(str(row["name"]))
-            thumb = ""
-            try:
-                thumb = row["thumbnail_path"] or ""
-            except Exception:
-                pass
-            if thumb and Path(thumb).is_file():
-                pixmap = self.rounded_thumbnail(thumb)
-                if not pixmap.isNull():
-                    item.setIcon(QIcon(pixmap))
-            else:
-                item.setText("🖼\n" + str(row["name"]))
-            item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
-            grid.addItem(item)
+        batch_size = 24
+
+        def add_batch(start):
+            # Ignore queued work from a previous view switch or refreshed result set.
+            if generations.get(key) != generation or key not in self.view_stacks:
+                return
+            current_grid = self.view_stacks[key][1]
+            if current_grid is not grid or self.result_rows.get(key) is not rows:
+                return
+
+            end = min(start + batch_size, len(rows))
+            for row in rows[start:end]:
+                name = str(row["name"] or "Unnamed product")
+                item = QListWidgetItem(name)
+                item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
+                current_grid.addItem(item)
+
+                try:
+                    thumb = str(row["thumbnail_path"] or "").strip()
+                except Exception:
+                    thumb = ""
+
+                if thumb and Path(thumb).is_file():
+                    pixmap = self.rounded_thumbnail(thumb)
+                    if not pixmap.isNull():
+                        item.setIcon(QIcon(pixmap))
+                    else:
+                        item.setText("🖼\n" + name)
+                else:
+                    item.setText("🖼\n" + name)
+
+            if end < len(rows):
+                QTimer.singleShot(0, lambda next_start=end: add_batch(next_start))
+
+        add_batch(0)
 
     def edit_product_by_id(self, pid):
         if pid is None: return
