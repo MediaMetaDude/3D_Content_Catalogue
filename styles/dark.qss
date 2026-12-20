@@ -75,6 +75,8 @@ QLabel#productDetailsMeta { line-height: 1.35; }
 
 /* Consistent rounded product-page surfaces; keep ordinary headings unboxed. */
 QLabel { background: transparent; border: none; }
+/* The Add/Edit Product form heading must remain plain text, not a pill/tab. */
+QLabel#dialogHeading { background-color: transparent; border: 0px; border-radius: 0px; padding: 0px; }
 QLabel#productPageName {
     background: #293335; color: #a8d7cd;
     border: 1px solid #3c4a4b; border-radius: 12px;
