@@ -532,7 +532,7 @@ class ProductDetailsDialog:
                         return found
             return None
 
-        found = find_layout_item(self.ui.layout(), old_image)
+        found = find_layout_item(self.ui.productPageScrollContent.layout(), old_image)
         if found:
             layout, index = found
             layout.removeWidget(old_image)
