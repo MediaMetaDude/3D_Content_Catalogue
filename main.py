@@ -1377,15 +1377,13 @@ class MainWindow:
         self.cmsSaveButton.clicked.connect(self.save_cms_settings)
         self.cmsTestButton = QPushButton("Test Read-only Connection")
         self.cmsTestButton.clicked.connect(self.test_cms_connection)
-        self.cmsDebugButton = QPushButton("View Debug Log")
-        self.cmsDebugButton.clicked.connect(self.view_cms_debug_log)
         self.cmsImportButton = QPushButton("Full Import")
         self.cmsImportButton.clicked.connect(lambda: self.import_cms_products(update_only=False))
         self.cmsImportButton.setToolTip("Read the CMS product list and rebuild/enrich the catalogue import. Use for the initial import or a deliberate full refresh.")
         self.cmsUpdateButton = QPushButton("Update Catalogue")
         self.cmsUpdateButton.clicked.connect(lambda: self.import_cms_products(update_only=True))
         self.cmsUpdateButton.setToolTip("Find products in DAZ CMS that are not yet in this catalogue, then import only those products.")
-        buttons.addWidget(self.cmsSaveButton); buttons.addWidget(self.cmsTestButton); buttons.addWidget(self.cmsDebugButton); buttons.addWidget(self.cmsImportButton); buttons.addWidget(self.cmsUpdateButton); buttons.addStretch(1)
+        buttons.addWidget(self.cmsSaveButton); buttons.addWidget(self.cmsTestButton); buttons.addWidget(self.cmsImportButton); buttons.addWidget(self.cmsUpdateButton); buttons.addStretch(1)
         layout.addLayout(buttons)
         self.cmsSummary = QLabel("Not connected yet.")
         self.cmsSummary.setWordWrap(True); layout.addWidget(self.cmsSummary)
@@ -1603,7 +1601,7 @@ class MainWindow:
                 write_cms_debug_log(traceback.format_exc())
                 raise RuntimeError(
                     "Could not connect to DAZ CMS, and automatic startup was not possible. "
-                    f"Connection error: {initial_error}\nStartup check: {start_error}\nSee View Debug Log for details."
+                    f"Connection error: {initial_error}\nStartup check: {start_error}\nSee the CMS diagnostic log for more details."
                 ) from initial_error
 
         # PostgreSQL can take a few seconds to initialise its existing cluster.
@@ -1626,7 +1624,7 @@ class MainWindow:
         write_cms_debug_log(f"Timed out after 25 seconds. Last connection error: {last_error}")
         raise RuntimeError(
             "The DAZ CMS server did not accept a database connection within 25 seconds. "
-            f"Last connection error: {last_error}. Click View Debug Log for details."
+            f"Last connection error: {last_error}. See the CMS diagnostic log for more details."
         )
 
     def get_cms_content_roots(self, conn, schema):
@@ -1790,34 +1788,6 @@ class MainWindow:
             if tag.casefold() not in {item.casefold() for item in kept}:
                 kept.append(tag)
         return ", ".join(kept)
-
-    def view_cms_debug_log(self):
-        """Display the complete CMS diagnostic log in a copyable dialog."""
-        from PySide6.QtWidgets import QDialogButtonBox
-
-        path = cms_debug_log_path()
-        dialog = QDialog(self.ui)
-        dialog.setWindowTitle("DAZ CMS Debug Log")
-        dialog.resize(850, 560)
-        layout = QVBoxLayout(dialog)
-        info = QLabel(f"Log file: {path}")
-        info.setWordWrap(True)
-        layout.addWidget(info)
-        viewer = QTextEdit()
-        viewer.setReadOnly(True)
-        try:
-            viewer.setPlainText(path.read_text(encoding="utf-8", errors="replace") if path.exists()
-                                else "No CMS debug log has been created yet. Click Test Read-only Connection first.")
-        except Exception as exc:
-            viewer.setPlainText(f"Could not read debug log: {exc}")
-        layout.addWidget(viewer)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        copy_button = buttons.addButton("Copy Log", QDialogButtonBox.ButtonRole.ActionRole)
-        copy_button.clicked.connect(lambda: QApplication.clipboard().setText(viewer.toPlainText()))
-        buttons.rejected.connect(dialog.reject)
-        buttons.accepted.connect(dialog.accept)
-        layout.addWidget(buttons)
-        dialog.exec()
 
     def test_cms_connection(self):
         self.save_cms_settings()
