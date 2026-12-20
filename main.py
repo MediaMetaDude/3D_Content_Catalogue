@@ -7,6 +7,8 @@ import os
 import shlex
 import subprocess
 import time
+import traceback
+from datetime import datetime
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -20,6 +22,24 @@ from PySide6.QtWidgets import (
     QComboBox, QListWidgetItem, QAbstractItemView as ItemView,
     QSplitter, QScrollArea, QFrame, QTextEdit, QSizePolicy,
 )
+
+
+def cms_debug_log_path():
+    """Return a per-user log path without storing connection passwords."""
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home())
+    return base / "3D Content Catalogue" / "cms_debug.log"
+
+
+def write_cms_debug_log(message):
+    """Append timestamped diagnostic details; logging must never break the app."""
+    try:
+        path = cms_debug_log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        with path.open("a", encoding="utf-8", errors="replace") as handle:
+            handle.write(f"[{timestamp}] {message.rstrip()}\\n")
+    except Exception:
+        pass
 
 
 
@@ -1352,13 +1372,15 @@ class MainWindow:
         self.cmsSaveButton.clicked.connect(self.save_cms_settings)
         self.cmsTestButton = QPushButton("Test Read-only Connection")
         self.cmsTestButton.clicked.connect(self.test_cms_connection)
+        self.cmsDebugButton = QPushButton("View Debug Log")
+        self.cmsDebugButton.clicked.connect(self.view_cms_debug_log)
         self.cmsImportButton = QPushButton("Full Import")
         self.cmsImportButton.clicked.connect(lambda: self.import_cms_products(update_only=False))
         self.cmsImportButton.setToolTip("Read the CMS product list and rebuild/enrich the catalogue import. Use for the initial import or a deliberate full refresh.")
         self.cmsUpdateButton = QPushButton("Update Catalogue")
         self.cmsUpdateButton.clicked.connect(lambda: self.import_cms_products(update_only=True))
         self.cmsUpdateButton.setToolTip("Find products in DAZ CMS that are not yet in this catalogue, then import only those products.")
-        buttons.addWidget(self.cmsSaveButton); buttons.addWidget(self.cmsTestButton); buttons.addWidget(self.cmsImportButton); buttons.addWidget(self.cmsUpdateButton); buttons.addStretch(1)
+        buttons.addWidget(self.cmsSaveButton); buttons.addWidget(self.cmsTestButton); buttons.addWidget(self.cmsDebugButton); buttons.addWidget(self.cmsImportButton); buttons.addWidget(self.cmsUpdateButton); buttons.addStretch(1)
         layout.addLayout(buttons)
         self.cmsSummary = QLabel("Not connected yet.")
         self.cmsSummary.setWordWrap(True); layout.addWidget(self.cmsSummary)
@@ -1436,9 +1458,13 @@ class MainWindow:
                 f"{opts_file}. Check the CMS installation or configure its data directory."
             )
 
+        write_cms_debug_log(f"Discovering CMS startup command from: {opts_file}")
         try:
-            args = shlex.split(opts_file.read_text(encoding="utf-8", errors="replace"), posix=True)
+            opts_text = opts_file.read_text(encoding="utf-8", errors="replace")
+            write_cms_debug_log(f"postmaster.opts contents: {opts_text.strip()}")
+            args = shlex.split(opts_text, posix=True)
         except OSError as exc:
+            write_cms_debug_log(f"Could not read postmaster.opts: {exc}")
             raise RuntimeError(f"Could not read DAZ CMS startup details: {exc}") from exc
         if len(args) < 3:
             raise RuntimeError("The DAZ CMS postmaster.opts file does not contain a usable startup command.")
@@ -1464,6 +1490,9 @@ class MainWindow:
             raise RuntimeError(f"The PostgreSQL executable recorded by DAZ CMS was not found: {executable}")
         if not (recorded_data_dir / "PG_VERSION").is_file():
             raise RuntimeError(f"The selected directory does not look like a PostgreSQL cluster: {recorded_data_dir}")
+        write_cms_debug_log(f"Discovered PostgreSQL executable: {executable}")
+        write_cms_debug_log(f"Discovered CMS data directory: {recorded_data_dir}")
+        write_cms_debug_log(f"PostgreSQL cluster version marker: {(recorded_data_dir / 'PG_VERSION').read_text(encoding='utf-8', errors='replace').strip()}")
         return executable, recorded_data_dir
 
     def _start_daz_cms_if_stopped(self):
@@ -1477,7 +1506,10 @@ class MainWindow:
             discovery_dir = base / "DAZ 3D" / "cms" / "ContentCluster"
 
         pid_file = discovery_dir / "postmaster.pid"
+        write_cms_debug_log(f"Checking CMS cluster directory: {discovery_dir}")
+        write_cms_debug_log(f"PID file exists before startup attempt: {pid_file.exists()}")
         if pid_file.exists():
+            write_cms_debug_log("Startup refused because postmaster.pid exists while the connection failed.")
             raise RuntimeError(
                 "The DAZ CMS postmaster.pid file exists, but the database connection failed. "
                 "To avoid starting a second PostgreSQL instance, the catalogue has not launched another server. "
@@ -1496,17 +1528,26 @@ class MainWindow:
         creationflags = 0
         if os.name == "nt":
             creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        command = [str(executable), "-D", str(data_dir)]
+        log_path = cms_debug_log_path()
+        write_cms_debug_log(f"Launching PostgreSQL command: {command!r}")
+        write_cms_debug_log(f"PostgreSQL stdout/stderr will be appended to: {log_path}")
         try:
-            subprocess.Popen(
-                [str(executable), "-D", str(data_dir)],
-                cwd=str(executable.parent),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                close_fds=True,
-                creationflags=creationflags,
-            )
-        except OSError as exc:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8", errors="replace") as log_handle:
+                subprocess.Popen(
+                    command,
+                    cwd=str(executable.parent),
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    close_fds=True,
+                    creationflags=creationflags,
+                )
+            write_cms_debug_log("subprocess.Popen returned successfully.")
+        except Exception as exc:
+            write_cms_debug_log(f"Failed to launch PostgreSQL: {type(exc).__name__}: {exc}")
+            write_cms_debug_log(traceback.format_exc())
             raise RuntimeError(f"Could not start the DAZ CMS PostgreSQL process: {exc}") from exc
 
     def open_readonly_cms(self):
@@ -1516,31 +1557,45 @@ class MainWindow:
             raise RuntimeError("PostgreSQL support is not installed. Install psycopg2-binary to use DAZ CMS import.") from exc
 
         try:
-            return self._connect_readonly_cms_once(psycopg2)
+            write_cms_debug_log("Attempting initial read-only connection.")
+            conn = self._connect_readonly_cms_once(psycopg2)
+            write_cms_debug_log("Initial read-only connection succeeded; no startup needed.")
+            return conn
         except Exception as initial_error:
+            write_cms_debug_log(f"Initial connection failed: {type(initial_error).__name__}: {initial_error}")
             # Only attempt startup after a failed connection. Never launch a second
             # server if the PID file indicates that the cluster may already be running.
             try:
                 self._start_daz_cms_if_stopped()
             except Exception as start_error:
+                write_cms_debug_log(f"Automatic startup check failed: {type(start_error).__name__}: {start_error}")
+                write_cms_debug_log(traceback.format_exc())
                 raise RuntimeError(
                     "Could not connect to DAZ CMS, and automatic startup was not possible. "
-                    f"Connection error: {initial_error}\nStartup check: {start_error}"
+                    f"Connection error: {initial_error}\nStartup check: {start_error}\nSee View Debug Log for details."
                 ) from initial_error
 
         # PostgreSQL can take a few seconds to initialise its existing cluster.
+        write_cms_debug_log("Startup requested; retrying read-only connection for up to 25 seconds.")
         deadline = time.monotonic() + 25.0
         last_error = None
+        attempt = 0
         while time.monotonic() < deadline:
+            attempt += 1
             try:
-                return self._connect_readonly_cms_once(psycopg2)
+                conn = self._connect_readonly_cms_once(psycopg2)
+                write_cms_debug_log(f"Read-only connection succeeded on retry {attempt}.")
+                return conn
             except Exception as exc:
                 last_error = exc
+                if attempt == 1 or attempt % 4 == 0:
+                    write_cms_debug_log(f"Connection retry {attempt} failed: {type(exc).__name__}: {exc}")
                 time.sleep(0.5)
 
+        write_cms_debug_log(f"Timed out after 25 seconds. Last connection error: {last_error}")
         raise RuntimeError(
-            "The DAZ CMS server was launched, but it did not accept a database connection within 25 seconds. "
-            f"Last connection error: {last_error}"
+            "The DAZ CMS server did not accept a database connection within 25 seconds. "
+            f"Last connection error: {last_error}. Click View Debug Log for details."
         )
 
     def get_cms_content_roots(self, conn, schema):
@@ -1705,9 +1760,40 @@ class MainWindow:
                 kept.append(tag)
         return ", ".join(kept)
 
+    def view_cms_debug_log(self):
+        """Display the complete CMS diagnostic log in a copyable dialog."""
+        from PySide6.QtWidgets import QDialogButtonBox
+
+        path = cms_debug_log_path()
+        dialog = QDialog(self.ui)
+        dialog.setWindowTitle("DAZ CMS Debug Log")
+        dialog.resize(850, 560)
+        layout = QVBoxLayout(dialog)
+        info = QLabel(f"Log file: {path}")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        viewer = QTextEdit()
+        viewer.setReadOnly(True)
+        try:
+            viewer.setPlainText(path.read_text(encoding="utf-8", errors="replace") if path.exists()
+                                else "No CMS debug log has been created yet. Click Test Read-only Connection first.")
+        except Exception as exc:
+            viewer.setPlainText(f"Could not read debug log: {exc}")
+        layout.addWidget(viewer)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        copy_button = buttons.addButton("Copy Log", QDialogButtonBox.ButtonRole.ActionRole)
+        copy_button.clicked.connect(lambda: QApplication.clipboard().setText(viewer.toPlainText()))
+        buttons.rejected.connect(dialog.reject)
+        buttons.accepted.connect(dialog.accept)
+        layout.addWidget(buttons)
+        dialog.exec()
+
     def test_cms_connection(self):
         self.save_cms_settings()
         conn = None
+        write_cms_debug_log("\\n=== Test Read-only Connection started ===")
+        write_cms_debug_log(f"Python: {sys.version.split()[0]} | Platform: {sys.platform}")
+        write_cms_debug_log(f"Configured CMS host={self.cmsHostEdit.text().strip() or 'localhost'}, port={self.cmsPortSpin.value()}, database={self.cmsDatabaseEdit.text().strip() or 'Content'}, user={self.cmsUserEdit.text().strip() or 'dzcms'} (password omitted)")
         try:
             conn = self.open_readonly_cms()
             schema = self.cmsSchemaEdit.text().strip() or "dzcontent"
@@ -1728,8 +1814,11 @@ class MainWindow:
                 f"Read-only connection successful. {schema}.product contains {total:,} records; "
                 f"{with_thumb:,} have thumbnail paths. Found {len(roots)} content root(s) in DAZ CMS."
             )
+            write_cms_debug_log(f"SUCCESS: connected read-only; {schema}.product records={total}, thumbnails={with_thumb}, content_roots={len(roots)}")
             QMessageBox.information(self.ui, "DAZ CMS connection", self.cmsSummary.text())
         except Exception as exc:
+            write_cms_debug_log(f"FAILURE: {type(exc).__name__}: {exc}")
+            write_cms_debug_log(traceback.format_exc())
             self.cmsSummary.setText(f"Connection failed: {exc}")
             QMessageBox.critical(self.ui, "DAZ CMS connection failed", str(exc))
         finally:
