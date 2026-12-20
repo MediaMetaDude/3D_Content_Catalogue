@@ -12,8 +12,8 @@ from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PySide6.QtCore import QFile, Qt, QSize, QTimer
-from PySide6.QtGui import QIcon, QPixmap, QPainter, QPainterPath
+from PySide6.QtCore import QFile, Qt, QSize, QTimer, QObject, QRunnable, QThreadPool, Signal, Slot
+from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
@@ -22,6 +22,104 @@ from PySide6.QtWidgets import (
     QComboBox, QListWidgetItem,
     QSplitter, QScrollArea, QFrame, QSizePolicy,
 )
+
+
+class ThumbnailBatchSignals(QObject):
+    finished = Signal(int, int, object)
+
+
+class ThumbnailBatchWorker(QRunnable):
+    """Decode and prepare a small batch of thumbnails away from the UI thread."""
+    def __init__(self, generation, start, rows, size=120, radius=12):
+        super().__init__()
+        self.generation = generation
+        self.start = start
+        self.rows = rows
+        self.size = size
+        self.radius = radius
+        self.signals = ThumbnailBatchSignals()
+
+    @staticmethod
+    @lru_cache(maxsize=512)
+    def _load_image_cached(path, modified_ns, file_size, size, radius):
+        source = QImage(path)
+        if source.isNull():
+            return QImage()
+        source = source.scaled(
+            size, size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        result = QImage(source.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        result.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(result)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        clip = QPainterPath()
+        clip.addRoundedRect(0, 0, source.width(), source.height(), radius, radius)
+        painter.setClipPath(clip)
+        painter.drawImage(0, 0, source)
+        painter.end()
+        return result
+
+    @classmethod
+    def load_thumbnail(cls, path, size=120, radius=12):
+        try:
+            image_path = Path(path)
+            stat = image_path.stat()
+            if not image_path.is_file():
+                return QImage()
+            return cls._load_image_cached(
+                str(image_path), stat.st_mtime_ns, stat.st_size, size, radius
+            )
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return QImage()
+
+    def run(self):
+        images = []
+        for row in self.rows:
+            try:
+                path = str(row["thumbnail_path"] or "").strip()
+            except Exception:
+                path = ""
+            images.append(self.load_thumbnail(path, self.size, self.radius) if path else QImage())
+        self.signals.finished.emit(self.generation, self.start, images)
+
+
+class ThumbnailGridReceiver(QObject):
+    """Apply worker results on the GUI thread, then schedule the next batch."""
+    def __init__(self, owner, key, grid, rows, generation, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+        self.key = key
+        self.grid = grid
+        self.rows = rows
+        self.generation = generation
+
+    @Slot(int, int, object)
+    def receive(self, generation, start, images):
+        if generation != self.generation:
+            return
+        if self.key not in self.owner.view_stacks:
+            return
+        if self.owner.view_stacks[self.key][1] is not self.grid:
+            return
+        if self.owner.result_rows.get(self.key) is not self.rows:
+            return
+
+        for offset, image in enumerate(images):
+            if image.isNull():
+                continue
+            index = start + offset
+            item = self.grid.item(index)
+            if item is not None:
+                item.setIcon(QIcon(QPixmap.fromImage(image)))
+                item.setText(str(self.rows[index]["name"] or "Unnamed product"))
+
+        next_start = start + len(images)
+        if next_start < len(self.rows):
+            QTimer.singleShot(0, lambda: self.owner._load_thumbnail_batch(
+                self.key, self.rows, self.generation, next_start, self
+            ))
 
 
 class AspectPixmapLabel(QLabel):
@@ -2910,51 +3008,18 @@ class MainWindow:
         if catalogue_view:
             catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
 
-    @staticmethod
-    @lru_cache(maxsize=512)
-    def _rounded_thumbnail_cached(path, modified_ns, file_size, size, radius):
-        """Decode, scale and round a thumbnail once per file version and size."""
-        source = QPixmap(path)
-        if source.isNull():
-            return QPixmap()
-        source = source.scaled(
-            size, size,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        result = QPixmap(source.size())
-        result.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(result)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        clip = QPainterPath()
-        clip.addRoundedRect(0, 0, source.width(), source.height(), radius, radius)
-        painter.setClipPath(clip)
-        painter.drawPixmap(0, 0, source)
-        painter.end()
-        return result
-
-    @classmethod
-    def rounded_thumbnail(cls, path, size=120, radius=12):
-        # Include modification time and size in the cache key so replacing an
-        # artwork file does not leave the old image cached indefinitely.
-        try:
-            image_path = Path(path)
-            stat = image_path.stat()
-            return cls._rounded_thumbnail_cached(
-                str(image_path), stat.st_mtime_ns, stat.st_size, size, radius
-            )
-        except (OSError, RuntimeError, TypeError, ValueError):
-            return QPixmap()
+    def rounded_thumbnail(self, path, size=120, radius=12):
+        """Return a cached thumbnail synchronously for small detail-image uses."""
+        image = ThumbnailBatchWorker.load_thumbnail(path, size, radius)
+        return QPixmap.fromImage(image) if not image.isNull() else QPixmap()
 
     def display_results(self, key, rows):
         table_name = {"catalogue":"productsTable", "advanced":"advancedResultsTable", "browse":"browseResultsTable"}.get(key)
         if table_name:
             self.fill_table(getattr(self.ui, table_name), rows)
         if key in self.view_stacks:
-            # Keep the result set, but don't load/scale every product image during
-            # startup when the user is viewing the text table.
             self.result_rows[key] = list(rows)
-            stack, grid, _mode = self.view_stacks[key]
+            stack, _grid, _mode = self.view_stacks[key]
             if stack.currentIndex() == 1:
                 self.populate_thumbnail_grid(key)
 
@@ -2964,9 +3029,6 @@ class MainWindow:
 
         grid = self.view_stacks[key][1]
         rows = self.result_rows.get(key, [])
-
-        # Keep the already-built grid when merely switching views. This avoids
-        # rebuilding thousands of QListWidgetItems and reloading the same images.
         loaded_rows = getattr(self, "_thumbnail_grid_rows", None)
         if loaded_rows is None:
             loaded_rows = self._thumbnail_grid_rows = {}
@@ -2979,8 +3041,8 @@ class MainWindow:
         generation = generations.get(key, 0) + 1
         generations[key] = generation
 
-        # Add every placeholder first so Qt can calculate the full scroll range
-        # before any image decoding starts. Thumbnail icons are filled in later.
+        # Build the full grid of lightweight placeholders immediately, so the
+        # scrollbar is stable while images are prepared on background threads.
         grid.setUpdatesEnabled(False)
         grid.clear()
         for row in rows:
@@ -2992,43 +3054,23 @@ class MainWindow:
         grid.viewport().update()
         loaded_rows[key] = rows
 
-        batch_size = 24
+        pool = getattr(self, "_thumbnail_thread_pool", None)
+        if pool is None:
+            pool = self._thumbnail_thread_pool = QThreadPool.globalInstance()
+        self._thumbnail_grid_receivers = getattr(self, "_thumbnail_grid_receivers", {})
+        receiver = ThumbnailGridReceiver(self, key, grid, rows, generation, parent=grid)
+        self._thumbnail_grid_receivers[key] = receiver
+        self._load_thumbnail_batch(key, rows, generation, 0, receiver)
 
-        def add_batch(start):
-            # Ignore queued work from a previous result set or view rebuild.
-            if generations.get(key) != generation or key not in self.view_stacks:
-                return
-            current_grid = self.view_stacks[key][1]
-            if current_grid is not grid or self.result_rows.get(key) is not rows:
-                return
-
-            end = min(start + batch_size, len(rows))
-            for index in range(start, end):
-                row = rows[index]
-                try:
-                    thumb = str(row["thumbnail_path"] or "").strip()
-                except Exception:
-                    thumb = ""
-
-                if not thumb:
-                    continue
-                try:
-                    if not Path(thumb).is_file():
-                        continue
-                    pixmap = self.rounded_thumbnail(thumb)
-                except (OSError, RuntimeError, TypeError, ValueError):
-                    continue
-
-                if not pixmap.isNull():
-                    item = current_grid.item(index)
-                    if item is not None:
-                        item.setIcon(QIcon(pixmap))
-                        item.setText(str(row["name"] or "Unnamed product"))
-
-            if end < len(rows):
-                QTimer.singleShot(0, lambda next_start=end: add_batch(next_start))
-
-        add_batch(0)
+    def _load_thumbnail_batch(self, key, rows, generation, start, receiver):
+        if generation != getattr(self, "_thumbnail_load_generations", {}).get(key):
+            return
+        if key not in self.view_stacks or self.result_rows.get(key) is not rows:
+            return
+        batch_size = 12
+        worker = ThumbnailBatchWorker(generation, start, rows[start:start + batch_size])
+        worker.signals.finished.connect(receiver.receive)
+        self._thumbnail_thread_pool.start(worker)
 
     def edit_product_by_id(self, pid):
         if pid is None: return
