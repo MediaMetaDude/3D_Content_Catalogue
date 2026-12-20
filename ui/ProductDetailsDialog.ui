@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ProductDetailsDialogForm</class>
+ <widget class="QDialog" name="ProductDetailsDialogForm">
+  <property name="geometry"><rect><x>0</x><y>0</y><width>1040</width><height>900</height></rect></property>
+  <property name="minimumSize"><size><width>760</width><height>680</height></size></property>
+  <property name="windowTitle"><string>Product Details</string></property>
+  <layout class="QVBoxLayout" name="productDetailsRootLayout">
+   <property name="leftMargin"><number>18</number></property>
+   <property name="topMargin"><number>18</number></property>
+   <property name="rightMargin"><number>18</number></property>
+   <property name="bottomMargin"><number>18</number></property>
+   <property name="spacing"><number>12</number></property>
+   <item>
+    <widget class="QLabel" name="productPageName">
+     <property name="text"><string>Product name</string></property>
+     <property name="wordWrap"><bool>true</bool></property>
+     <property name="textInteractionFlags"><set>Qt::TextInteractionFlag::TextSelectableByMouse</set></property>
+     <property name="styleSheet"><string>font-size: 20px; font-weight: 600;</string></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="productPageSubtitle">
+     <property name="text"><string>Store · Creator</string></property>
+     <property name="wordWrap"><bool>true</bool></property>
+     <property name="textInteractionFlags"><set>Qt::TextInteractionFlag::TextSelectableByMouse</set></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QScrollArea" name="productPageScrollArea">
+     <property name="frameShape"><enum>QFrame::Shape::NoFrame</enum></property>
+     <property name="widgetResizable"><bool>true</bool></property>
+     <widget class="QWidget" name="productPageScrollContent">
+      <property name="geometry"><rect><x>0</x><y>0</y><width>1000</width><height>700</height></rect></property>
+      <layout class="QVBoxLayout" name="productPageContentLayout">
+       <property name="leftMargin"><number>4</number></property>
+       <property name="topMargin"><number>4</number></property>
+       <property name="rightMargin"><number>4</number></property>
+       <property name="bottomMargin"><number>4</number></property>
+       <property name="spacing"><number>12</number></property>
+       <item>
+        <widget class="QLabel" name="productPageImage">
+         <property name="minimumSize"><size><width>0</width><height>420</height></size></property>
+         <property name="maximumSize"><size><width>16777215</width><height>640</height></size></property>
+         <property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Expanding"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
+         <property name="text"><string>No thumbnail available</string></property>
+         <property name="alignment"><set>Qt::AlignmentFlag::AlignCenter</set></property>
+         <property name="wordWrap"><bool>true</bool></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QTextEdit" name="productPageMetadata">
+         <property name="minimumSize"><size><width>0</width><height>130</height></size></property>
+         <property name="readOnly"><bool>true</bool></property>
+         <property name="acceptRichText"><bool>false</bool></property>
+         <property name="lineWrapMode"><enum>QTextEdit::LineWrapMode::WidgetWidth</enum></property>
+         <property name="placeholderText"><string>Product information</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="productPageDescriptionHeading">
+         <property name="text"><string>Description / Notes</string></property>
+         <property name="styleSheet"><string>font-weight: 600;</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QTextEdit" name="productPageDescription">
+         <property name="minimumSize"><size><width>0</width><height>100</height></size></property>
+         <property name="readOnly"><bool>true</bool></property>
+         <property name="acceptRichText"><bool>false</bool></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="productPageArchivesHeading">
+         <property name="text"><string>Package Archives</string></property>
+         <property name="styleSheet"><string>font-weight: 600;</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QTextEdit" name="productPageArchives">
+         <property name="minimumSize"><size><width>0</width><height>80</height></size></property>
+         <property name="readOnly"><bool>true</bool></property>
+         <property name="acceptRichText"><bool>false</bool></property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="productPageButtonsLayout">
+     <item><widget class="QPushButton" name="copyProductDetailsButton"><property name="text"><string>Copy All Details</string></property></widget></item>
+     <item><spacer name="productPageButtonSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+     <item><widget class="QPushButton" name="closeProductPageButton"><property name="text"><string>Close</string></property></widget></item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
