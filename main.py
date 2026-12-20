@@ -37,7 +37,7 @@ def write_cms_debug_log(message):
         path.parent.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
         with path.open("a", encoding="utf-8", errors="replace") as handle:
-            handle.write(f"[{timestamp}] {message.rstrip()}\\n")
+            handle.write(f"[{timestamp}] {message.rstrip()}\n")
     except Exception:
         pass
 
@@ -1791,7 +1791,7 @@ class MainWindow:
     def test_cms_connection(self):
         self.save_cms_settings()
         conn = None
-        write_cms_debug_log("\\n=== Test Read-only Connection started ===")
+        write_cms_debug_log("\n=== Test Read-only Connection started ===")
         write_cms_debug_log(f"Python: {sys.version.split()[0]} | Platform: {sys.platform}")
         write_cms_debug_log(f"Configured CMS host={self.cmsHostEdit.text().strip() or 'localhost'}, port={self.cmsPortSpin.value()}, database={self.cmsDatabaseEdit.text().strip() or 'Content'}, user={self.cmsUserEdit.text().strip() or 'dzcms'} (password omitted)")
         try:
@@ -2880,7 +2880,7 @@ class MainWindow:
                 if not pixmap.isNull():
                     item.setIcon(QIcon(pixmap))
             else:
-                item.setText("🖼\\n" + str(row["name"]))
+                item.setText("🖼\n" + str(row["name"]))
             item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
             grid.addItem(item)
 
