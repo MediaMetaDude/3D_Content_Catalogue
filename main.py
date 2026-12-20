@@ -537,7 +537,7 @@ class ProductDetailsDialog:
             self.image_label.setObjectName("productPageImage")
             self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.image_label.setMinimumSize(360, 360)
-            self.image_label.setMaximumHeight(700)
+            self.image_label.setMaximumHeight(620)
             self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             self.image_label.setWordWrap(True)
             replaced_item = layout.replaceWidget(old_image, self.image_label)
