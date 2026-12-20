@@ -1475,6 +1475,7 @@ class MainWindow:
         try:
             SETTINGS_FILE.write_text(json.dumps(new, indent=2), encoding="utf-8")
             self.settings = new
+            thumbnail_cache_directory.cache_clear()
             self.ui.statusLabel.setText("Settings saved. Use Test / Connect to switch database.")
             QMessageBox.information(self.ui, "Settings saved", "Settings saved. Database changes take effect after Test / Connect.")
         except Exception as exc:
@@ -1489,6 +1490,7 @@ class MainWindow:
             self.settings = new
             old_db.close()
             SETTINGS_FILE.write_text(json.dumps(new, indent=2), encoding="utf-8")
+            thumbnail_cache_directory.cache_clear()
             self.refresh_all()
             self.refresh_stores()
             self.backend_changed()
