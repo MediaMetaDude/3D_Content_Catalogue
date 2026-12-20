@@ -156,24 +156,39 @@ class CMSInstallationCacheSignals(QObject):
 
 class CMSInstallationCacheWorker(QRunnable):
     """Load DAZ CMS product names without blocking the application UI."""
-    def __init__(self, connection_values, configured_schema):
+    def __init__(self, connection_values, configured_schema, start_server_callback):
         super().__init__()
         self.connection_values = dict(connection_values)
         self.configured_schema = configured_schema
+        self.start_server_callback = start_server_callback
         self.signals = CMSInstallationCacheSignals()
 
     def run(self):
         conn = None
         try:
             import psycopg2
-            conn = psycopg2.connect(**self.connection_values)
-            conn.set_session(readonly=True, autocommit=False)
-            with conn.cursor() as cur:
-                cur.execute("SHOW default_transaction_read_only")
-                value = cur.fetchone()[0]
-                if str(value).lower() not in ("on", "true", "1"):
-                    raise RuntimeError("PostgreSQL did not confirm read-only mode.")
+            try:
+                conn = self._connect_readonly(psycopg2)
+            except Exception as first_error:
+                # Match the normal CMS connection path: safely start the existing
+                # cluster if it is genuinely stopped, then wait for PostgreSQL.
+                self.start_server_callback()
+                deadline = time.monotonic() + 25.0
+                last_error = first_error
+                while time.monotonic() < deadline:
+                    try:
+                        conn = self._connect_readonly(psycopg2)
+                        break
+                    except Exception as exc:
+                        last_error = exc
+                        time.sleep(0.5)
+                if conn is None:
+                    raise RuntimeError(
+                        "The DAZ CMS server did not accept a database connection within 25 seconds. "
+                        f"Last connection error: {last_error}."
+                    )
 
+            with conn.cursor() as cur:
                 cur.execute(
                     "SELECT table_schema FROM information_schema.columns "
                     "WHERE lower(table_name)=lower(%s) AND lower(column_name)=lower(%s) "
@@ -206,6 +221,20 @@ class CMSInstallationCacheWorker(QRunnable):
                     conn.close()
                 except Exception:
                     pass
+
+    def _connect_readonly(self, psycopg2):
+        conn = psycopg2.connect(**self.connection_values)
+        try:
+            conn.set_session(readonly=True, autocommit=False)
+            with conn.cursor() as cur:
+                cur.execute("SHOW default_transaction_read_only")
+                value = cur.fetchone()[0]
+                if str(value).lower() not in ("on", "true", "1"):
+                    raise RuntimeError("PostgreSQL did not confirm read-only mode.")
+            return conn
+        except Exception:
+            conn.close()
+            raise
 
 
 class ThumbnailCacheWorkerSignals(QObject):
@@ -2012,7 +2041,9 @@ class MainWindow:
             schema = self.cmsSchemaEdit.text().strip() or "dzcontent"
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema):
                 raise RuntimeError("CMS schema must contain only letters, numbers and underscores.")
-            worker = CMSInstallationCacheWorker(self.cms_connection_values(), schema)
+            worker = CMSInstallationCacheWorker(
+                self.cms_connection_values(), schema, self._start_daz_cms_if_stopped
+            )
             self._cms_installation_cache_worker = worker
             worker.signals.finished.connect(self._cms_installation_cache_finished)
             QThreadPool.globalInstance().start(worker)
