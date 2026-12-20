@@ -1467,7 +1467,7 @@ class MainWindow:
             # shlex.split() then incorrectly turns "C:/Program Files/..." into
             # separate tokens. Extract the executable through its .exe suffix first,
             # then parse the remaining arguments normally.
-            executable_match = re.match(r'^\\s*(.+?\\.exe)(?=\\s|$)', opts_text, flags=re.IGNORECASE)
+            executable_match = re.match(r'^\s*(.+?\.exe)(?=\s|$)', opts_text, flags=re.IGNORECASE)
             if executable_match:
                 executable_text = executable_match.group(1).strip().strip('"')
                 remaining_text = opts_text[executable_match.end():]
