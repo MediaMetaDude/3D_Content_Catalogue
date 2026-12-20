@@ -545,6 +545,10 @@ class ProductDetailsDialog:
                 self.image_label.deleteLater()
                 self.image_label = old_image
             else:
+                # Detach the Designer placeholder immediately. Deferred deletion
+                # alone can leave its old thumbnail box visible beside the new label.
+                old_image.hide()
+                old_image.setParent(None)
                 old_image.deleteLater()
         else:
             self.image_label = old_image
@@ -850,6 +854,42 @@ class MainWindow:
                 QTabBar::tab { padding: 8px 12px; }
             """
         self.ui.setStyleSheet(stylesheet)
+        self.apply_catalogue_header_styles()
+
+    def apply_catalogue_header_styles(self):
+        """Apply rounded styling directly to the dynamic Catalogue detail headers."""
+        if not hasattr(self, "productDetailsTitle") or self.productDetailsTitle is None:
+            return
+        dark = (
+            hasattr(self, "ui")
+            and hasattr(self.ui, "themeCombo")
+            and self.ui.themeCombo.currentText() == "Dark"
+        )
+        if dark:
+            title_style = (
+                "QLabel { color: #a8d7cd; font-size: 16px; font-weight: 600; "
+                "background-color: #303c3e; border: 1px solid #3c4a4b; "
+                "border-radius: 9px; padding: 8px 10px; }"
+            )
+            hint_style = (
+                "QLabel { color: #bdccca; background-color: #293335; "
+                "border: 1px solid #3c4a4b; border-radius: 8px; "
+                "padding: 6px 10px; }"
+            )
+        else:
+            title_style = (
+                "QLabel { color: #244b45; font-size: 16px; font-weight: 600; "
+                "background-color: #e8efec; border: 1px solid #d2ddda; "
+                "border-radius: 9px; padding: 8px 10px; }"
+            )
+            hint_style = (
+                "QLabel { color: #526662; background-color: #ffffff; "
+                "border: 1px solid #d2ddda; border-radius: 8px; "
+                "padding: 6px 10px; }"
+            )
+        self.productDetailsTitle.setStyleSheet(title_style)
+        if hasattr(self, "productDetailsHint") and self.productDetailsHint is not None:
+            self.productDetailsHint.setStyleSheet(hint_style)
 
     def backend_changed(self, *_):
         maria = self.ui.backendCombo.currentText() == "MariaDB"
@@ -2542,6 +2582,7 @@ class MainWindow:
         panel = load_ui("ProductDetailsPanel.ui", self.catalogueSplitter)
         self.productDetailsTitle = panel.findChild(QLabel, "productDetailsTitle")
         self.productDetailsHint = panel.findChild(QLabel, "productDetailsHint")
+        self.apply_catalogue_header_styles()
         self.productDetailsScroll = panel.findChild(QScrollArea, "productDetailsScroll")
         self.productDetailsContent = panel.findChild(QWidget, "productDetailsContent")
         self.productDetailsMeta = panel.findChild(QLabel, "productDetailsMeta")
