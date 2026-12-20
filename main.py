@@ -1097,7 +1097,7 @@ class MainWindow:
                 row = {key: value for key, value in item.items() if key in archive_cols}
                 if not row.get("product_id") or not row.get("path"):
                     if index % 50 == 0 or index == len(archives):
-                        update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…")
+                        update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…", 1 + len(stores) + len(products) + index)
                     continue
                 cols = list(row)
                 marks = ", ".join("?" for _ in cols)
@@ -1106,7 +1106,7 @@ class MainWindow:
                     tuple(row[col] for col in cols)
                 )
                 if index % 50 == 0 or index == len(archives):
-                    update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…")
+                    update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…", 1 + len(stores) + len(products) + index)
 
             progress.setLabelText("Committing restored catalogue…")
             QApplication.processEvents()
