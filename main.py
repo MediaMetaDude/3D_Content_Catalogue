@@ -2890,26 +2890,20 @@ class MainWindow:
         return False
 
     def shutdown_owned_cms(self):
-        """Gracefully stop the DAZ CMS on app exit when DAZ Studio and DIM are closed.
-
-        The catalogue may encounter a CMS that was already running before this
-        instance started, so shutdown is based on the configured DAZ cluster and
-        a strict check that DAZ clients are not running, rather than process
-        ownership alone. This uses pg_ctl (normal PostgreSQL shutdown), never
-        taskkill or an immediate/forced database termination.
-        """
+        """Gracefully stop the DAZ CMS only when it is safe to do so."""
         if os.name != "nt":
             return
 
         try:
             executable, data_dir = self._cms_cluster_paths()
-        except Exception as exc:
+        except Exception:
             return
 
         pid_file = data_dir / "postmaster.pid"
         if not pid_file.is_file():
             return
 
+        # Do not stop the CMS while DAZ Studio or DIM may still be using it.
         if self._daz_clients_are_running():
             return
 
@@ -2919,16 +2913,19 @@ class MainWindow:
 
         command = [str(pg_ctl), "-D", str(data_dir), "stop", "-m", "fast", "-w", "-t", "20"]
         try:
-            result = subprocess.run(
-                command, cwd=str(executable.parent), stdin=subprocess.DEVNULL,
-                capture_output=True, text=True, timeout=25,
+            subprocess.run(
+                command,
+                cwd=str(executable.parent),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=25,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                check=False,
             )
-            if result.stdout:
-            if result.stderr:
-            if result.returncode == 0:
-            else:
-        except Exception as exc:
+        except Exception:
+            # Shutdown is best-effort; never prevent the catalogue from exiting.
+            pass
 
     def show(self):
         self.ui.show()
