@@ -25,31 +25,6 @@ QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus {
     border: 1px solid #6b9f94;
 }
 QComboBox { padding: 5px 8px; min-height: 22px; }
-/* Rounded increment/decrement controls for numeric fields such as the MariaDB port. */
-QSpinBox::up-button, QDoubleSpinBox::up-button {
-    subcontrol-origin: border;
-    subcontrol-position: top right;
-    width: 18px;
-    height: 10px;
-    border: none;
-    border-top-right-radius: 5px;
-    background: #e0eeea;
-    margin: 1px 1px 0px 0px;
-}
-QSpinBox::down-button, QDoubleSpinBox::down-button {
-    subcontrol-origin: border;
-    subcontrol-position: bottom right;
-    width: 18px;
-    height: 10px;
-    border: none;
-    border-bottom-right-radius: 5px;
-    background: #e0eeea;
-    margin: 0px 1px 1px 0px;
-}
-QSpinBox::up-button:hover, QSpinBox::down-button:hover,
-QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
-    background: #cfe5df;
-}
 QComboBox::drop-down { width: 24px; border: none; }
 QComboBox QAbstractItemView {
     background: #ffffff; color: #293536; selection-background-color: #cfe5df;
