@@ -625,6 +625,21 @@ class MainWindow:
             getattr(self.ui, field_name).returnPressed.connect(self.advanced_search)
         self.ui.browseButton.clicked.connect(self.browse_category)
         self.ui.saveSettingsButton.clicked.connect(self.save_settings)
+        # Import/export tools are added programmatically so the Designer layout stays simple.
+        self.exportSetupButton = QPushButton("Export Setup…")
+        self.importSetupButton = QPushButton("Import Setup…")
+        self.exportCatalogueButton = QPushButton("Export Catalogue…")
+        self.importCatalogueButton = QPushButton("Import Catalogue…")
+        settings_tab = self.ui.findChild(QWidget, "settingsTab")
+        settings_buttons = settings_tab.findChild(QWidget, "settingsButtons") if settings_tab else None
+        if settings_buttons and settings_buttons.layout():
+            for button in (self.exportSetupButton, self.importSetupButton,
+                           self.exportCatalogueButton, self.importCatalogueButton):
+                settings_buttons.layout().addWidget(button)
+        self.exportSetupButton.clicked.connect(self.export_setup)
+        self.importSetupButton.clicked.connect(self.import_setup)
+        self.exportCatalogueButton.clicked.connect(self.export_catalogue)
+        self.importCatalogueButton.clicked.connect(self.import_catalogue)
         self.ui.testConnectionButton.clicked.connect(self.test_connection)
         self.ui.themeCombo.currentIndexChanged.connect(self.apply_theme)
         self.add_product_tab()
@@ -799,6 +814,206 @@ class MainWindow:
         for name in ("mariaHostEdit", "mariaPortSpin", "mariaUserEdit", "mariaPasswordEdit", "mariaDatabaseEdit"):
             getattr(self.ui, name).setEnabled(maria)
         self.ui.sqlitePathEdit.setEnabled(not maria)
+
+    def _json_rows(self, table):
+        """Return a JSON-safe snapshot of a catalogue table."""
+        return [dict(row) for row in self.db.rows("SELECT * FROM " + table)]
+
+    def export_setup(self):
+        """Export reusable application settings and store definitions, not product records."""
+        path, _ = QFileDialog.getSaveFileName(
+            self.ui, "Export Setup", str(Path.home() / "3D_Catalogue_Setup.json"),
+            "JSON files (*.json)"
+        )
+        if not path:
+            return
+        try:
+            settings = dict(self.collect_settings())
+            # Keep credentials and machine-specific database targets local.
+            for key in ("maria_password", "cms_password", "sqlite_path"):
+                settings.pop(key, None)
+            stores = self._json_rows("stores")
+            payload = {
+                "format": "3d-content-catalogue-setup",
+                "version": 1,
+                "settings": settings,
+                "stores": stores,
+                "notice": "Settings and stores only; product records and passwords are excluded."
+            }
+            Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+            QMessageBox.information(
+                self.ui, "Export Setup",
+                f"Setup exported successfully.\n\nStores included: {len(stores)}\n\n"
+                "Database passwords and the SQLite database path were not included."
+            )
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Export Setup Failed", str(exc))
+
+    def import_setup(self):
+        """Import settings and store definitions while leaving catalogue products untouched."""
+        path, _ = QFileDialog.getOpenFileName(
+            self.ui, "Import Setup", str(Path.home()), "JSON files (*.json)"
+        )
+        if not path:
+            return
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+            if payload.get("format") != "3d-content-catalogue-setup" or payload.get("version") != 1:
+                raise ValueError("This is not a supported 3D Content Catalogue setup export.")
+            incoming_settings = payload.get("settings", {})
+            incoming_stores = payload.get("stores", [])
+            if not isinstance(incoming_settings, dict) or not isinstance(incoming_stores, list):
+                raise ValueError("The setup file has an invalid structure.")
+            choice = QMessageBox.question(
+                self.ui, "Import Setup",
+                "Import the saved application settings and store definitions?\n\n"
+                "Existing product records will not be changed. Store definitions with the same name "
+                "will be updated. Local database paths and passwords will be kept from this installation.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return
+            current = dict(self.settings)
+            allowed = {"theme", "installer_root", "cms_host", "cms_port", "cms_database",
+                       "cms_schema", "cms_user"}
+            for key in allowed:
+                if key in incoming_settings:
+                    current[key] = incoming_settings[key]
+            SETTINGS_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
+            self.settings = current
+            self.fill_settings()
+            if hasattr(self, "installerRootEdit"):
+                self.installerRootEdit.setText(str(current.get("installer_root", "")))
+            imported = 0
+            for item in incoming_stores:
+                name = str(item.get("name") or "").strip()
+                prefix = str(item.get("prefix") or "").strip()
+                if not name:
+                    continue
+                existing = self.db.rows("SELECT id FROM stores WHERE name=? LIMIT 1", (name,))
+                if existing:
+                    self.db.execute("UPDATE stores SET prefix=? WHERE name=?", (prefix, name))
+                else:
+                    self.db.execute("INSERT INTO stores (name, prefix) VALUES (?, ?)", (name, prefix))
+                imported += 1
+            self.refresh_stores()
+            self.apply_theme()
+            QMessageBox.information(
+                self.ui, "Import Setup",
+                f"Setup imported successfully.\nStore definitions processed: {imported}\n\n"
+                "Product records were left untouched. Review the installer root before scanning."
+            )
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Import Setup Failed", str(exc))
+
+    def export_catalogue(self):
+        """Export all catalogue tables to a portable JSON backup."""
+        path, _ = QFileDialog.getSaveFileName(
+            self.ui, "Export Catalogue", str(Path.home() / "3D_Catalogue_Backup.json"),
+            "JSON files (*.json)"
+        )
+        if not path:
+            return
+        try:
+            tables = {name: self._json_rows(name) for name in ("products", "archives", "stores")}
+            payload = {
+                "format": "3d-content-catalogue-backup",
+                "version": 1,
+                "tables": tables,
+                "exported_at": __import__("datetime").datetime.now().astimezone().isoformat()
+            }
+            Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+            QMessageBox.information(
+                self.ui, "Export Catalogue",
+                "Catalogue backup exported successfully.\n\n"
+                f"Products: {len(tables['products'])}\nArchives: {len(tables['archives'])}\n"
+                f"Stores: {len(tables['stores'])}"
+            )
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Export Catalogue Failed", str(exc))
+
+    def import_catalogue(self):
+        """Restore a full catalogue backup, replacing the current catalogue after confirmation."""
+        path, _ = QFileDialog.getOpenFileName(
+            self.ui, "Import Catalogue", str(Path.home()), "JSON files (*.json)"
+        )
+        if not path:
+            return
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+            if payload.get("format") != "3d-content-catalogue-backup" or payload.get("version") != 1:
+                raise ValueError("This is not a supported catalogue backup.")
+            tables = payload.get("tables", {})
+            if not all(isinstance(tables.get(name), list) for name in ("products", "archives", "stores")):
+                raise ValueError("The backup is missing one or more required tables.")
+            products, archives, stores = tables["products"], tables["archives"], tables["stores"]
+            choice = QMessageBox.question(
+                self.ui, "Replace Catalogue",
+                "This will REPLACE all products, archive links and store definitions in the currently "
+                "connected catalogue database. This cannot be undone. Export a backup first if you need "
+                "to preserve the current contents. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return
+
+            def table_columns(table):
+                if self.settings.get("backend", "SQLite") == "MariaDB":
+                    return {str(row["Field"]) for row in self.db.rows("SHOW COLUMNS FROM " + table)}
+                return {str(row["name"]) for row in self.db.rows("PRAGMA table_info(" + table + ")")}
+
+            product_cols = table_columns("products")
+            archive_cols = table_columns("archives")
+            store_cols = table_columns("stores")
+            self.db.execute("DELETE FROM archives")
+            self.db.execute("DELETE FROM products")
+            self.db.execute("DELETE FROM stores")
+            for item in stores:
+                row = {key: value for key, value in item.items() if key in store_cols}
+                if row.get("name"):
+                    cols = list(row)
+                    marks = ", ".join("?" for _ in cols)
+                    self.db.execute(
+                        "INSERT INTO stores (" + ", ".join(cols) + ") VALUES (" + marks + ")",
+                        tuple(row[col] for col in cols)
+                    )
+            for item in products:
+                row = {key: value for key, value in item.items() if key in product_cols}
+                if not row.get("name"):
+                    continue
+                cols = list(row)
+                marks = ", ".join("?" for _ in cols)
+                self.db.execute(
+                    "INSERT INTO products (" + ", ".join(cols) + ") VALUES (" + marks + ")",
+                    tuple(row[col] for col in cols)
+                )
+            valid_ids = {int(item["id"]) for item in products if item.get("id") is not None}
+            for item in archives:
+                try:
+                    if int(item.get("product_id")) not in valid_ids:
+                        continue
+                except (TypeError, ValueError):
+                    continue
+                row = {key: value for key, value in item.items() if key in archive_cols}
+                if not row.get("product_id") or not row.get("path"):
+                    continue
+                cols = list(row)
+                marks = ", ".join("?" for _ in cols)
+                self.db.execute(
+                    "INSERT INTO archives (" + ", ".join(cols) + ") VALUES (" + marks + ")",
+                    tuple(row[col] for col in cols)
+                )
+            self.refresh_all()
+            self.refresh_stores()
+            QMessageBox.information(
+                self.ui, "Import Catalogue",
+                f"Catalogue restored.\nProducts in backup: {len(products)}\n"
+                f"Archive links in backup: {len(archives)}\nStores in backup: {len(stores)}"
+            )
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Import Catalogue Failed", str(exc))
 
     def save_settings(self):
         new = self.collect_settings()
