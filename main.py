@@ -907,7 +907,6 @@ class MainWindow:
         increase.clicked.connect(lambda: spin.setValue(spin.value() + 1))
         parent_layout.replaceWidget(spin, row)
         spin.setParent(row)
-        row_layout.insertWidget(0, spin, 1)
         row.setMinimumWidth(150)
 
         self.ui.mariaUserEdit.setText(self.settings.get("maria_user", ""))
