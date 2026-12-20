@@ -150,6 +150,64 @@ class ThumbnailGridReceiver(QObject):
             ))
 
 
+class CMSInstallationCacheSignals(QObject):
+    finished = Signal(object, str)
+
+
+class CMSInstallationCacheWorker(QRunnable):
+    """Load DAZ CMS product names without blocking the application UI."""
+    def __init__(self, connection_values, configured_schema):
+        super().__init__()
+        self.connection_values = dict(connection_values)
+        self.configured_schema = configured_schema
+        self.signals = CMSInstallationCacheSignals()
+
+    def run(self):
+        conn = None
+        try:
+            import psycopg2
+            conn = psycopg2.connect(**self.connection_values)
+            conn.set_session(readonly=True, autocommit=False)
+            with conn.cursor() as cur:
+                cur.execute("SHOW default_transaction_read_only")
+                value = cur.fetchone()[0]
+                if str(value).lower() not in ("on", "true", "1"):
+                    raise RuntimeError("PostgreSQL did not confirm read-only mode.")
+
+                cur.execute(
+                    "SELECT table_schema FROM information_schema.columns "
+                    "WHERE lower(table_name)=lower(%s) AND lower(column_name)=lower(%s) "
+                    "ORDER BY CASE WHEN table_schema=%s THEN 0 "
+                    "WHEN table_schema='public' THEN 1 ELSE 2 END, table_schema",
+                    ("tblProduct", "fldProductName", self.configured_schema),
+                )
+                schema_rows = cur.fetchall()
+                if not schema_rows:
+                    raise RuntimeError("Could not find tblProduct.fldProductName in the DAZ CMS database.")
+                product_schema = str(schema_rows[0][0])
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", product_schema):
+                    raise RuntimeError("The CMS product table schema name is invalid.")
+                cur.execute(
+                    f'SELECT "fldProductName" FROM "{product_schema}"."tblProduct" '
+                    'WHERE "fldProductName" IS NOT NULL'
+                )
+                names = {
+                    " ".join(str(row[0] or "").split()).casefold()
+                    for row in cur.fetchall()
+                    if " ".join(str(row[0] or "").split())
+                }
+            self.signals.finished.emit(names, "")
+        except Exception as exc:
+            self.signals.finished.emit(None, str(exc))
+        finally:
+            if conn is not None:
+                try:
+                    conn.rollback()
+                    conn.close()
+                except Exception:
+                    pass
+
+
 class ThumbnailCacheWorkerSignals(QObject):
     progress = Signal(str, int, int, str)
     finished = Signal(str, int, int, str)
@@ -788,6 +846,17 @@ class ProductDetailsDialog:
         self.ui.closeProductPageButton.clicked.connect(self.ui.accept)
         self.refresh_details()
 
+    def update_installation_status(self):
+        """Update only the CMS line after the background cache has loaded."""
+        lines = self.metadata.toPlainText().splitlines()
+        name = self.name_label.text()
+        status = self.controller.cms_installation_status(name)
+        for index, line in enumerate(lines):
+            if line.startswith("Installation:"):
+                lines[index] = f"Installation: {status}"
+                self.metadata.setPlainText("\\n".join(lines))
+                return
+
     def refresh_details(self):
         rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
         if not rows:
@@ -900,6 +969,9 @@ class MainWindow:
         self._cms_started_data_dir = None
         # Lazy cache of names from DAZ CMS tblProduct; the toolbar can invalidate it.
         self._installed_cms_names = None
+        self._cms_installation_cache_loading = False
+        self._cms_installation_cache_worker = None
+        self._product_details_dialogs = []
         APP_DIR.mkdir(parents=True, exist_ok=True)
         first_run = not SETTINGS_FILE.exists()
         self.settings = self.load_settings()
@@ -972,6 +1044,9 @@ class MainWindow:
         self.fill_table(self.ui.advancedResultsTable, [])
         self.fill_table(self.ui.browseResultsTable, [])
         self.ui.categoryCombo.currentIndexChanged.connect(self.browse_category)
+        # Start the CMS lookup after the main window has finished initialising.
+        # It runs on the thread pool so a slow/unavailable CMS cannot delay startup.
+        QTimer.singleShot(0, self.preload_cms_installation_cache)
 
     def load_settings(self):
         defaults = {"backend": "SQLite", "theme": "Light (recommended)", "sqlite_path": str(DEFAULT_DB),
@@ -1928,14 +2003,49 @@ class MainWindow:
         """Normalise product names for case-insensitive, whitespace-tolerant matching."""
         return " ".join(str(value or "").split()).casefold()
 
-    def refresh_installation_status(self):
-        """Invalidate the cached DAZ CMS product list and reload it on demand."""
-        self._installed_cms_names = None
+    def preload_cms_installation_cache(self):
+        """Queue a non-blocking read of the installed product-name list."""
+        if self._cms_installation_cache_loading:
+            return
+        self._cms_installation_cache_loading = True
+        try:
+            schema = self.cmsSchemaEdit.text().strip() or "dzcontent"
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema):
+                raise RuntimeError("CMS schema must contain only letters, numbers and underscores.")
+            worker = CMSInstallationCacheWorker(self.cms_connection_values(), schema)
+            self._cms_installation_cache_worker = worker
+            worker.signals.finished.connect(self._cms_installation_cache_finished)
+            QThreadPool.globalInstance().start(worker)
+        except Exception as exc:
+            self._cms_installation_cache_loading = False
+            self._cms_installation_cache_worker = None
+            self.ui.statusLabel.setText(f"DAZ CMS installation-status preload skipped: {exc}")
 
-        # Load the refreshed list immediately so any connection/query error is
-        # reported now rather than leaving the user with a misleading success.
-        probe_name = ""
+    @Slot(object, str)
+    def _cms_installation_cache_finished(self, names, error):
+        self._cms_installation_cache_loading = False
+        self._cms_installation_cache_worker = None
+        if names is not None:
+            self._installed_cms_names = set(names)
+            self.ui.statusLabel.setText(
+                f"DAZ CMS installation status ready ({len(self._installed_cms_names):,} product names cached)."
+            )
+            for dialog in list(self._product_details_dialogs):
+                try:
+                    dialog.update_installation_status()
+                except RuntimeError:
+                    pass
+        else:
+            # Do not cache failures: a later explicit refresh or status request can retry.
+            self._installed_cms_names = None
+            self.ui.statusLabel.setText(f"DAZ CMS installation-status preload failed: {error}")
+
+    def refresh_installation_status(self):
+        """Invalidate and refresh the DAZ CMS product list in the background."""
+        self._installed_cms_names = None
+        self._cms_installation_cache_loading = False
         current_id = getattr(self, "current_details_product_id", None)
+        probe_name = ""
         if current_id is not None:
             try:
                 rows = self.db.rows("SELECT name FROM products WHERE id=?", (int(current_id),))
@@ -1943,15 +2053,8 @@ class MainWindow:
                     probe_name = str(rows[0]["name"] or "")
             except Exception:
                 pass
-
-        status = self.cms_installation_status(probe_name)
-        if status.startswith("? Unknown"):
-            message = "Could not refresh DAZ CMS installation status. " + status
-        else:
-            message = "Installation status refreshed from DAZ CMS."
-            if probe_name:
-                message += f" Current product: {status}."
-        self.ui.statusLabel.setText(message)
+        self.ui.statusLabel.setText("Refreshing DAZ CMS installation status in the background…")
+        self.preload_cms_installation_cache()
 
     def cms_installation_status(self, product_name):
         """Return installation status using DAZ CMS tblProduct.fldProductName.
@@ -1961,6 +2064,8 @@ class MainWindow:
         next request can retry. Individual content files are not inspected.
         """
         if self._installed_cms_names is None:
+            if self._cms_installation_cache_loading:
+                return "… Checking DAZ CMS"
             conn = None
             try:
                 conn = self.open_readonly_cms()
@@ -3098,7 +3203,12 @@ class MainWindow:
         except (TypeError, ValueError):
             return
         dialog = ProductDetailsDialog(self, pid, self.ui)
-        dialog.exec()
+        self._product_details_dialogs.append(dialog)
+        try:
+            dialog.exec()
+        finally:
+            if dialog in self._product_details_dialogs:
+                self._product_details_dialogs.remove(dialog)
 
     def show_product_page_from_table(self, table, row):
         item = table.item(row, 0) if row >= 0 else None
