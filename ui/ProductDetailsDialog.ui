@@ -140,14 +140,14 @@
          </property>
          <property name="minimumSize">
           <size>
-           <width>500</width>
-           <height>500</height>
+           <width>360</width>
+           <height>360</height>
           </size>
          </property>
          <property name="maximumSize">
           <size>
            <width>16777215</width>
-           <height>700</height>
+           <height>620</height>
           </size>
          </property>
          <property name="text">
@@ -176,13 +176,13 @@
          <property name="minimumSize">
           <size>
            <width>0</width>
-           <height>260</height>
+           <height>100</height>
           </size>
          </property>
          <property name="maximumSize">
           <size>
            <width>16777215</width>
-           <height>300</height>
+           <height>150</height>
           </size>
          </property>
          <property name="lineWrapMode">
@@ -224,13 +224,13 @@
          <property name="minimumSize">
           <size>
            <width>0</width>
-           <height>100</height>
+           <height>70</height>
           </size>
          </property>
          <property name="maximumSize">
           <size>
            <width>16777215</width>
-           <height>130</height>
+           <height>120</height>
           </size>
          </property>
          <property name="readOnly">
