@@ -556,6 +556,7 @@ class ProductDetailsDialog:
         self.name_label = self.ui.productPageName
         self.subtitle_label = self.ui.productPageSubtitle
         self.metadata = self.ui.productPageMetadata
+        self.tags = self.ui.productPageTags
         self.description = self.ui.productPageDescription
         self.archives = self.ui.productPageArchives
         self.ui.copyProductDetailsButton.clicked.connect(self.copy_all_details)
@@ -604,7 +605,6 @@ class ProductDetailsDialog:
             f"Product ID: {display_value(product['store_product_id'])}",
             f"Store prefix: {display_value(product['store_prefix'])}",
             f"Type: {display_value(product['category'])}",
-            f"Tags: {display_value(product['tags'])}",
         ]
 
         # Archive availability is based on recorded paths. Do not treat an
@@ -640,6 +640,7 @@ class ProductDetailsDialog:
             f"Archive: {archive_status}",
         ])
         self.metadata.setPlainText("\n".join(metadata_lines))
+        self.tags.setPlainText(display_value(product["tags"]))
         self.description.setPlainText(str(product["description"] or "—"))
         self.archives.setPlainText(
             "\n".join(str(row["path"]) for row in archive_rows)
