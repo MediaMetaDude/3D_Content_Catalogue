@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
     QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
-    QComboBox, QListWidgetItem, QAbstractItemView as ItemView,
-    QSplitter, QScrollArea, QFrame, QTextEdit, QSizePolicy,
+    QComboBox, QListWidgetItem,
+    QSplitter, QScrollArea, QFrame, QSizePolicy,
 )
 
 
@@ -1397,8 +1397,8 @@ class MainWindow:
         self.cmsReport.setSortingEnabled(True)
         self.cmsReport.horizontalHeader().setSortIndicatorShown(True)
         self.cmsReport.setHorizontalHeaderLabels(["Product", "Store ID", "Thumbnail path", "Thumbnail status"])
-        self.cmsReport.setSelectionBehavior(ItemView.SelectionBehavior.SelectRows)
-        self.cmsReport.setEditTriggers(ItemView.EditTrigger.NoEditTriggers)
+        self.cmsReport.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.cmsReport.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         # Keep every CMS report column user-resizable. Stretch mode on selected columns
         # made the table difficult to adjust and could clip the final heading.
         cms_header = self.cmsReport.horizontalHeader()
@@ -1408,7 +1408,7 @@ class MainWindow:
         self.cmsReport.setColumnWidth(1, 100)  # Store ID
         self.cmsReport.setColumnWidth(2, 360)  # Thumbnail path
         self.cmsReport.setColumnWidth(3, 160)  # Thumbnail status
-        self.cmsReport.setHorizontalScrollMode(ItemView.ScrollMode.ScrollPerPixel)
+        self.cmsReport.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.cmsReport.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         layout.addWidget(self.cmsReport, 1)
 
@@ -2187,8 +2187,8 @@ class MainWindow:
         self.storesTable.setSortingEnabled(True)
         self.storesTable.horizontalHeader().setSortIndicatorShown(True)
         self.storesTable.setHorizontalHeaderLabels(["ID", "Store name", "Prefix"])
-        self.storesTable.setSelectionBehavior(ItemView.SelectionBehavior.SelectRows)
-        self.storesTable.setEditTriggers(ItemView.EditTrigger.NoEditTriggers)
+        self.storesTable.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.storesTable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.storesTable.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.storesTable, 1)
         self.saveStoreButton.clicked.connect(self.save_store)
@@ -2332,9 +2332,9 @@ class MainWindow:
         self.installerReport.setSortingEnabled(True)
         self.installerReport.horizontalHeader().setSortIndicatorShown(True)
         self.installerReport.setHorizontalHeaderLabels(["Product", "Match", "Installer", "Preview image"])
-        self.installerReport.setSelectionBehavior(ItemView.SelectionBehavior.SelectRows)
-        self.installerReport.setSelectionMode(ItemView.SelectionMode.ExtendedSelection)
-        self.installerReport.setEditTriggers(ItemView.EditTrigger.NoEditTriggers)
+        self.installerReport.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.installerReport.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.installerReport.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.installerReport.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.installerReport.customContextMenuRequested.connect(self.copy_installer_report_context_menu)
         # Let users drag row boundaries to inspect long installer/image paths.
@@ -2405,6 +2405,12 @@ class MainWindow:
             QMessageBox.critical(self.ui, "Could not save installer location", str(exc))
 
     @staticmethod
+    def image_pixel_area(candidate):
+        """Return image pixel area for consistently choosing the largest artwork."""
+        image = QPixmap(str(candidate))
+        return image.width() * image.height()
+
+    @staticmethod
     def filename_key(value):
         return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
@@ -2460,11 +2466,7 @@ class MainWindow:
             if not image_candidates:
                 continue
 
-            def image_area(candidate):
-                image = QPixmap(str(candidate))
-                return image.width() * image.height()
-
-            image_candidates.sort(key=image_area, reverse=True)
+            image_candidates.sort(key=self.image_pixel_area, reverse=True)
             image_path = str(image_candidates[0])
             existing = self.db.rows(
                 "SELECT detail_image_path, thumbnail_path FROM products WHERE id=? LIMIT 1",
@@ -2550,10 +2552,7 @@ class MainWindow:
             # Keep the original file untouched; the UI scales it for display.
             image_path = ""
             if image_candidates:
-                def image_area(candidate):
-                    image = QPixmap(str(candidate))
-                    return image.width() * image.height()
-                image_candidates = sorted(image_candidates, key=image_area, reverse=True)
+                image_candidates = sorted(image_candidates, key=self.image_pixel_area, reverse=True)
                 image_path = str(image_candidates[0])
             candidates = []
             for product in products:
