@@ -143,6 +143,22 @@ def load_ui(filename, parent=None):
     return widget
 
 
+def find_layout_item(layout, target):
+    """Return the layout and index containing a widget, searching nested layouts."""
+    if layout is None:
+        return None
+    for index in range(layout.count()):
+        item = layout.itemAt(index)
+        if item.widget() is target:
+            return layout, index
+        child_layout = item.layout()
+        if child_layout is not None:
+            found = find_layout_item(child_layout, target)
+            if found:
+                return found
+    return None
+
+
 class Database:
     def __init__(self, settings):
         self.settings = settings
@@ -328,17 +344,6 @@ class ProductDialog(QDialog):
         self.ui.setWindowTitle("Edit Product" if product_id else "Add Product")
         self.archives = []
         # Replace the designer controls with drop-enabled equivalents while preserving their layouts.
-        def find_layout_item(layout, target):
-            if layout is None: return None
-            for i in range(layout.count()):
-                item = layout.itemAt(i)
-                if item.widget() is target: return layout, i
-                child_layout = item.layout()
-                if child_layout:
-                    found = find_layout_item(child_layout, target)
-                    if found: return found
-            return None
-
         old_thumb = self.ui.thumbnailPathEdit
         thumb_found = find_layout_item(self.ui.layout(), old_thumb)
         if thumb_found:
@@ -515,20 +520,6 @@ class ProductDetailsDialog:
         # Keep the rounded-image rendering behaviour while letting Qt Designer
         # control the image label's position, size and surrounding layout.
         old_image = self.ui.productPageImage
-
-        def find_layout_item(layout, target):
-            if layout is None:
-                return None
-            for index in range(layout.count()):
-                item = layout.itemAt(index)
-                if item.widget() is target:
-                    return layout, index
-                child_layout = item.layout()
-                if child_layout is not None:
-                    found = find_layout_item(child_layout, target)
-                    if found:
-                        return found
-            return None
 
         found = find_layout_item(self.ui.productPageScrollContent.layout(), old_image)
         if found:
@@ -2976,7 +2967,6 @@ class MainWindow:
         generation = generations.get(key, 0) + 1
         generations[key] = generation
 
-        from PySide6.QtGui import QIcon
         batch_size = 24
 
         def add_batch(start):
