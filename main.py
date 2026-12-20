@@ -1,48 +1,364 @@
 import json
+import hashlib
 import sqlite3
 import sys
 import re
 import difflib
+import os
+import shlex
+import subprocess
+import time
+from datetime import datetime
+from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PySide6.QtCore import QFile, Qt, QSize
-from PySide6.QtGui import QIcon, QPixmap, QPainter, QPainterPath
+from PySide6.QtCore import QFile, Qt, QSize, QTimer, QObject, QRunnable, QThreadPool, Signal, Slot
+from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
-    QMessageBox, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
+    QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
-    QComboBox, QListWidgetItem, QAbstractItemView as ItemView,
-    QSplitter, QScrollArea, QFrame, QTextEdit, QSizePolicy,
+    QComboBox, QListWidgetItem, QProgressBar,
+    QSplitter, QScrollArea, QFrame, QSizePolicy,
 )
 
 
+class ThumbnailBatchSignals(QObject):
+    finished = Signal(int, int, object)
+
+
+class ThumbnailBatchWorker(QRunnable):
+    """Decode and prepare a small batch of thumbnails away from the UI thread."""
+    def __init__(self, generation, start, rows, size=120, radius=12):
+        super().__init__()
+        self.generation = generation
+        self.start = start
+        self.rows = rows
+        self.size = size
+        self.radius = radius
+        self.signals = ThumbnailBatchSignals()
+
+    @staticmethod
+    @lru_cache(maxsize=512)
+    def _load_image_cached(path, modified_ns, file_size, size, radius, cache_path):
+        # Persistent cache first: on later application launches, avoid decoding and
+        # processing the original product image again.
+        try:
+            cached = QImage(cache_path)
+            if not cached.isNull():
+                return cached
+        except (OSError, RuntimeError, TypeError, ValueError):
+            pass
+
+        source = QImage(path)
+        if source.isNull():
+            return QImage()
+        source = source.scaled(
+            size, size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        result = QImage(source.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        result.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(result)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        clip = QPainterPath()
+        clip.addRoundedRect(0, 0, source.width(), source.height(), radius, radius)
+        painter.setClipPath(clip)
+        painter.drawImage(0, 0, source)
+        painter.end()
+
+        # Write a temporary PNG then replace the cache entry, so an interrupted
+        # write cannot leave a half-written thumbnail masquerading as valid.
+        try:
+            target = Path(cache_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(target.stem + f".{os.getpid()}.{modified_ns}.tmp.png")
+            if result.save(str(temporary), "PNG"):
+                try:
+                    temporary.replace(target)
+                except OSError:
+                    temporary.unlink(missing_ok=True)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            # The catalogue must still work if its cache directory is unavailable.
+            pass
+        return result
+
+    @classmethod
+    def load_thumbnail(cls, path, size=120, radius=12):
+        try:
+            image_path = Path(path)
+            if not image_path.is_file():
+                return QImage()
+            stat = image_path.stat()
+            cache_path = thumbnail_cache_path_for_source(image_path, size, radius)
+            if cache_path is None:
+                return QImage()
+            return cls._load_image_cached(
+                str(image_path), stat.st_mtime_ns, stat.st_size, size, radius, str(cache_path)
+            )
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return QImage()
+
+    def run(self):
+        images = []
+        for row in self.rows:
+            try:
+                path = str(row["thumbnail_path"] or "").strip()
+            except Exception:
+                path = ""
+            images.append(self.load_thumbnail(path, self.size, self.radius) if path else QImage())
+        self.signals.finished.emit(self.generation, self.start, images)
+
+
+class ThumbnailGridReceiver(QObject):
+    """Apply worker results on the GUI thread, then schedule the next batch."""
+    def __init__(self, owner, key, grid, rows, generation, parent=None):
+        super().__init__(parent)
+        self.owner = owner
+        self.key = key
+        self.grid = grid
+        self.rows = rows
+        self.generation = generation
+
+    @Slot(int, int, object)
+    def receive(self, generation, start, images):
+        if generation != self.generation:
+            return
+        if self.key not in self.owner.view_stacks:
+            return
+        if self.owner.view_stacks[self.key][1] is not self.grid:
+            return
+        if self.owner.result_rows.get(self.key) is not self.rows:
+            return
+
+        for offset, image in enumerate(images):
+            if image.isNull():
+                continue
+            index = start + offset
+            item = self.grid.item(index)
+            if item is not None:
+                item.setIcon(QIcon(QPixmap.fromImage(image)))
+                item.setText(str(self.rows[index]["name"] or "Unnamed product"))
+
+        next_start = start + len(images)
+        if next_start < len(self.rows):
+            QTimer.singleShot(0, lambda: self.owner._load_thumbnail_batch(
+                self.key, self.rows, self.generation, next_start, self
+            ))
+
+
+class CMSInstallationCacheSignals(QObject):
+    finished = Signal(object, str)
+
+
+class CMSInstallationCacheWorker(QRunnable):
+    """Load DAZ CMS product names without blocking the application UI."""
+    def __init__(self, connection_values, configured_schema, start_server_callback):
+        super().__init__()
+        self.connection_values = dict(connection_values)
+        self.configured_schema = configured_schema
+        self.start_server_callback = start_server_callback
+        self.signals = CMSInstallationCacheSignals()
+
+    def run(self):
+        conn = None
+        try:
+            import psycopg2
+            try:
+                conn = self._connect_readonly(psycopg2)
+            except Exception as first_error:
+                # Match the normal CMS connection path: safely start the existing
+                # cluster if it is genuinely stopped, then wait for PostgreSQL.
+                self.start_server_callback()
+                deadline = time.monotonic() + 25.0
+                last_error = first_error
+                while time.monotonic() < deadline:
+                    try:
+                        conn = self._connect_readonly(psycopg2)
+                        break
+                    except Exception as exc:
+                        last_error = exc
+                        time.sleep(0.5)
+                if conn is None:
+                    raise RuntimeError(
+                        "The DAZ CMS server did not accept a database connection within 25 seconds. "
+                        f"Last connection error: {last_error}."
+                    )
+
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT table_schema FROM information_schema.columns "
+                    "WHERE lower(table_name)=lower(%s) AND lower(column_name)=lower(%s) "
+                    "ORDER BY CASE WHEN table_schema=%s THEN 0 "
+                    "WHEN table_schema='public' THEN 1 ELSE 2 END, table_schema",
+                    ("tblProduct", "fldProductName", self.configured_schema),
+                )
+                schema_rows = cur.fetchall()
+                if not schema_rows:
+                    raise RuntimeError("Could not find tblProduct.fldProductName in the DAZ CMS database.")
+                product_schema = str(schema_rows[0][0])
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", product_schema):
+                    raise RuntimeError("The CMS product table schema name is invalid.")
+                cur.execute(
+                    f'SELECT "fldProductName" FROM "{product_schema}"."tblProduct" '
+                    'WHERE "fldProductName" IS NOT NULL'
+                )
+                names = {
+                    " ".join(str(row[0] or "").split()).casefold()
+                    for row in cur.fetchall()
+                    if " ".join(str(row[0] or "").split())
+                }
+            self.signals.finished.emit(names, "")
+        except Exception as exc:
+            self.signals.finished.emit(None, str(exc))
+        finally:
+            if conn is not None:
+                try:
+                    conn.rollback()
+                    conn.close()
+                except Exception:
+                    pass
+
+    def _connect_readonly(self, psycopg2):
+        conn = psycopg2.connect(**self.connection_values)
+        try:
+            conn.set_session(readonly=True, autocommit=False)
+            with conn.cursor() as cur:
+                cur.execute("SHOW default_transaction_read_only")
+                value = cur.fetchone()[0]
+                if str(value).lower() not in ("on", "true", "1"):
+                    raise RuntimeError("PostgreSQL did not confirm read-only mode.")
+            return conn
+        except Exception:
+            conn.close()
+            raise
+
+
+class ThumbnailCacheWorkerSignals(QObject):
+    progress = Signal(str, int, int, str)
+    finished = Signal(str, int, int, str)
+
+
+class ThumbnailCacheWorker(QRunnable):
+    """Build/update the persistent cache or remove cache files no longer referenced."""
+    def __init__(self, mode, rows):
+        super().__init__()
+        self.mode = mode
+        self.rows = rows
+        self.signals = ThumbnailCacheWorkerSignals()
+
+    def run(self):
+        total = len(self.rows)
+        completed = 0
+        missing = 0
+        try:
+            cache_dir = thumbnail_cache_directory()
+            if self.mode == "clean":
+                expected = set()
+                for index, row in enumerate(self.rows, 1):
+                    try:
+                        source = str(row["thumbnail_path"] or "").strip()
+                    except Exception:
+                        source = ""
+                    cache_path = thumbnail_cache_path_for_source(source)
+                    if cache_path is not None:
+                        expected.add(str(cache_path.resolve()).casefold())
+                    completed = index
+                    if index % 100 == 0 or index == total:
+                        self.signals.progress.emit(
+                            self.mode, completed, total, f"Checking catalogue images: {completed:,} of {total:,}"
+                        )
+                removed = 0
+                if cache_dir.is_dir():
+                    for entry in cache_dir.iterdir():
+                        if not entry.is_file():
+                            continue
+                        if entry.suffix.lower() == ".png" and str(entry.resolve()).casefold() not in expected:
+                            try:
+                                entry.unlink()
+                                removed += 1
+                            except OSError:
+                                missing += 1
+                self.signals.finished.emit(self.mode, removed, missing,
+                    f"Cache cleanup complete. Removed {removed:,} obsolete image(s)." if not missing
+                    else f"Cache cleanup complete. Removed {removed:,} obsolete image(s); {missing:,} could not be removed.")
+                return
+
+            ready = 0
+            for index, row in enumerate(self.rows, 1):
+                try:
+                    source = str(row["thumbnail_path"] or "").strip()
+                except Exception:
+                    source = ""
+                if not source or not Path(source).is_file():
+                    missing += 1
+                else:
+                    image = ThumbnailBatchWorker.load_thumbnail(source)
+                    if image.isNull():
+                        missing += 1
+                    else:
+                        ready += 1
+                completed = index
+                if index % 10 == 0 or index == total:
+                    self.signals.progress.emit(
+                        self.mode, completed, total, f"Building/updating cache: {completed:,} of {total:,}"
+                    )
+            self.signals.finished.emit(
+                self.mode, ready, missing,
+                f"Cache update complete. {ready:,} thumbnail(s) ready; {missing:,} product(s) have no usable thumbnail."
+            )
+        except Exception as exc:
+            self.signals.finished.emit(self.mode, completed, missing, f"Cache operation failed: {exc}")
+
 
 class AspectPixmapLabel(QLabel):
-    """Display a source image scaled to the label while preserving its aspect ratio."""
+    """Paint a rounded, aspect-preserving source image without resize recursion."""
 
     def __init__(self, text="", parent=None):
         super().__init__(text, parent)
         self._source_pixmap = QPixmap()
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
     def set_source_pixmap(self, pixmap):
-        self._source_pixmap = QPixmap(pixmap) if pixmap and not pixmap.isNull() else QPixmap()
-        self._rescale_pixmap()
+        # Callers pass a QPixmap. Avoid isinstance() here: Python's type checks
+        # can themselves trigger the reported __instancecheck__ recursion when
+        # Qt is already dispatching nested widget events.
+        try:
+            self._source_pixmap = QPixmap(pixmap) if not pixmap.isNull() else QPixmap()
+        except (AttributeError, TypeError):
+            self._source_pixmap = QPixmap()
+        self.update()
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._rescale_pixmap()
-
-    def _rescale_pixmap(self):
-        if self._source_pixmap.isNull() or self.width() < 1 or self.height() < 1:
+    def paintEvent(self, event):
+        # Do not call QLabel.setPixmap() from resizeEvent. Painting directly
+        # avoids changing widget geometry while Qt is processing a resize.
+        super().paintEvent(event) if self._source_pixmap.isNull() else None
+        if self._source_pixmap.isNull():
             return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        target = self.contentsRect()
+        if target.width() < 1 or target.height() < 1:
+            painter.end()
+            return
+
         scaled = self._source_pixmap.scaled(
-            self.size(),
+            target.size(),
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        super().setPixmap(scaled)
+        x = target.x() + (target.width() - scaled.width()) // 2
+        y = target.y() + (target.height() - scaled.height()) // 2
+        radius = min(14.0, scaled.width() / 8, scaled.height() / 8)
+        clip = QPainterPath()
+        clip.addRoundedRect(x, y, scaled.width(), scaled.height(), radius, radius)
+        painter.setClipPath(clip)
+        painter.drawPixmap(x, y, scaled)
+        painter.end()
 
 
 class SortableTableWidgetItem(QTableWidgetItem):
@@ -105,6 +421,37 @@ DEFAULT_DB = APP_DIR / "catalogue.sqlite3"
 UI_DIR = Path(__file__).resolve().parent / "ui"
 
 
+@lru_cache(maxsize=1)
+def thumbnail_cache_directory():
+    """Return the persistent thumbnail cache under the configured catalogue folder."""
+    try:
+        settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8")) if SETTINGS_FILE.is_file() else {}
+    except (OSError, ValueError, TypeError):
+        settings = {}
+    if settings.get("backend", "SQLite") == "SQLite":
+        db_path = Path(settings.get("sqlite_path") or DEFAULT_DB).expanduser()
+        catalogue_folder = db_path.parent
+    else:
+        # MariaDB has no local database file; use the application's local data folder.
+        catalogue_folder = APP_DIR
+    return catalogue_folder / "cache" / "thumbnails"
+
+
+def thumbnail_cache_path_for_source(path, size=120, radius=12):
+    """Return the persistent cache filename for a source image, or None if unavailable."""
+    try:
+        image_path = Path(str(path or "")).expanduser()
+        if not image_path.is_file():
+            return None
+        stat = image_path.stat()
+        fingerprint = hashlib.sha256(
+            f"{image_path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{size}|{radius}".encode("utf-8", errors="replace")
+        ).hexdigest()
+        return thumbnail_cache_directory() / f"{fingerprint}.png"
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return None
+
+
 def load_ui(filename, parent=None):
     path = UI_DIR / filename
     ui_file = QFile(str(path))
@@ -116,6 +463,22 @@ def load_ui(filename, parent=None):
     if widget is None:
         raise RuntimeError(f"Could not load UI file: {path}")
     return widget
+
+
+def find_layout_item(layout, target):
+    """Return the layout and index containing a widget, searching nested layouts."""
+    if layout is None:
+        return None
+    for index in range(layout.count()):
+        item = layout.itemAt(index)
+        if item.widget() is target:
+            return layout, index
+        child_layout = item.layout()
+        if child_layout is not None:
+            found = find_layout_item(child_layout, target)
+            if found:
+                return found
+    return None
 
 
 class Database:
@@ -156,8 +519,32 @@ class Database:
             cur.execute(sql.replace("?", "%s"), params)
             return cur
         cur = self.conn.execute(sql, params)
-        self.conn.commit()
+        # Do not auto-commit individual statements while an explicit transaction is active.
+        if not getattr(self, "_transaction_active", False):
+            self.conn.commit()
         return cur
+
+    def begin_transaction(self):
+        """Begin a transaction for multi-step operations such as catalogue restore."""
+        if getattr(self, "_transaction_active", False):
+            raise RuntimeError("A database transaction is already active.")
+        if self.settings.get("backend", "SQLite") == "MariaDB":
+            self.conn.begin()
+        else:
+            self.conn.execute("BEGIN")
+        self._transaction_active = True
+
+    def commit_transaction(self):
+        if getattr(self, "_transaction_active", False):
+            self.conn.commit()
+            self._transaction_active = False
+
+    def rollback_transaction(self):
+        if getattr(self, "_transaction_active", False):
+            try:
+                self.conn.rollback()
+            finally:
+                self._transaction_active = False
 
     def create_schema(self):
         if self.settings.get("backend", "SQLite") == "MariaDB":
@@ -221,9 +608,8 @@ class Database:
 
 class DropLineEdit(QLineEdit):
     """Line edit that accepts a file dragged from Explorer or Dolphin."""
-    def __init__(self, parent=None, file_filter=None, on_files=None):
+    def __init__(self, parent=None, on_files=None):
         super().__init__(parent)
-        self.file_filter = file_filter
         self.on_files = on_files
         self.setAcceptDrops(True)
 
@@ -279,22 +665,16 @@ class ProductDialog(QDialog):
         self.ui.setWindowTitle("Edit Product" if product_id else "Add Product")
         self.archives = []
         # Replace the designer controls with drop-enabled equivalents while preserving their layouts.
-        def find_layout_item(layout, target):
-            if layout is None: return None
-            for i in range(layout.count()):
-                item = layout.itemAt(i)
-                if item.widget() is target: return layout, i
-                child_layout = item.layout()
-                if child_layout:
-                    found = find_layout_item(child_layout, target)
-                    if found: return found
-            return None
-
         old_thumb = self.ui.thumbnailPathEdit
         thumb_found = find_layout_item(self.ui.layout(), old_thumb)
         if thumb_found:
             thumb_layout, thumb_index = thumb_found
             thumb_layout.removeWidget(old_thumb)
+            # Hide and detach the Designer placeholder immediately. deleteLater()
+            # alone leaves it alive until Qt processes deferred-delete events, so
+            # it can briefly paint at its old default position (0, 0, 100, 30).
+            old_thumb.hide()
+            old_thumb.setParent(None)
             old_thumb.deleteLater()
             self.ui.thumbnailPathEdit = DropLineEdit(self.ui, on_files=self.drop_thumbnail_files)
             self.ui.thumbnailPathEdit.setObjectName("thumbnailPathEdit")
@@ -304,6 +684,10 @@ class ProductDialog(QDialog):
         if list_found:
             parent_layout, list_index = list_found
             parent_layout.removeWidget(old_list)
+            # Prevent the detached Designer placeholder from painting while its
+            # deferred deletion is pending.
+            old_list.hide()
+            old_list.setParent(None)
             old_list.deleteLater()
             self.ui.archiveList = DropListWidget(self.ui, on_files=self.add_archive_paths)
             self.ui.archiveList.setObjectName("archiveList")
@@ -398,7 +782,7 @@ class ProductDialog(QDialog):
             return
         values = (
             name, self.ui.creatorEdit.text().strip(), self.ui.storeEdit.text().strip(),
-            self.ui.storeProductIdEdit.text().strip(), self.ui.storePrefixEdit.text().strip().upper()[:2],
+            self.ui.storeProductIdEdit.text().strip(), self.ui.storePrefixEdit.text().strip().upper(),
             self.ui.categoryEdit.text().strip(), self.ui.tagsEdit.text().strip(),
             self.ui.thumbnailPathEdit.text().strip(), self.ui.descriptionEdit.toPlainText().strip()
         )
@@ -446,90 +830,61 @@ class ProductDialog(QDialog):
         return False
 
 
-class ProductDetailsDialog(QDialog):
-    """Readable, copy-friendly product information page."""
+class ProductDetailsDialog:
+    """Controller for the Designer-based, readable product information page."""
     def __init__(self, controller, product_id, parent=None):
-        super().__init__(parent)
         self.controller = controller
         self.product_id = int(product_id)
-        self.setWindowTitle("Product Details")
-        self.resize(1040, 900)
-        self.setMinimumSize(760, 680)
+        self.ui = load_ui("ProductDetailsDialog.ui", parent)
+        self.ui.setWindowTitle("Product Details")
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(18, 18, 18, 18)
-        root.setSpacing(12)
+        # Keep the rounded-image rendering behaviour while letting Qt Designer
+        # control the image label's position, size and surrounding layout.
+        old_image = self.ui.productPageImage
 
-        self.name_label = QLabel()
-        self.name_label.setWordWrap(True)
-        self.name_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.name_label.setStyleSheet("font-size: 20px; font-weight: 600;")
-        root.addWidget(self.name_label)
+        found = find_layout_item(self.ui.productPageScrollContent.layout(), old_image)
+        if found:
+            layout, _index = found
+            self.image_label = AspectPixmapLabel("No thumbnail available", old_image.parentWidget())
+            self.image_label.setObjectName("productPageImage")
+            self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.image_label.setMinimumSize(420, 420)
+            self.image_label.setMaximumHeight(720)
+            self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            self.image_label.setWordWrap(True)
+            replaced_item = layout.replaceWidget(old_image, self.image_label)
+            if replaced_item is None:
+                self.image_label.deleteLater()
+                self.image_label = old_image
+            else:
+                # Detach the Designer placeholder immediately. Deferred deletion
+                # alone can leave its old thumbnail box visible beside the new label.
+                old_image.hide()
+                old_image.setParent(None)
+                old_image.deleteLater()
+        else:
+            self.image_label = old_image
 
-        self.subtitle_label = QLabel()
-        self.subtitle_label.setWordWrap(True)
-        self.subtitle_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        root.addWidget(self.subtitle_label)
-
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        content = QWidget()
-        body = QVBoxLayout(content)
-        body.setContentsMargins(4, 4, 4, 4)
-        body.setSpacing(12)
-
-        self.image_label = AspectPixmapLabel("No thumbnail available")
-        self.image_label.setObjectName("productPageImage")
-        self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_label.setMinimumHeight(420)
-        self.image_label.setMaximumHeight(640)
-        self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.image_label.setWordWrap(True)
-        body.addWidget(self.image_label)
-
-        self.metadata = QTextEdit()
-        self.metadata.setReadOnly(True)
-        self.metadata.setAcceptRichText(False)
-        self.metadata.setMinimumHeight(130)
-        # Allow long tags / metadata to take the space they need. The containing
-        # scroll area can scroll instead of clipping the bottom of the text.
-        self.metadata.setMaximumHeight(16777215)
-        self.metadata.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-        self.metadata.setPlaceholderText("Product information")
-        body.addWidget(self.metadata)
-
-        desc_heading = QLabel("Description / Notes")
-        desc_heading.setObjectName("productDetailsSectionHeading")
-        body.addWidget(desc_heading)
-        self.description = QTextEdit()
-        self.description.setReadOnly(True)
-        self.description.setAcceptRichText(False)
-        self.description.setMinimumHeight(100)
-        body.addWidget(self.description)
-
-        archives_heading = QLabel("Package Archives")
-        archives_heading.setObjectName("productDetailsSectionHeading")
-        body.addWidget(archives_heading)
-        self.archives = QTextEdit()
-        self.archives.setReadOnly(True)
-        self.archives.setAcceptRichText(False)
-        self.archives.setMinimumHeight(80)
-        body.addWidget(self.archives)
-
-        scroll.setWidget(content)
-        root.addWidget(scroll, 1)
-
-        buttons = QHBoxLayout()
-        self.copy_button = QPushButton("Copy All Details")
-        self.copy_button.clicked.connect(self.copy_all_details)
-        buttons.addWidget(self.copy_button)
-        buttons.addStretch(1)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(self.accept)
-        buttons.addWidget(close_button)
-        root.addLayout(buttons)
+        self.name_label = self.ui.productPageName
+        self.subtitle_label = self.ui.productPageSubtitle
+        self.metadata = self.ui.productPageMetadata
+        self.tags = self.ui.productPageTags
+        self.description = self.ui.productPageDescription
+        self.archives = self.ui.productPageArchives
+        self.ui.copyProductDetailsButton.clicked.connect(self.copy_all_details)
+        self.ui.closeProductPageButton.clicked.connect(self.ui.accept)
         self.refresh_details()
+
+    def update_installation_status(self):
+        """Update only the CMS line after the background cache has loaded."""
+        lines = self.metadata.toPlainText().splitlines()
+        name = self.name_label.text()
+        status = self.controller.cms_installation_status(name)
+        for index, line in enumerate(lines):
+            if line.startswith("Installation:"):
+                lines[index] = f"Installation: {status}"
+                self.metadata.setPlainText("\\n".join(lines))
+                return
 
     def refresh_details(self):
         rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
@@ -540,41 +895,83 @@ class ProductDetailsDialog(QDialog):
         name = str(product["name"] or "Unnamed product")
         store = self.controller.display_store_name(product["store"]) or "Unknown store"
         creator = str(product["creator"] or "").strip()
-        self.setWindowTitle(name + " — Product Details")
+        self.ui.setWindowTitle(name + " — Product Details")
         self.name_label.setText(name)
         self.subtitle_label.setText(store + (f"  ·  {creator}" if creator else ""))
 
         image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
-            self.image_label.set_source_pixmap(QPixmap())
+            if hasattr(self.image_label, "set_source_pixmap"):
+                self.image_label.set_source_pixmap(QPixmap())
+            else:
+                self.image_label.setPixmap(QPixmap())
             self.image_label.setText("No thumbnail available")
         else:
             self.image_label.setText("")
-            self.image_label.set_source_pixmap(pixmap)
+            if hasattr(self.image_label, "set_source_pixmap"):
+                self.image_label.set_source_pixmap(pixmap)
+            else:
+                self.image_label.setPixmap(pixmap)
 
-        fields = [
-            ("Creator", creator),
-            ("Store", store),
-            ("Product ID", product["store_product_id"]),
-            ("Store prefix", product["store_prefix"]),
-            ("Type", product["category"]),
-            ("Tags", product["tags"]),
-        ]
-        self.metadata.setPlainText("\n".join(
-            f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
-        ))
-        self.description.setPlainText(str(product["description"] or "—"))
-        archives = self.controller.db.rows(
+        archive_rows = self.controller.db.rows(
             "SELECT path FROM archives WHERE product_id=? ORDER BY path", (self.product_id,)
         )
+
+        def display_value(value):
+            return str(value).strip() if value else "—"
+
+        # Keep each metadata field on its own line for a cleaner, scannable panel.
+        metadata_lines = [
+            f"Creator: {display_value(creator)}",
+            f"Store: {display_value(store)}",
+            f"Product ID: {display_value(product['store_product_id'])}",
+            f"Store prefix: {display_value(product['store_prefix'])}",
+            f"Type: {display_value(product['category'])}",
+        ]
+
+        # Archive availability is based on recorded paths. Do not treat an
+        # unavailable drive as proof that an archive has been deleted.
+        if not archive_rows:
+            archive_status = "— No archive recorded"
+        else:
+            states = []
+            for archive_row in archive_rows:
+                archive_path = Path(str(archive_row["path"]))
+                try:
+                    if archive_path.is_file():
+                        states.append("available")
+                    elif archive_path.anchor and not Path(archive_path.anchor).exists():
+                        states.append("location unavailable")
+                    else:
+                        states.append("not found")
+                except (OSError, ValueError):
+                    states.append("status unknown")
+            if all(state == "available" for state in states):
+                archive_status = f"✓ Available ({len(states)})"
+            elif "location unavailable" in states:
+                archive_status = "⚠ Location unavailable"
+            elif "not found" in states:
+                archive_status = "✗ One or more files not found"
+            else:
+                archive_status = "? Status unknown"
+
+        # Installation is sourced from the DAZ CMS product list; archive availability
+        # is evaluated independently from the catalogue archive records above.
+        installation_status = self.controller.cms_installation_status(name)
+        metadata_lines.extend([
+            f"Installation: {installation_status}",
+            f"Archive: {archive_status}",
+        ])
+        self.metadata.setPlainText("\n".join(metadata_lines))
+        self.tags.setPlainText(display_value(product["tags"]))
+        self.description.setPlainText(str(product["description"] or "—"))
         self.archives.setPlainText(
-            "\n".join(str(row["path"]) for row in archives)
-            if archives else "No package archives recorded."
+            "\n".join(str(row["path"]) for row in archive_rows)
+            if archive_rows else "No package archives recorded."
         )
 
     def copy_all_details(self):
-        from PySide6.QtWidgets import QApplication
         parts = [
             self.name_label.text(),
             self.subtitle_label.text(),
@@ -584,20 +981,37 @@ class ProductDetailsDialog(QDialog):
         ]
         QApplication.clipboard().setText("\n\n".join(part for part in parts if part))
 
-class MainWindow:
-    HEADERS = ["ID", "Product", "Creator", "Store", "Product ID", "Type", "Tags", "Archives"]
+    def exec(self):
+        return self.ui.exec()
 
-    def __init__(self):
+
+class MainWindow:
+    # Keep the database ID as the hidden first column for stable row selection,
+    # editing, and sorting; it is not useful as a visible catalogue field.
+    HEADERS = ["DB ID", "Product", "Creator", "Store", "Product ID", "Type", "Tags", "Archives"]
+
+    def __init__(self, startup_backend_override=None):
+        # Track only a CMS process launched by this catalogue instance. Never assume
+        # an already-running DAZ CMS belongs to us.
+        self._cms_started_by_this_app = False
+        self._cms_started_executable = None
+        self._cms_started_data_dir = None
+        # Lazy cache of names from DAZ CMS tblProduct; the toolbar can invalidate it.
+        self._installed_cms_names = None
+        self._cms_installation_cache_loading = False
+        self._cms_installation_cache_worker = None
+        self._product_details_dialogs = []
         APP_DIR.mkdir(parents=True, exist_ok=True)
+        first_run = not SETTINGS_FILE.exists()
         self.settings = self.load_settings()
+        if first_run:
+            self.run_first_run_setup()
+        # A startup-only fallback must not overwrite the user's saved backend.
+        # It remains in effect for this session unless the user explicitly saves settings.
+        if startup_backend_override:
+            self.settings["backend"] = startup_backend_override
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
-        # Manifest Import is retired; remove its Designer tab without requiring a UI-file edit.
-        manifest_tab = getattr(self.ui, "manifestTab", None)
-        if manifest_tab is not None:
-            manifest_index = self.ui.mainTabs.indexOf(manifest_tab)
-            if manifest_index >= 0:
-                self.ui.mainTabs.removeTab(manifest_index)
         self.ui.resize(1120, 760)
         self.apply_theme()
         self.ui.catalogueSearchButton.clicked.connect(self.search_catalogue)
@@ -622,21 +1036,46 @@ class MainWindow:
             getattr(self.ui, field_name).returnPressed.connect(self.advanced_search)
         self.ui.browseButton.clicked.connect(self.browse_category)
         self.ui.saveSettingsButton.clicked.connect(self.save_settings)
+        # Import/export tools are added programmatically so the Designer layout stays simple.
+        self.exportSetupButton = QPushButton("Export Setup…")
+        self.importSetupButton = QPushButton("Import Setup…")
+        self.exportCatalogueButton = QPushButton("Export Catalogue…")
+        self.importCatalogueButton = QPushButton("Import Catalogue…")
+        settings_tab = self.ui.findChild(QWidget, "settingsTab")
+        settings_buttons = settings_tab.findChild(QHBoxLayout, "settingsButtons") if settings_tab else None
+        if settings_buttons:
+            for button in (self.exportSetupButton, self.importSetupButton,
+                           self.exportCatalogueButton, self.importCatalogueButton):
+                settings_buttons.addWidget(button)
+        self.exportSetupButton.clicked.connect(self.export_setup)
+        self.importSetupButton.clicked.connect(self.import_setup)
+        self.exportCatalogueButton.clicked.connect(self.export_catalogue)
+        self.importCatalogueButton.clicked.connect(self.import_catalogue)
         self.ui.testConnectionButton.clicked.connect(self.test_connection)
         self.ui.themeCombo.currentIndexChanged.connect(self.apply_theme)
         self.add_product_tab()
         self.add_cms_import_tab()
         self.add_store_tab()
         self.add_installer_tab()
+        self.add_thumbnail_cache_tab()
         self.setup_product_details_panel()
         self.add_view_switches()
         self.ui.productsTable.itemSelectionChanged.connect(self.update_product_details_from_table)
         self.ui.backendCombo.currentIndexChanged.connect(self.backend_changed)
+        self.ui.mariaPortDecreaseButton.clicked.connect(lambda: self.adjust_maria_port(-1))
+        self.ui.mariaPortIncreaseButton.clicked.connect(lambda: self.adjust_maria_port(1))
+        from PySide6.QtGui import QIntValidator
+        self.ui.mariaPortSpin.setValidator(QIntValidator(1, 65535, self.ui.mariaPortSpin))
+        self.ui.mariaPortSpin.setMaxLength(5)
         self.fill_settings()
+        self.backend_changed()
         self.refresh_all()
         self.fill_table(self.ui.advancedResultsTable, [])
         self.fill_table(self.ui.browseResultsTable, [])
         self.ui.categoryCombo.currentIndexChanged.connect(self.browse_category)
+        # Start the CMS lookup after the main window has finished initialising.
+        # It runs on the thread pool so a slow/unavailable CMS cannot delay startup.
+        QTimer.singleShot(0, self.preload_cms_installation_cache)
 
     def load_settings(self):
         defaults = {"backend": "SQLite", "theme": "Light (recommended)", "sqlite_path": str(DEFAULT_DB),
@@ -648,21 +1087,134 @@ class MainWindow:
             except Exception: pass
         return defaults
 
+    def run_first_run_setup(self):
+        """Collect basic database and installer-location settings on first launch."""
+        from PySide6.QtWidgets import QFormLayout, QDialogButtonBox, QSpinBox
+
+        dialog = QDialog()
+        dialog.setWindowTitle("Welcome to 3D Content Catalogue")
+        dialog.setMinimumWidth(560)
+        layout = QVBoxLayout(dialog)
+        heading = QLabel("Initial Catalogue Setup")
+        heading.setStyleSheet("font-size: 18px; font-weight: bold;")
+        layout.addWidget(heading)
+        intro = QLabel(
+            "Choose where the catalogue database will live and, if available, where your installer archives are stored. "
+            "You can change these settings later. You can also skip the installer folder and configure it later."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        db_group = QFrame(dialog)
+        db_form = QFormLayout(db_group)
+        backend = QComboBox(dialog)
+        backend.addItems(["SQLite", "MariaDB"])
+        backend.setCurrentText(self.settings.get("backend", "SQLite"))
+        db_form.addRow("Database type", backend)
+        sqlite_path = QLineEdit(self.settings.get("sqlite_path", str(DEFAULT_DB)), dialog)
+        sqlite_row = QHBoxLayout()
+        sqlite_row.addWidget(sqlite_path, 1)
+        sqlite_browse = QPushButton("Browse…", dialog)
+        sqlite_row.addWidget(sqlite_browse)
+        sqlite_browse.clicked.connect(lambda: sqlite_path.setText(
+            QFileDialog.getSaveFileName(dialog, "Choose catalogue database", sqlite_path.text(), "SQLite database (*.sqlite3 *.db);;All files (*)")[0]
+            or sqlite_path.text()))
+        db_form.addRow("SQLite database file", sqlite_row)
+        mariadb_host = QLineEdit(self.settings.get("maria_host", "localhost"), dialog)
+        mariadb_port = QSpinBox(dialog)
+        mariadb_port.setRange(1, 65535)
+        mariadb_port.setValue(int(self.settings.get("maria_port", 3306)))
+        mariadb_user = QLineEdit(self.settings.get("maria_user", ""), dialog)
+        mariadb_password = QLineEdit(self.settings.get("maria_password", ""), dialog)
+        mariadb_password.setEchoMode(QLineEdit.EchoMode.Password)
+        mariadb_name = QLineEdit(self.settings.get("maria_database", "3d_content_catalogue"), dialog)
+        db_form.addRow("MariaDB host", mariadb_host)
+        db_form.addRow("MariaDB port", mariadb_port)
+        db_form.addRow("MariaDB username", mariadb_user)
+        db_form.addRow("MariaDB password", mariadb_password)
+        db_form.addRow("MariaDB database", mariadb_name)
+        layout.addWidget(db_group)
+
+        installer_group = QFrame(dialog)
+        installer_form = QFormLayout(installer_group)
+        installer_path = QLineEdit(self.settings.get("installer_root", ""), dialog)
+        installer_row = QHBoxLayout()
+        installer_row.addWidget(installer_path, 1)
+        installer_browse = QPushButton("Browse…", dialog)
+        installer_row.addWidget(installer_browse)
+        installer_browse.clicked.connect(lambda: installer_path.setText(
+            QFileDialog.getExistingDirectory(dialog, "Choose installer folder", installer_path.text() or str(Path.home()))
+            or installer_path.text()))
+        installer_form.addRow("Installer folder (optional)", installer_row)
+        layout.addWidget(installer_group)
+
+        disclaimer = QLabel(
+            "The first scan of a large collection may take several minutes or longer, especially on slower drives. "
+            "During a large import or scan, the application may appear temporarily unresponsive. Please allow it time to finish "
+            "and avoid closing it while it is working. Progress/status messages will be shown where possible."
+        )
+        disclaimer.setWordWrap(True)
+        disclaimer.setFrameShape(QFrame.Shape.StyledPanel)
+        disclaimer.setContentsMargins(8, 8, 8, 8)
+        layout.addWidget(disclaimer)
+
+        def update_backend_fields():
+            is_sqlite = backend.currentText() == "SQLite"
+            sqlite_path.setEnabled(is_sqlite)
+            sqlite_browse.setEnabled(is_sqlite)
+            for widget in (mariadb_host, mariadb_port, mariadb_user, mariadb_password, mariadb_name):
+                widget.setEnabled(not is_sqlite)
+        backend.currentTextChanged.connect(update_backend_fields)
+        update_backend_fields()
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        # Closing/cancelling setup keeps the safe SQLite defaults and lets the app start.
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.settings.update({
+                "backend": backend.currentText(),
+                "sqlite_path": sqlite_path.text().strip() or str(DEFAULT_DB),
+                "installer_root": installer_path.text().strip(),
+                "maria_host": mariadb_host.text().strip() or "localhost",
+                "maria_port": mariadb_port.value(),
+                "maria_user": mariadb_user.text().strip(),
+                "maria_password": mariadb_password.text(),
+                "maria_database": mariadb_name.text().strip() or "3d_content_catalogue",
+            })
+        try:
+            SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
     def fill_settings(self):
         self.ui.themeCombo.setCurrentText(self.settings.get("theme", "Light (recommended)"))
         self.ui.backendCombo.setCurrentText(self.settings.get("backend", "SQLite"))
         self.ui.sqlitePathEdit.setText(self.settings.get("sqlite_path", str(DEFAULT_DB)))
         self.ui.mariaHostEdit.setText(self.settings.get("maria_host", "localhost"))
-        self.ui.mariaPortSpin.setValue(int(self.settings.get("maria_port", 3306)))
-        self.ui.mariaUserEdit.setText(self.settings.get("maria_user", ""))
-        self.ui.mariaPasswordEdit.setText(self.settings.get("maria_password", ""))
-        self.ui.mariaDatabaseEdit.setText(self.settings.get("maria_database", "3d_content_catalogue"))
+        try:
+            port = max(1, min(65535, int(self.settings.get("maria_port", 3306))))
+        except (TypeError, ValueError):
+            port = 3306
+        self.ui.mariaPortSpin.setText(str(port))
+
+    def maria_port_value(self):
+        try:
+            return max(1, min(65535, int(self.ui.mariaPortSpin.text())))
+        except (TypeError, ValueError):
+            return 3306
+
+    def adjust_maria_port(self, delta):
+        self.ui.mariaPortSpin.setText(
+            str(max(1, min(65535, self.maria_port_value() + delta)))
+        )
 
     def collect_settings(self):
         return {"theme": self.ui.themeCombo.currentText(), "backend": self.ui.backendCombo.currentText(),
                 "sqlite_path": self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB),
                 "maria_host": self.ui.mariaHostEdit.text().strip() or "localhost",
-                "maria_port": self.ui.mariaPortSpin.value(), "maria_user": self.ui.mariaUserEdit.text().strip(),
+                "maria_port": self.maria_port_value(), "maria_user": self.ui.mariaUserEdit.text().strip(),
                 "maria_password": self.ui.mariaPasswordEdit.text(),
                 "maria_database": self.ui.mariaDatabaseEdit.text().strip() or "3d_content_catalogue",
                 "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", "")}
@@ -689,18 +1241,345 @@ class MainWindow:
                 QTabBar::tab { padding: 8px 12px; }
             """
         self.ui.setStyleSheet(stylesheet)
+        self.apply_catalogue_header_styles()
+
+    def apply_catalogue_header_styles(self):
+        """Apply rounded styling directly to the dynamic Catalogue detail headers."""
+        if not hasattr(self, "productDetailsTitle") or self.productDetailsTitle is None:
+            return
+        dark = (
+            hasattr(self, "ui")
+            and hasattr(self.ui, "themeCombo")
+            and self.ui.themeCombo.currentText() == "Dark"
+        )
+        if dark:
+            title_style = (
+                "QLabel { color: #a8d7cd; font-size: 16px; font-weight: 600; "
+                "background-color: #303c3e; border: 1px solid #3c4a4b; "
+                "border-radius: 9px; padding: 8px 10px; }"
+            )
+            hint_style = (
+                "QLabel { color: #bdccca; background-color: #293335; "
+                "border: 1px solid #3c4a4b; border-radius: 8px; "
+                "padding: 6px 10px; }"
+            )
+        else:
+            title_style = (
+                "QLabel { color: #244b45; font-size: 16px; font-weight: 600; "
+                "background-color: #e8efec; border: 1px solid #d2ddda; "
+                "border-radius: 9px; padding: 8px 10px; }"
+            )
+            hint_style = (
+                "QLabel { color: #526662; background-color: #ffffff; "
+                "border: 1px solid #d2ddda; border-radius: 8px; "
+                "padding: 6px 10px; }"
+            )
+        self.productDetailsTitle.setStyleSheet(title_style)
+        if hasattr(self, "productDetailsHint") and self.productDetailsHint is not None:
+            self.productDetailsHint.setStyleSheet(hint_style)
 
     def backend_changed(self, *_):
         maria = self.ui.backendCombo.currentText() == "MariaDB"
-        for name in ("mariaHostEdit", "mariaPortSpin", "mariaUserEdit", "mariaPasswordEdit", "mariaDatabaseEdit"):
+        # Enable the whole composite control as well as each child. Qt disables
+        # descendants when a parent is disabled, so enabling only the spinbox
+        # cannot make it interactive if the wrapper has been disabled.
+        self.ui.mariaPortControl.setEnabled(maria)
+        for name in (
+            "mariaHostEdit", "mariaPortSpin", "mariaPortDecreaseButton",
+            "mariaPortIncreaseButton", "mariaUserEdit", "mariaPasswordEdit",
+            "mariaDatabaseEdit",
+        ):
             getattr(self.ui, name).setEnabled(maria)
         self.ui.sqlitePathEdit.setEnabled(not maria)
+
+    def _json_rows(self, table):
+        """Return a JSON-safe snapshot of a catalogue table."""
+        return [dict(row) for row in self.db.rows("SELECT * FROM " + table)]
+
+    def export_setup(self):
+        """Export reusable application settings and store definitions, not product records."""
+        path, _ = QFileDialog.getSaveFileName(
+            self.ui, "Export Setup", str(Path.home() / "3D_Catalogue_Setup.json"),
+            "JSON files (*.json)"
+        )
+        if not path:
+            return
+        try:
+            current_settings = self.collect_settings()
+            # Export only portable preferences; database targets and credentials stay local.
+            settings = {
+                "theme": current_settings.get("theme", "Light (recommended)"),
+                "installer_root": current_settings.get("installer_root", "")
+            }
+            stores = self._json_rows("stores")
+            payload = {
+                "format": "3d-content-catalogue-setup",
+                "version": 1,
+                "settings": settings,
+                "stores": stores,
+                "notice": "Settings and stores only; product records and passwords are excluded."
+            }
+            Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+            QMessageBox.information(
+                self.ui, "Export Setup",
+                f"Setup exported successfully.\n\nStores included: {len(stores)}\n\n"
+                "Database passwords and the SQLite database path were not included."
+            )
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Export Setup Failed", str(exc))
+
+    def import_setup(self):
+        """Import settings and store definitions while leaving catalogue products untouched."""
+        path, _ = QFileDialog.getOpenFileName(
+            self.ui, "Import Setup", str(Path.home()), "JSON files (*.json)"
+        )
+        if not path:
+            return
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+            if payload.get("format") != "3d-content-catalogue-setup" or payload.get("version") != 1:
+                raise ValueError("This is not a supported 3D Content Catalogue setup export.")
+            incoming_settings = payload.get("settings", {})
+            incoming_stores = payload.get("stores", [])
+            if not isinstance(incoming_settings, dict) or not isinstance(incoming_stores, list):
+                raise ValueError("The setup file has an invalid structure.")
+            choice = QMessageBox.question(
+                self.ui, "Import Setup",
+                "Import the saved application settings and store definitions?\n\n"
+                "Existing product records will not be changed. Store definitions with the same name "
+                "will be updated. Local database paths and passwords will be kept from this installation.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return
+            current = dict(self.settings)
+            allowed = {"theme", "installer_root", "cms_host", "cms_port", "cms_database",
+                       "cms_schema", "cms_user"}
+            for key in allowed:
+                if key in incoming_settings:
+                    current[key] = incoming_settings[key]
+            SETTINGS_FILE.write_text(json.dumps(current, indent=2), encoding="utf-8")
+            self.settings = current
+            self.fill_settings()
+            if hasattr(self, "installerRootEdit"):
+                self.installerRootEdit.setText(str(current.get("installer_root", "")))
+            imported = 0
+            for item in incoming_stores:
+                name = str(item.get("name") or "").strip()
+                prefix = str(item.get("prefix") or "").strip()
+                if not name:
+                    continue
+                existing = self.db.rows("SELECT id FROM stores WHERE name=? LIMIT 1", (name,))
+                if existing:
+                    self.db.execute("UPDATE stores SET prefix=? WHERE name=?", (prefix, name))
+                else:
+                    self.db.execute("INSERT INTO stores (name, prefix) VALUES (?, ?)", (name, prefix))
+                imported += 1
+            self.refresh_stores()
+            self.apply_theme()
+            QMessageBox.information(
+                self.ui, "Import Setup",
+                f"Setup imported successfully.\nStore definitions processed: {imported}\n\n"
+                "Product records were left untouched. Review the installer root before scanning."
+            )
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Import Setup Failed", str(exc))
+
+    def export_catalogue(self):
+        """Export all catalogue tables to a portable JSON backup."""
+        path, _ = QFileDialog.getSaveFileName(
+            self.ui, "Export Catalogue", str(Path.home() / "3D_Catalogue_Backup.json"),
+            "JSON files (*.json)"
+        )
+        if not path:
+            return
+        try:
+            tables = {name: self._json_rows(name) for name in ("products", "archives", "stores")}
+            payload = {
+                "format": "3d-content-catalogue-backup",
+                "version": 1,
+                "tables": tables,
+                "exported_at": datetime.now().astimezone().isoformat()
+            }
+            Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+            QMessageBox.information(
+                self.ui, "Export Catalogue",
+                "Catalogue backup exported successfully.\n\n"
+                f"Products: {len(tables['products'])}\nArchives: {len(tables['archives'])}\n"
+                f"Stores: {len(tables['stores'])}"
+            )
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Export Catalogue Failed", str(exc))
+
+    def import_catalogue(self):
+        """Restore a full catalogue backup with progress feedback and transaction safety."""
+        path, _ = QFileDialog.getOpenFileName(
+            self.ui, "Import Catalogue", str(Path.home()), "JSON files (*.json)"
+        )
+        if not path:
+            return
+
+        progress = None
+        transaction_started = False
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+            if payload.get("format") != "3d-content-catalogue-backup" or payload.get("version") != 1:
+                raise ValueError("This is not a supported catalogue backup.")
+            tables = payload.get("tables", {})
+            if not all(isinstance(tables.get(name), list) for name in ("products", "archives", "stores")):
+                raise ValueError("The backup is missing one or more required tables.")
+            products, archives, stores = tables["products"], tables["archives"], tables["stores"]
+            choice = QMessageBox.question(
+                self.ui, "Replace Catalogue",
+                "This will REPLACE all products, archive links and store definitions in the currently "
+                "connected catalogue database. This cannot be undone. Export a backup first if you need "
+                "to preserve the current contents.\n\n"
+                "Large backups may take a little while to restore. The application will show progress "
+                "while it works. Please do not close the application during the restore.\n\nContinue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return
+
+            def table_columns(table):
+                if self.settings.get("backend", "SQLite") == "MariaDB":
+                    return {str(row["Field"]) for row in self.db.rows("SHOW COLUMNS FROM " + table)}
+                return {str(row["name"]) for row in self.db.rows("PRAGMA table_info(" + table + ")")}
+
+            product_cols = table_columns("products")
+            archive_cols = table_columns("archives")
+            store_cols = table_columns("stores")
+            total = len(stores) + len(products) + len(archives) + 3
+            progress = QProgressDialog(
+                "Preparing to restore catalogue…", "Cancel", 0, max(total, 1), self.ui
+            )
+            progress.setWindowTitle("Restoring Catalogue Backup")
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setMinimumDuration(0)
+            progress.setAutoClose(False)
+            progress.setAutoReset(False)
+            progress.setValue(0)
+            progress.setLabelText(
+                f"Restoring backup with {len(products):,} products, "
+                f"{len(archives):,} archive links and {len(stores):,} stores.\n"
+                "Large backups can take a little while. Please wait…"
+            )
+            QApplication.processEvents()
+
+            def update_progress(label, completed):
+                progress.setLabelText(label)
+                progress.setValue(min(completed, total))
+                QApplication.processEvents()
+                if progress.wasCanceled():
+                    raise InterruptedError("Catalogue restore was cancelled.")
+
+            self.db.begin_transaction()
+            transaction_started = True
+            self.db.execute("DELETE FROM archives")
+            self.db.execute("DELETE FROM products")
+            self.db.execute("DELETE FROM stores")
+            update_progress("Cleared existing catalogue records…", 1)
+
+            for index, item in enumerate(stores, 1):
+                row = {key: value for key, value in item.items() if key in store_cols}
+                if row.get("name"):
+                    cols = list(row)
+                    marks = ", ".join("?" for _ in cols)
+                    self.db.execute(
+                        "INSERT INTO stores (" + ", ".join(cols) + ") VALUES (" + marks + ")",
+                        tuple(row[col] for col in cols)
+                    )
+                if index % 25 == 0 or index == len(stores):
+                    update_progress(f"Restoring stores: {index:,} of {len(stores):,}…", 1 + index)
+
+            for index, item in enumerate(products, 1):
+                row = {key: value for key, value in item.items() if key in product_cols}
+                if row.get("name"):
+                    cols = list(row)
+                    marks = ", ".join("?" for _ in cols)
+                    self.db.execute(
+                        "INSERT INTO products (" + ", ".join(cols) + ") VALUES (" + marks + ")",
+                        tuple(row[col] for col in cols)
+                    )
+                if index % 50 == 0 or index == len(products):
+                    update_progress(f"Restoring products: {index:,} of {len(products):,}…", 1 + len(stores) + index)
+
+            valid_ids = {int(item["id"]) for item in products if item.get("id") is not None}
+            for index, item in enumerate(archives, 1):
+                try:
+                    product_id = int(item.get("product_id"))
+                    if product_id not in valid_ids:
+                        if index % 50 == 0 or index == len(archives):
+                            update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…", 1 + len(stores) + len(products) + index)
+                        continue
+                except (TypeError, ValueError):
+                    if index % 50 == 0 or index == len(archives):
+                        update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…", 1 + len(stores) + len(products) + index)
+                    continue
+                row = {key: value for key, value in item.items() if key in archive_cols}
+                if not row.get("product_id") or not row.get("path"):
+                    if index % 50 == 0 or index == len(archives):
+                        update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…", 1 + len(stores) + len(products) + index)
+                    continue
+                cols = list(row)
+                marks = ", ".join("?" for _ in cols)
+                self.db.execute(
+                    "INSERT INTO archives (" + ", ".join(cols) + ") VALUES (" + marks + ")",
+                    tuple(row[col] for col in cols)
+                )
+                if index % 50 == 0 or index == len(archives):
+                    update_progress(f"Restoring archive links: {index:,} of {len(archives):,}…", 1 + len(stores) + len(products) + index)
+
+            progress.setLabelText("Committing restored catalogue…")
+            QApplication.processEvents()
+            self.db.commit_transaction()
+            transaction_started = False
+            progress.setValue(total)
+            progress.setLabelText("Catalogue restore complete.")
+            QApplication.processEvents()
+            progress.close()
+            progress = None
+
+            self.refresh_all()
+            self.refresh_stores()
+            QMessageBox.information(
+                self.ui, "Import Catalogue",
+                f"Catalogue restored successfully.\n\nProducts in backup: {len(products)}\n"
+                f"Archive links in backup: {len(archives)}\nStores in backup: {len(stores)}"
+            )
+        except InterruptedError:
+            if transaction_started:
+                self.db.rollback_transaction()
+                transaction_started = False
+            if progress is not None:
+                progress.close()
+                progress = None
+            QMessageBox.information(
+                self.ui, "Import Cancelled",
+                "The catalogue restore was cancelled. The database changes were rolled back."
+            )
+        except Exception as exc:
+            if transaction_started:
+                try:
+                    self.db.rollback_transaction()
+                except Exception:
+                    pass
+            if progress is not None:
+                progress.close()
+            QMessageBox.critical(
+                self.ui, "Import Catalogue Failed",
+                "The catalogue could not be restored. Any database changes made during this "
+                "restore were rolled back.\n\nDetails: " + str(exc)
+            )
 
     def save_settings(self):
         new = self.collect_settings()
         try:
             SETTINGS_FILE.write_text(json.dumps(new, indent=2), encoding="utf-8")
             self.settings = new
+            thumbnail_cache_directory.cache_clear()
             self.ui.statusLabel.setText("Settings saved. Use Test / Connect to switch database.")
             QMessageBox.information(self.ui, "Settings saved", "Settings saved. Database changes take effect after Test / Connect.")
         except Exception as exc:
@@ -715,6 +1594,7 @@ class MainWindow:
             self.settings = new
             old_db.close()
             SETTINGS_FILE.write_text(json.dumps(new, indent=2), encoding="utf-8")
+            thumbnail_cache_directory.cache_clear()
             self.refresh_all()
             self.refresh_stores()
             self.backend_changed()
@@ -726,6 +1606,7 @@ class MainWindow:
     def setup_table(self, table):
         table.setColumnCount(len(self.HEADERS))
         table.setHorizontalHeaderLabels(self.HEADERS)
+        table.setColumnHidden(0, True)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -937,10 +1818,19 @@ class MainWindow:
         self.cmsReport.setSortingEnabled(True)
         self.cmsReport.horizontalHeader().setSortIndicatorShown(True)
         self.cmsReport.setHorizontalHeaderLabels(["Product", "Store ID", "Thumbnail path", "Thumbnail status"])
-        self.cmsReport.setSelectionBehavior(ItemView.SelectionBehavior.SelectRows)
-        self.cmsReport.setEditTriggers(ItemView.EditTrigger.NoEditTriggers)
-        self.cmsReport.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.cmsReport.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.cmsReport.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.cmsReport.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        # Keep every CMS report column user-resizable. Stretch mode on selected columns
+        # made the table difficult to adjust and could clip the final heading.
+        cms_header = self.cmsReport.horizontalHeader()
+        cms_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        cms_header.setMinimumSectionSize(80)
+        self.cmsReport.setColumnWidth(0, 260)  # Product
+        self.cmsReport.setColumnWidth(1, 100)  # Store ID
+        self.cmsReport.setColumnWidth(2, 360)  # Thumbnail path
+        self.cmsReport.setColumnWidth(3, 160)  # Thumbnail status
+        self.cmsReport.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.cmsReport.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         layout.addWidget(self.cmsReport, 1)
 
     def save_cms_settings(self):
@@ -969,21 +1859,295 @@ class MainWindow:
             "connect_timeout": 8,
         }
 
+    def _connect_readonly_cms_once(self, psycopg2):
+        """Open and verify a read-only connection without attempting server startup."""
+        conn = psycopg2.connect(**self.cms_connection_values())
+        try:
+            conn.set_session(readonly=True, autocommit=False)
+            # Fail closed if the server did not establish a read-only transaction.
+            with conn.cursor() as cur:
+                cur.execute("SHOW default_transaction_read_only")
+                value = cur.fetchone()[0]
+                if str(value).lower() not in ("on", "true", "1"):
+                    raise RuntimeError("PostgreSQL did not confirm read-only mode; connection aborted.")
+            return conn
+        except Exception:
+            conn.close()
+            raise
+
+    def _cms_cluster_paths(self):
+        """Discover the DAZ CMS cluster using the current Windows user's AppData path.
+
+        The user-specific directory is derived from APPDATA/home; no account name or
+        PostgreSQL installation path is hard-coded. A saved override supports custom
+        DAZ CMS cluster locations.
+        """
+        configured = str(self.settings.get("cms_data_dir", "") or "").strip()
+        if configured:
+            data_dir = Path(configured).expanduser()
+        else:
+            appdata = os.environ.get("APPDATA")
+            base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+            data_dir = base / "DAZ 3D" / "cms" / "ContentCluster"
+
+        opts_file = data_dir / "postmaster.opts"
+        if not opts_file.is_file():
+            raise RuntimeError(
+                "Could not find the DAZ CMS startup details (postmaster.opts) at "
+                f"{opts_file}. Check the CMS installation or configure its data directory."
+            )
+
+        try:
+            opts_text = opts_file.read_text(encoding="utf-8", errors="replace")
+            # PostgreSQL's Windows postmaster.opts may leave the executable path
+            # unquoted even when it contains spaces, while quoting the remaining args.
+            # shlex.split() then incorrectly turns "C:/Program Files/..." into
+            # separate tokens. Extract the executable through its .exe suffix first,
+            # then parse the remaining arguments normally.
+            executable_match = re.match(r'^\s*(.+?\.exe)(?=\s|$)', opts_text, flags=re.IGNORECASE)
+            if executable_match:
+                executable_text = executable_match.group(1).strip().strip('"')
+                remaining_text = opts_text[executable_match.end():]
+                args = [executable_text] + shlex.split(remaining_text, posix=True)
+            else:
+                args = shlex.split(opts_text, posix=True)
+        except OSError as exc:
+            raise RuntimeError(f"Could not read DAZ CMS startup details: {exc}") from exc
+        if len(args) < 3:
+            raise RuntimeError("The DAZ CMS postmaster.opts file does not contain a usable startup command.")
+
+        executable = Path(args[0]).expanduser()
+        data_arg = None
+        for index, arg in enumerate(args[1:], start=1):
+            if arg == "-D" and index + 1 < len(args):
+                data_arg = args[index + 1]
+                break
+            if arg.startswith("-D") and len(arg) > 2:
+                data_arg = arg[2:]
+                break
+        if not data_arg:
+            raise RuntimeError("Could not find PostgreSQL's -D data-directory argument in postmaster.opts.")
+
+        recorded_data_dir = Path(data_arg).expanduser()
+        # The recorded command is authoritative for the data directory, but an explicit
+        # setting remains useful for non-standard installations and stale opts files.
+        if not recorded_data_dir.is_dir():
+            raise RuntimeError(f"The DAZ CMS data directory does not exist: {recorded_data_dir}")
+        if not executable.is_file():
+            raise RuntimeError(f"The PostgreSQL executable recorded by DAZ CMS was not found: {executable}")
+        if not (recorded_data_dir / "PG_VERSION").is_file():
+            raise RuntimeError(f"The selected directory does not look like a PostgreSQL cluster: {recorded_data_dir}")
+        return executable, recorded_data_dir
+
+    def _start_daz_cms_if_stopped(self):
+        """Start the existing DAZ CMS cluster only when its PID file is absent."""
+        configured = str(self.settings.get("cms_data_dir", "") or "").strip()
+        if configured:
+            discovery_dir = Path(configured).expanduser()
+        else:
+            appdata = os.environ.get("APPDATA")
+            base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+            discovery_dir = base / "DAZ 3D" / "cms" / "ContentCluster"
+
+        pid_file = discovery_dir / "postmaster.pid"
+        if pid_file.exists():
+            raise RuntimeError(
+                "The DAZ CMS postmaster.pid file exists, but the database connection failed. "
+                "To avoid starting a second PostgreSQL instance, the catalogue has not launched another server. "
+                "Close DAZ Studio and DIM, wait for the CMS to stop, then retry; if the problem persists, "
+                "check the CMS installation."
+            )
+
+        executable, data_dir = self._cms_cluster_paths()
+        # Do not start a different cluster if postmaster.opts points elsewhere.
+        if data_dir.resolve() != discovery_dir.resolve():
+            raise RuntimeError(
+                "The DAZ CMS data directory in postmaster.opts does not match the discovered cluster folder. "
+                "For safety, automatic startup was cancelled."
+            )
+
+        creationflags = 0
+        if os.name == "nt":
+            # PostgreSQL is a console executable. DETACHED_PROCESS can still result
+            # in visible console windows on some Windows launch paths; CREATE_NO_WINDOW
+            # suppresses those windows while stdout/stderr are captured in the debug log.
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        command = [str(executable), "-D", str(data_dir)]
+        try:
+            subprocess.Popen(
+                command,
+                cwd=str(executable.parent),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                creationflags=creationflags,
+            )
+            self._cms_started_by_this_app = True
+            self._cms_started_executable = executable
+            self._cms_started_data_dir = data_dir
+        except Exception as exc:
+            raise RuntimeError(f"Could not start the DAZ CMS PostgreSQL process: {exc}") from exc
+
     def open_readonly_cms(self):
         try:
             import psycopg2
         except ImportError as exc:
-            raise RuntimeError("PostgreSQL support is not installed. Run: pip install psycopg2-binary") from exc
-        conn = psycopg2.connect(**self.cms_connection_values())
-        conn.set_session(readonly=True, autocommit=False)
-        # Fail closed if the server did not establish a read-only transaction.
-        with conn.cursor() as cur:
-            cur.execute("SHOW default_transaction_read_only")
-            value = cur.fetchone()[0]
-            if str(value).lower() not in ("on", "true", "1"):
-                conn.close()
-                raise RuntimeError("PostgreSQL did not confirm read-only mode; connection aborted.")
-        return conn
+            raise RuntimeError("PostgreSQL support is not installed. Install psycopg2-binary to use DAZ CMS import.") from exc
+
+        try:
+            conn = self._connect_readonly_cms_once(psycopg2)
+            return conn
+        except Exception as initial_error:
+            # Only attempt startup after a failed connection. Never launch a second
+            # server if the PID file indicates that the cluster may already be running.
+            try:
+                self._start_daz_cms_if_stopped()
+            except Exception as start_error:
+                raise RuntimeError(
+                    "Could not connect to DAZ CMS, and automatic startup was not possible. "
+                    f"Connection error: {initial_error}\nStartup check: {start_error}"
+                ) from initial_error
+
+        # PostgreSQL can take a few seconds to initialise its existing cluster.
+        deadline = time.monotonic() + 25.0
+        last_error = None
+        attempt = 0
+        while time.monotonic() < deadline:
+            attempt += 1
+            try:
+                conn = self._connect_readonly_cms_once(psycopg2)
+                return conn
+            except Exception as exc:
+                last_error = exc
+                time.sleep(0.5)
+
+        raise RuntimeError(
+            "The DAZ CMS server did not accept a database connection within 25 seconds. "
+            f"Last connection error: {last_error}."
+        )
+
+    @staticmethod
+    def _normalise_product_name(value):
+        """Normalise product names for case-insensitive, whitespace-tolerant matching."""
+        return " ".join(str(value or "").split()).casefold()
+
+    def preload_cms_installation_cache(self):
+        """Queue a non-blocking read of the installed product-name list."""
+        if self._cms_installation_cache_loading:
+            return
+        self._cms_installation_cache_loading = True
+        try:
+            schema = self.cmsSchemaEdit.text().strip() or "dzcontent"
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema):
+                raise RuntimeError("CMS schema must contain only letters, numbers and underscores.")
+            worker = CMSInstallationCacheWorker(
+                self.cms_connection_values(), schema, self._start_daz_cms_if_stopped
+            )
+            self._cms_installation_cache_worker = worker
+            worker.signals.finished.connect(self._cms_installation_cache_finished)
+            QThreadPool.globalInstance().start(worker)
+        except Exception as exc:
+            self._cms_installation_cache_loading = False
+            self._cms_installation_cache_worker = None
+            self.ui.statusLabel.setText(f"DAZ CMS installation-status preload skipped: {exc}")
+
+    @Slot(object, str)
+    def _cms_installation_cache_finished(self, names, error):
+        self._cms_installation_cache_loading = False
+        self._cms_installation_cache_worker = None
+        if names is not None:
+            self._installed_cms_names = set(names)
+            self.ui.statusLabel.setText(
+                f"DAZ CMS installation status ready ({len(self._installed_cms_names):,} product names cached)."
+            )
+            for dialog in list(self._product_details_dialogs):
+                try:
+                    dialog.update_installation_status()
+                except RuntimeError:
+                    pass
+        else:
+            # Do not cache failures: a later explicit refresh or status request can retry.
+            self._installed_cms_names = None
+            self.ui.statusLabel.setText(f"DAZ CMS installation-status preload failed: {error}")
+
+    def refresh_installation_status(self):
+        """Invalidate and refresh the DAZ CMS product list in the background."""
+        self._installed_cms_names = None
+        self._cms_installation_cache_loading = False
+        current_id = getattr(self, "current_details_product_id", None)
+        probe_name = ""
+        if current_id is not None:
+            try:
+                rows = self.db.rows("SELECT name FROM products WHERE id=?", (int(current_id),))
+                if rows:
+                    probe_name = str(rows[0]["name"] or "")
+            except Exception:
+                pass
+        self.ui.statusLabel.setText("Refreshing DAZ CMS installation status in the background…")
+        self.preload_cms_installation_cache()
+
+    def cms_installation_status(self, product_name):
+        """Return installation status using DAZ CMS tblProduct.fldProductName.
+
+        The list is cached for fast product-page lookups, until the user clicks
+        Refresh Install Status. A failed CMS connection is not cached, so the
+        next request can retry. Individual content files are not inspected.
+        """
+        if self._installed_cms_names is None:
+            if self._cms_installation_cache_loading:
+                return "… Checking DAZ CMS"
+            conn = None
+            try:
+                conn = self.open_readonly_cms()
+                configured_schema = self.cmsSchemaEdit.text().strip() or "dzcontent"
+                if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", configured_schema):
+                    raise RuntimeError("CMS schema must contain only letters, numbers and underscores.")
+
+                with conn.cursor() as cur:
+                    # Locate the exact legacy product-name field. Prefer the configured
+                    # schema, but support installations where the legacy tables are in
+                    # public or another schema.
+                    cur.execute(
+                        "SELECT table_schema FROM information_schema.columns "
+                        "WHERE lower(table_name)=lower(%s) AND lower(column_name)=lower(%s) "
+                        "ORDER BY CASE WHEN table_schema=%s THEN 0 "
+                        "WHEN table_schema='public' THEN 1 ELSE 2 END, table_schema",
+                        ("tblProduct", "fldProductName", configured_schema),
+                    )
+                    schema_rows = cur.fetchall()
+                    if not schema_rows:
+                        raise RuntimeError(
+                            "Could not find tblProduct.fldProductName in the DAZ CMS database."
+                        )
+                    product_schema = str(schema_rows[0][0])
+                    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", product_schema):
+                        raise RuntimeError("The CMS product table schema name is invalid.")
+                    cur.execute(
+                        f'SELECT "fldProductName" FROM "{product_schema}"."tblProduct" '
+                        'WHERE "fldProductName" IS NOT NULL'
+                    )
+                    self._installed_cms_names = {
+                        self._normalise_product_name(row[0])
+                        for row in cur.fetchall()
+                        if self._normalise_product_name(row[0])
+                    }
+                if not self._installed_cms_names:
+                    self._installed_cms_names = set()
+            except Exception as exc:
+                return f"? Unknown (CMS unavailable: {exc})"
+            finally:
+                if conn is not None:
+                    try:
+                        conn.rollback()
+                        conn.close()
+                    except Exception:
+                        pass
+
+        key = self._normalise_product_name(product_name)
+        if key and key in self._installed_cms_names:
+            return "✓ Installed"
+        return "✗ Not in DAZ CMS"
 
     def get_cms_content_roots(self, conn, schema):
         """Read the authoritative DAZ CMS content roots from tblBasePath.
@@ -1096,56 +2260,7 @@ class MainWindow:
             result[key] = {"primary": ordered[0][0], "all": [name for name, _ in ordered]}
         return result, ""
 
-    def get_cms_product_search_tags(self, conn, schema):
-        """Read only genuine CMS keywords; never turn content filenames/types into product tags.
 
-        DAZ's vendor_words often contains filenames such as *.duf. Those describe individual
-        content files, not product-level tags, and can make the catalogue's Tags column huge.
-        Keep the explicitly maintained user_words and auto_words only, filtering file paths
-        and filename-like entries as a further safeguard.
-        """
-        tags_by_product = {}
-        with conn.cursor() as cur:
-            cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name='content'", (schema,))
-            columns = {row[0] for row in cur.fetchall()}
-            if "product_id" not in columns:
-                return tags_by_product
-            word_columns = [name for name in ("auto_words", "user_words") if name in columns]
-            if not word_columns:
-                return tags_by_product
-            selected_words = ", ".join(f'c."{col}"' for col in word_columns)
-            cur.execute(f'SELECT c."product_id", {selected_words} FROM "{schema}"."content" c')
-            for row in cur.fetchall():
-                product_id = str(row[0])
-                bucket = tags_by_product.setdefault(product_id, [])
-                for value in row[1:]:
-                    if not value:
-                        continue
-                    for part in str(value).split(","):
-                        tag = part.strip()
-                        if not tag or re.search(r"\.(?:duf|dsf|dsx|dsa|png|jpe?g|tif?f|exr|obj|fbx|cr2|pz2|pp2)(?:$|[?#])", tag, re.I):
-                            continue
-                        if "/" in tag or "\\" in tag:
-                            continue
-                        if tag.casefold() not in {existing.casefold() for existing in bucket}:
-                            bucket.append(tag)
-        return {key: ", ".join(values[:30]) for key, values in tags_by_product.items() if values}
-
-    @staticmethod
-    def clean_filename_tags(value):
-        """Remove file-name tags accidentally imported earlier, preserving other/manual tags."""
-        kept = []
-        for part in str(value or "").split(","):
-            tag = part.strip()
-            if not tag:
-                continue
-            if re.search(r"\.(?:duf|dsf|dsx|dsa|png|jpe?g|tif?f|exr|obj|fbx|cr2|pz2|pp2)(?:$|[?#])", tag, re.I):
-                continue
-            if "/" in tag or "\\" in tag:
-                continue
-            if tag.casefold() not in {item.casefold() for item in kept}:
-                kept.append(tag)
-        return ", ".join(kept)
 
     def test_cms_connection(self):
         self.save_cms_settings()
@@ -1179,17 +2294,6 @@ class MainWindow:
                 try: conn.rollback(); conn.close()
                 except Exception: pass
 
-    def resolve_cms_thumbnail(self, relative_path, roots):
-        raw = str(relative_path or "").strip()
-        if not raw:
-            return "", "No reference"
-        # DAZ stores a root-relative content path such as /Runtime/Support/name.jpg.
-        rel = raw.replace("\\", "/").lstrip("/")
-        for root in roots:
-            candidate = Path(root).expanduser() / Path(rel)
-            if candidate.is_file():
-                return str(candidate.resolve()), "Loaded path exists"
-        return raw, "File missing"
 
     def import_cms_products(self, update_only=False):
         """Import all CMS products, or cheaply identify and process only new products."""
@@ -1266,6 +2370,8 @@ class MainWindow:
                     if needs_store or needs_prefix:
                         rows_to_process.append(cms_row)
                 cms_rows = rows_to_process
+            self.cmsSummary.setText("Reading DAZ CMS content roots and product categories…")
+            QApplication.processEvents()
             roots = self.get_cms_content_roots(conn, schema)
             # Prefer actual CMS content-folder relationships for the main category.
             base_categories, base_category_note = self.get_cms_product_base_categories(conn, schema)
@@ -1276,23 +2382,44 @@ class MainWindow:
             def normalise_store_name(value):
                 return normalise_store_text(value)
             configured_store_map = {normalise_store_name(row["name"]): row for row in configured_stores}
-            # Keep Runtime/Support metadata as a fallback for unmapped products.
+            # Support metadata may still help infer product/store metadata, but Support
+            # artwork is deliberately never assigned as a catalogue thumbnail.
             support_lookup = self.support_metadata_for_roots(roots)
-            imported = skipped = missing_images = no_reference = 0
+            imported = skipped = 0
             stores_assigned = prefixes_assigned = 0
             categories_inferred = 0
             multi_root_products = 0
             report = []
+            # Clear legacy CMS Support artwork paths from existing records, while
+            # preserving installer/custom artwork stored outside Runtime/Support.
+            for image_row in self.db.rows("SELECT id, thumbnail_path, detail_image_path FROM products"):
+                image_updates = {}
+                for column in ("thumbnail_path", "detail_image_path"):
+                    value = str(image_row[column] or "").strip()
+                    normalized = value.replace("\\", "/").casefold()
+                    path_segments = normalized.strip("/")
+                    if "/runtime/support/" in f"/{path_segments}/" or path_segments.startswith("runtime/support/"):
+                        image_updates[column] = ""
+                if image_updates:
+                    assignments = ", ".join(f"{column}=?" for column in image_updates)
+                    self.db.execute(
+                        f"UPDATE products SET {assignments} WHERE id=?",
+                        tuple(image_updates.values()) + (image_row["id"],)
+                    )
             self.cmsReport.setSortingEnabled(False)
             self.cmsReport.setRowCount(0)
-            for cms_product_id, name, store_id, token, artists, description, guid, thumb_path in cms_rows:
+            for cms_index, (cms_product_id, name, store_id, token, artists, description, guid, thumb_path) in enumerate(cms_rows, 1):
+                if cms_index == 1 or cms_index % 25 == 0:
+                    self.cmsSummary.setText(f"Importing CMS products: {cms_index:,} of {len(cms_rows):,}…")
+                    QApplication.processEvents()
                 name = str(name or "").strip()
                 if not name:
                     skipped += 1
                     continue
-                resolved_thumb, status = self.resolve_cms_thumbnail(thumb_path, roots)
-                if status == "File missing": missing_images += 1
-                elif status == "No reference": no_reference += 1
+                # Do not assign DAZ Runtime/Support thumbnails. Installer Matching is
+                # the sole automatic source of product artwork; unmatched products stay blank.
+                resolved_thumb = ""
+                status = "Awaiting installer image match"
                 # Use the base directory as the primary category source. Match on token
                 # and normalized name; only use name-only matching if the token is absent.
                 product_category = base_categories.get((str(token or "").strip(), name.casefold().strip()))
@@ -1427,12 +2554,11 @@ class MainWindow:
                 f"{'Update complete' if update_only else 'Full import complete'}. CMS products checked: {cms_total_rows:,}; "
                 f"products selected for processing: {len(cms_rows):,}; added to catalogue: {imported:,}; "
                 f"already present/skipped: {skipped:,}; stores assigned/filled: {stores_assigned:,}; "
-                f"prefixes assigned/filled: {prefixes_assigned:,}; thumbnail files missing: {missing_images:,}; "
-                f"no thumbnail reference: {no_reference:,}; categories assigned: {categories_inferred:,}; "
+                f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
                 f"DAZ CMS connection remained read-only. "
                 + (f"Note: {base_category_note}. " if base_category_note else "Categories primarily use DAZ CMS base directories. ")
-                + "Products without a linked content root may use unambiguous Runtime/Support metadata as a fallback."
+                + "Runtime/Support artwork is not assigned; run Installer Matching to locate suitable product images."
             )
             QMessageBox.information(self.ui, "CMS catalogue operation complete", self.cmsSummary.text())
         except Exception as exc:
@@ -1509,8 +2635,8 @@ class MainWindow:
         self.storesTable.setSortingEnabled(True)
         self.storesTable.horizontalHeader().setSortIndicatorShown(True)
         self.storesTable.setHorizontalHeaderLabels(["ID", "Store name", "Prefix"])
-        self.storesTable.setSelectionBehavior(ItemView.SelectionBehavior.SelectRows)
-        self.storesTable.setEditTriggers(ItemView.EditTrigger.NoEditTriggers)
+        self.storesTable.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.storesTable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.storesTable.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.storesTable, 1)
         self.saveStoreButton.clicked.connect(self.save_store)
@@ -1654,9 +2780,9 @@ class MainWindow:
         self.installerReport.setSortingEnabled(True)
         self.installerReport.horizontalHeader().setSortIndicatorShown(True)
         self.installerReport.setHorizontalHeaderLabels(["Product", "Match", "Installer", "Preview image"])
-        self.installerReport.setSelectionBehavior(ItemView.SelectionBehavior.SelectRows)
-        self.installerReport.setSelectionMode(ItemView.SelectionMode.ExtendedSelection)
-        self.installerReport.setEditTriggers(ItemView.EditTrigger.NoEditTriggers)
+        self.installerReport.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.installerReport.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.installerReport.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.installerReport.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.installerReport.customContextMenuRequested.connect(self.copy_installer_report_context_menu)
         # Let users drag row boundaries to inspect long installer/image paths.
@@ -1727,6 +2853,12 @@ class MainWindow:
             QMessageBox.critical(self.ui, "Could not save installer location", str(exc))
 
     @staticmethod
+    def image_pixel_area(candidate):
+        """Return image pixel area for consistently choosing the largest artwork."""
+        image = QPixmap(str(candidate))
+        return image.width() * image.height()
+
+    @staticmethod
     def filename_key(value):
         return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
@@ -1782,11 +2914,7 @@ class MainWindow:
             if not image_candidates:
                 continue
 
-            def image_area(candidate):
-                image = QPixmap(str(candidate))
-                return image.width() * image.height()
-
-            image_candidates.sort(key=image_area, reverse=True)
+            image_candidates.sort(key=self.image_pixel_area, reverse=True)
             image_path = str(image_candidates[0])
             existing = self.db.rows(
                 "SELECT detail_image_path, thumbnail_path FROM products WHERE id=? LIMIT 1",
@@ -1823,7 +2951,20 @@ class MainWindow:
         self.save_installer_root()
         archive_exts = {".zip", ".rar", ".7z", ".exe", ".msi", ".pkg"}
         image_exts = {".jpg", ".jpeg", ".png", ".webp"}
-        files = [f for f in root.rglob("*") if f.is_file()]
+        files = []
+        self.installerSummary.setText("Scanning installer folders… large collections may take a while.")
+        QApplication.processEvents()
+        for scan_index, file_path in enumerate(root.rglob("*"), 1):
+            try:
+                if file_path.is_file():
+                    files.append(file_path)
+            except OSError:
+                continue
+            if scan_index % 500 == 0:
+                self.installerSummary.setText(
+                    f"Scanning installer folders… checked {scan_index:,} filesystem entries."
+                )
+                QApplication.processEvents()
         all_archives_found = [f for f in files if f.suffix.casefold() in archive_exts]
         known_archive_paths = {
             str(row["path"] or "").casefold()
@@ -1841,7 +2982,12 @@ class MainWindow:
                 images_by_stem.setdefault(self.filename_key(file.stem), []).append(file)
         products = self.db.rows("SELECT id,name,store,store_product_id,store_prefix,thumbnail_path,detail_image_path FROM products")
         matched = 0; ambiguous = 0; unmatched = 0; report = []
-        for archive in archives_found:
+        for archive_index, archive in enumerate(archives_found, 1):
+            if archive_index == 1 or archive_index % 25 == 0:
+                self.installerSummary.setText(
+                    f"Matching installer archives: {archive_index:,} of {len(archives_found):,}…"
+                )
+                QApplication.processEvents()
             parsed = self.parse_installer_stem(archive.stem)
             if not parsed:
                 unmatched += 1
@@ -1853,10 +2999,7 @@ class MainWindow:
             # Keep the original file untouched; the UI scales it for display.
             image_path = ""
             if image_candidates:
-                def image_area(candidate):
-                    image = QPixmap(str(candidate))
-                    return image.width() * image.height()
-                image_candidates = sorted(image_candidates, key=image_area, reverse=True)
+                image_candidates = sorted(image_candidates, key=self.image_pixel_area, reverse=True)
                 image_path = str(image_candidates[0])
             candidates = []
             for product in products:
@@ -1953,61 +3096,52 @@ class MainWindow:
                 left_layout.addItem(item)
 
         self.catalogueSplitter.addWidget(left)
-        panel = QFrame(self.catalogueSplitter)
-        panel.setObjectName("productDetailsPanel")
-        panel.setMinimumWidth(270)
-        panel_layout = QVBoxLayout(panel)
-        panel_layout.setContentsMargins(10, 10, 10, 10)
-        panel_layout.setSpacing(6)
+        panel = load_ui("ProductDetailsPanel.ui", self.catalogueSplitter)
+        self.productDetailsTitle = panel.findChild(QLabel, "productDetailsTitle")
+        self.productDetailsHint = panel.findChild(QLabel, "productDetailsHint")
+        self.apply_catalogue_header_styles()
+        self.productDetailsScroll = panel.findChild(QScrollArea, "productDetailsScroll")
+        self.productDetailsContent = panel.findChild(QWidget, "productDetailsContent")
+        self.productDetailsMeta = panel.findChild(QLabel, "productDetailsMeta")
+        self.productDetailsPageButton = panel.findChild(QPushButton, "productDetailsPageButton")
+        self.productDetailsEditButton = panel.findChild(QPushButton, "productDetailsEditButton")
+        old_image = panel.findChild(QLabel, "productDetailsImage")
+        content_layout = self.productDetailsContent.layout()
 
-        self.productDetailsTitle = QLabel("Product Details", panel)
-        self.productDetailsTitle.setObjectName("productDetailsTitle")
-        self.productDetailsTitle.setWordWrap(True)
-        self.productDetailsTitle.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        panel_layout.addWidget(self.productDetailsTitle)
+        # Keep rounded artwork rendering in Python while all panel geometry,
+        # spacing and widget placement are editable in ProductDetailsPanel.ui.
+        if old_image is not None and content_layout is not None:
+            image_index = next(
+                (i for i in range(content_layout.count())
+                 if content_layout.itemAt(i).widget() is old_image),
+                -1,
+            )
+            if image_index >= 0:
+                content_layout.removeWidget(old_image)
+                # Detach the Designer placeholder immediately: deleteLater() alone
+                # leaves it briefly visible over the live details panel.
+                old_image.hide()
+                old_image.setParent(None)
+                old_image.deleteLater()
+                self.productDetailsImage = AspectPixmapLabel(
+                    "No thumbnail available", self.productDetailsContent
+                )
+                self.productDetailsImage.setObjectName("productDetailsImage")
+                self.productDetailsImage.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.productDetailsImage.setMinimumHeight(220)
+                self.productDetailsImage.setMaximumHeight(620)
+                self.productDetailsImage.setSizePolicy(
+                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+                )
+                self.productDetailsImage.setWordWrap(True)
+                content_layout.insertWidget(image_index, self.productDetailsImage, 1)
+            else:
+                self.productDetailsImage = old_image
+        else:
+            self.productDetailsImage = old_image
 
-        self.productDetailsHint = QLabel("Select a product to view its details.", panel)
-        self.productDetailsHint.setObjectName("productDetailsHint")
-        self.productDetailsHint.setWordWrap(True)
-        self.productDetailsHint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        panel_layout.addWidget(self.productDetailsHint)
-
-        self.productDetailsScroll = QScrollArea(panel)
-        self.productDetailsScroll.setWidgetResizable(True)
-        self.productDetailsScroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.productDetailsContent = QWidget(self.productDetailsScroll)
-        content_layout = QVBoxLayout(self.productDetailsContent)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(4)
-
-        self.productDetailsImage = AspectPixmapLabel("No thumbnail available", self.productDetailsContent)
-        self.productDetailsImage.setObjectName("productDetailsImage")
-        self.productDetailsImage.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.productDetailsImage.setMinimumHeight(220)
-        self.productDetailsImage.setMaximumHeight(620)
-        self.productDetailsImage.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.productDetailsImage.setWordWrap(True)
-        content_layout.addWidget(self.productDetailsImage, 1)
-
-        self.productDetailsMeta = QLabel("Select a product to see its key information.", self.productDetailsContent)
-        self.productDetailsMeta.setObjectName("productDetailsMeta")
-        self.productDetailsMeta.setWordWrap(True)
-        self.productDetailsMeta.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        self.productDetailsMeta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        content_layout.addWidget(self.productDetailsMeta)
-
-        self.productDetailsScroll.setWidget(self.productDetailsContent)
-        panel_layout.addWidget(self.productDetailsScroll, 1)
-
-        self.productDetailsPageButton = QPushButton("View Product Page…", panel)
-        self.productDetailsPageButton.setEnabled(False)
         self.productDetailsPageButton.clicked.connect(self.open_product_page_from_details)
-        panel_layout.addWidget(self.productDetailsPageButton)
-
-        self.productDetailsEditButton = QPushButton("Edit Product…", panel)
-        self.productDetailsEditButton.setEnabled(False)
         self.productDetailsEditButton.clicked.connect(self.edit_product_from_details)
-        panel_layout.addWidget(self.productDetailsEditButton)
 
         self.catalogueSplitter.addWidget(panel)
         self.catalogueSplitter.setStretchFactor(0, 3)
@@ -2017,6 +3151,14 @@ class MainWindow:
 
         toolbar = self.ui.catalogueTab.findChild(QHBoxLayout, "catalogueToolbar")
         if toolbar is not None:
+            self.refreshInstallationStatusButton = QPushButton("Refresh Install Status", self.ui.catalogueTab)
+            self.refreshInstallationStatusButton.setObjectName("refreshInstallationStatusButton")
+            self.refreshInstallationStatusButton.setToolTip(
+                "Reload installed product names from DAZ CMS after installing or uninstalling with DIM"
+            )
+            self.refreshInstallationStatusButton.clicked.connect(self.refresh_installation_status)
+            toolbar.addWidget(self.refreshInstallationStatusButton)
+
             self.productDetailsToggleButton = QPushButton("Hide Details", self.ui.catalogueTab)
             self.productDetailsToggleButton.setObjectName("productDetailsToggleButton")
             self.productDetailsToggleButton.setToolTip("Show or hide the Product Details panel")
@@ -2092,7 +3234,12 @@ class MainWindow:
         except (TypeError, ValueError):
             return
         dialog = ProductDetailsDialog(self, pid, self.ui)
-        dialog.exec()
+        self._product_details_dialogs.append(dialog)
+        try:
+            dialog.exec()
+        finally:
+            if dialog in self._product_details_dialogs:
+                self._product_details_dialogs.remove(dialog)
 
     def show_product_page_from_table(self, table, row):
         item = table.item(row, 0) if row >= 0 else None
@@ -2106,6 +3253,118 @@ class MainWindow:
     def edit_product_from_details(self):
         if self.current_details_product_id is not None:
             self.edit_product_by_id(self.current_details_product_id)
+
+    def add_thumbnail_cache_tab(self):
+        """Add explicit controls for preparing and cleaning the persistent thumbnail cache."""
+        self.thumbnailCacheTab = QWidget()
+        self.thumbnailCacheTab.setObjectName("thumbnailCacheTab")
+        self.ui.mainTabs.addTab(self.thumbnailCacheTab, "Thumbnail Cache")
+        layout = QVBoxLayout(self.thumbnailCacheTab)
+
+        heading = QLabel("Thumbnail Cache")
+        heading.setStyleSheet("font-size: 18px; font-weight: bold;")
+        layout.addWidget(heading)
+
+        description = QLabel(
+            "Prepare thumbnails here before switching to thumbnail view. The cache is stored in "
+            "the configured catalogue folder under cache/thumbnails. Build / Update reuses valid "
+            "cached images and generates only missing or changed thumbnails. Cleanup removes cached "
+            "images that are no longer referenced by products in this catalogue."
+        )
+        description.setWordWrap(True)
+        layout.addWidget(description)
+
+        actions = QHBoxLayout()
+        self.thumbnailCacheUpdateButton = QPushButton("Build / Update Cache")
+        self.thumbnailCacheUpdateButton.setToolTip(
+            "Prepare cached thumbnails for every product without opening thumbnail view."
+        )
+        self.thumbnailCacheCleanButton = QPushButton("Remove Obsolete Cache Images")
+        self.thumbnailCacheCleanButton.setToolTip(
+            "Delete cache images that are not referenced by the current catalogue or its current source images."
+        )
+        actions.addWidget(self.thumbnailCacheUpdateButton)
+        actions.addWidget(self.thumbnailCacheCleanButton)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+
+        self.thumbnailCacheProgress = QProgressBar()
+        self.thumbnailCacheProgress.setRange(0, 100)
+        self.thumbnailCacheProgress.setValue(0)
+        self.thumbnailCacheProgress.setTextVisible(True)
+        layout.addWidget(self.thumbnailCacheProgress)
+
+        self.thumbnailCacheStatus = QLabel("Cache has not been checked this session.")
+        self.thumbnailCacheStatus.setWordWrap(True)
+        layout.addWidget(self.thumbnailCacheStatus)
+        layout.addStretch(1)
+
+        self.thumbnailCacheUpdateButton.clicked.connect(self.update_thumbnail_cache)
+        self.thumbnailCacheCleanButton.clicked.connect(self.clean_thumbnail_cache)
+
+    def _start_thumbnail_cache_operation(self, mode):
+        if getattr(self, "_thumbnail_cache_worker_active", False):
+            return
+        try:
+            rows = self.db.rows("SELECT id, name, thumbnail_path FROM products ORDER BY name COLLATE NOCASE")
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Thumbnail Cache", f"Could not read catalogue products.\\n\\n{exc}")
+            return
+
+        self._thumbnail_cache_worker_active = True
+        self.thumbnailCacheUpdateButton.setEnabled(False)
+        self.thumbnailCacheCleanButton.setEnabled(False)
+        self.thumbnailCacheProgress.setRange(0, max(1, len(rows)))
+        self.thumbnailCacheProgress.setValue(0)
+        self.thumbnailCacheStatus.setText(
+            "Preparing thumbnail cache…" if mode == "update" else "Checking for obsolete cached images…"
+        )
+
+        worker = ThumbnailCacheWorker(mode, rows)
+        worker.signals.progress.connect(self._thumbnail_cache_progress)
+        worker.signals.finished.connect(self._thumbnail_cache_finished)
+        # Keep Python wrappers alive until the worker has completed.
+        if not hasattr(self, "_thumbnail_cache_workers"):
+            self._thumbnail_cache_workers = []
+        self._thumbnail_cache_workers.append(worker)
+        worker.signals.finished.connect(lambda *_args, w=worker: self._release_thumbnail_cache_worker(w))
+        QThreadPool.globalInstance().start(worker)
+
+    @Slot(str, int, int, str)
+    def _thumbnail_cache_progress(self, mode, completed, total, message):
+        self.thumbnailCacheProgress.setRange(0, max(1, total))
+        self.thumbnailCacheProgress.setValue(completed)
+        self.thumbnailCacheStatus.setText(message)
+
+    @Slot(str, int, int, str)
+    def _thumbnail_cache_finished(self, mode, result_count, issue_count, message):
+        self._thumbnail_cache_worker_active = False
+        self.thumbnailCacheUpdateButton.setEnabled(True)
+        self.thumbnailCacheCleanButton.setEnabled(True)
+        self.thumbnailCacheProgress.setRange(0, 1)
+        self.thumbnailCacheProgress.setValue(1)
+        self.thumbnailCacheStatus.setText(message)
+
+    def _release_thumbnail_cache_worker(self, worker):
+        workers = getattr(self, "_thumbnail_cache_workers", [])
+        if worker in workers:
+            workers.remove(worker)
+
+    def update_thumbnail_cache(self):
+        self._start_thumbnail_cache_operation("update")
+
+    def clean_thumbnail_cache(self):
+        choice = QMessageBox.question(
+            self.ui,
+            "Remove Obsolete Cache Images",
+            "This will delete cached thumbnail files that are no longer referenced by the current catalogue, "
+            "including cache files for products that have been removed. Original product images and catalogue "
+            "records will not be deleted. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if choice == QMessageBox.StandardButton.Yes:
+            self._start_thumbnail_cache_operation("clean")
 
     def add_view_switches(self):
         # Add per-page Text / Thumbnails toggles and visual grids without altering the existing Designer tables.
@@ -2141,58 +3400,69 @@ class MainWindow:
         if catalogue_view:
             catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
 
-    @staticmethod
-    def rounded_thumbnail(path, size=120, radius=12):
-        source = QPixmap(str(path))
-        if source.isNull():
-            return QPixmap()
-        source = source.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        result = QPixmap(source.size())
-        result.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(result)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        clip = QPainterPath()
-        clip.addRoundedRect(0, 0, source.width(), source.height(), radius, radius)
-        painter.setClipPath(clip)
-        painter.drawPixmap(0, 0, source)
-        painter.end()
-        return result
+    def rounded_thumbnail(self, path, size=120, radius=12):
+        """Return a cached thumbnail synchronously for small detail-image uses."""
+        image = ThumbnailBatchWorker.load_thumbnail(path, size, radius)
+        return QPixmap.fromImage(image) if not image.isNull() else QPixmap()
 
     def display_results(self, key, rows):
         table_name = {"catalogue":"productsTable", "advanced":"advancedResultsTable", "browse":"browseResultsTable"}.get(key)
         if table_name:
             self.fill_table(getattr(self.ui, table_name), rows)
         if key in self.view_stacks:
-            # Keep the result set, but don't load/scale every product image during
-            # startup when the user is viewing the text table. Large catalogues
-            # were eagerly decoding thousands of thumbnails even when hidden.
             self.result_rows[key] = list(rows)
-            stack, grid, _mode = self.view_stacks[key]
+            stack, _grid, _mode = self.view_stacks[key]
             if stack.currentIndex() == 1:
                 self.populate_thumbnail_grid(key)
 
     def populate_thumbnail_grid(self, key):
         if key not in self.view_stacks:
             return
+
         grid = self.view_stacks[key][1]
         rows = self.result_rows.get(key, [])
+        loaded_rows = getattr(self, "_thumbnail_grid_rows", None)
+        if loaded_rows is None:
+            loaded_rows = self._thumbnail_grid_rows = {}
+        if loaded_rows.get(key) is rows and grid.count() == len(rows):
+            return
+
+        generations = getattr(self, "_thumbnail_load_generations", None)
+        if generations is None:
+            generations = self._thumbnail_load_generations = {}
+        generation = generations.get(key, 0) + 1
+        generations[key] = generation
+
+        # Build the full grid of lightweight placeholders immediately, so the
+        # scrollbar is stable while images are prepared on background threads.
+        grid.setUpdatesEnabled(False)
         grid.clear()
-        from PySide6.QtGui import QIcon
         for row in rows:
-            item = QListWidgetItem(str(row["name"]))
-            thumb = ""
-            try:
-                thumb = row["thumbnail_path"] or ""
-            except Exception:
-                pass
-            if thumb and Path(thumb).is_file():
-                pixmap = self.rounded_thumbnail(thumb)
-                if not pixmap.isNull():
-                    item.setIcon(QIcon(pixmap))
-            else:
-                item.setText("🖼\\n" + str(row["name"]))
+            name = str(row["name"] or "Unnamed product")
+            item = QListWidgetItem("🖼\n" + name)
             item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
             grid.addItem(item)
+        grid.setUpdatesEnabled(True)
+        grid.viewport().update()
+        loaded_rows[key] = rows
+
+        pool = getattr(self, "_thumbnail_thread_pool", None)
+        if pool is None:
+            pool = self._thumbnail_thread_pool = QThreadPool.globalInstance()
+        self._thumbnail_grid_receivers = getattr(self, "_thumbnail_grid_receivers", {})
+        receiver = ThumbnailGridReceiver(self, key, grid, rows, generation, parent=grid)
+        self._thumbnail_grid_receivers[key] = receiver
+        self._load_thumbnail_batch(key, rows, generation, 0, receiver)
+
+    def _load_thumbnail_batch(self, key, rows, generation, start, receiver):
+        if generation != getattr(self, "_thumbnail_load_generations", {}).get(key):
+            return
+        if key not in self.view_stacks or self.result_rows.get(key) is not rows:
+            return
+        batch_size = 12
+        worker = ThumbnailBatchWorker(generation, start, rows[start:start + batch_size])
+        worker.signals.finished.connect(receiver.receive)
+        self._thumbnail_thread_pool.start(worker)
 
     def edit_product_by_id(self, pid):
         if pid is None: return
@@ -2202,6 +3472,7 @@ class MainWindow:
         # Populate again now that the controller is available, so legacy numeric
         # store IDs are resolved to their display names in the product form.
         dialog.populate()
+
         if dialog.exec() == QDialog.DialogCode.Accepted: self.refresh_all()
 
     def selected_id(self, table):
@@ -2226,18 +3497,6 @@ class MainWindow:
     def edit_product(self, *_):
         self.edit_product_from_table(self.ui.productsTable)
 
-    def edit_product_row(self, table, row):
-        """Open the product from the row that emitted a double-click signal."""
-        id_item = table.item(row, 0) if row >= 0 else None
-        if id_item is None:
-            self.ui.statusLabel.setText("Could not open product: this row has no catalogue ID.")
-            return
-        try:
-            pid = int(id_item.text())
-        except (TypeError, ValueError):
-            self.ui.statusLabel.setText("Could not open product: the catalogue ID is invalid.")
-            return
-        self.edit_product_by_id(pid)
 
     def edit_product_from_table(self, table):
         # Resolve the ID from the current index first; Qt's currentRow can lag the
@@ -2268,6 +3527,73 @@ class MainWindow:
         self.refresh_all()
         self.ui.statusLabel.setText("Product entry deleted; source archive files were left untouched.")
 
+    def _daz_clients_are_running(self):
+        """Return True if DAZ Studio or DIM appears to be running on Windows."""
+        if os.name != "nt":
+            return False
+        process_names = (
+            "DAZStudio.exe",
+            "DAZStudioPublicBuild.exe",
+            "DAZInstallManager.exe",
+            "InstallManager.exe",
+        )
+        for process_name in process_names:
+            try:
+                result = subprocess.run(
+                    ["tasklist", "/FI", f"IMAGENAME eq {process_name}", "/FO", "CSV", "/NH"],
+                    capture_output=True, text=True, timeout=5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except Exception as exc:
+                # Fail safe: if we cannot confirm the clients are closed, do not stop CMS.
+                return True
+            output = (result.stdout or "").casefold()
+            if result.returncode == 0 and output.lstrip().startswith(f'"{process_name.casefold()}"'):
+                return True
+        return False
+
+    def shutdown_owned_cms(self):
+        """Stop only the DAZ CMS process launched by this catalogue instance."""
+        if (
+            os.name != "nt"
+            or not self._cms_started_by_this_app
+            or self._cms_started_executable is None
+            or self._cms_started_data_dir is None
+        ):
+            return
+
+        # Use the exact cluster this instance launched, not settings that may have
+        # changed while the catalogue was running.
+        executable = self._cms_started_executable
+        data_dir = self._cms_started_data_dir
+        pid_file = data_dir / "postmaster.pid"
+        if not pid_file.is_file():
+            return
+
+        # Do not stop the CMS while DAZ Studio or DIM may still be using it.
+        if self._daz_clients_are_running():
+            return
+
+        pg_ctl = executable.with_name("pg_ctl.exe")
+        if not pg_ctl.is_file():
+            return
+
+        command = [str(pg_ctl), "-D", str(data_dir), "stop", "-m", "fast", "-w", "-t", "20"]
+        try:
+            subprocess.run(
+                command,
+                cwd=str(executable.parent),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=25,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                check=False,
+            )
+        except Exception:
+            # Shutdown is best-effort; never prevent the catalogue from exiting.
+            pass
+
     def show(self):
         self.ui.show()
 
@@ -2275,12 +3601,49 @@ class MainWindow:
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("3D Content Catalogue")
-    try:
-        window = MainWindow()
-    except Exception as exc:
-        QMessageBox.critical(None, "Startup error", str(exc))
-        return 1
+    startup_backend_override = None
+
+    while True:
+        try:
+            window = MainWindow(startup_backend_override=startup_backend_override)
+            break
+        except Exception as exc:
+            # If the saved backend is MariaDB but the server is unavailable, offer
+            # recovery choices instead of making the whole catalogue unusable.
+            try:
+                saved_settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                saved_settings = {}
+
+            if saved_settings.get("backend", "SQLite") == "MariaDB" and startup_backend_override is None:
+                dialog = QMessageBox()
+                dialog.setIcon(QMessageBox.Icon.Warning)
+                dialog.setWindowTitle("Database connection failed")
+                dialog.setText("The catalogue could not connect to MariaDB.")
+                dialog.setInformativeText(
+                    f"{exc}\n\nYou can retry the connection, open the catalogue with SQLite "
+                    "for this session, or exit. Your saved MariaDB settings will not be changed "
+                    "unless you explicitly save settings while using SQLite."
+                )
+                retry_button = dialog.addButton("Retry", QMessageBox.ButtonRole.AcceptRole)
+                sqlite_button = dialog.addButton(
+                    "Use SQLite for this session", QMessageBox.ButtonRole.ActionRole
+                )
+                dialog.addButton("Exit", QMessageBox.ButtonRole.RejectRole)
+                dialog.exec()
+                clicked = dialog.clickedButton()
+                if clicked is retry_button:
+                    continue
+                if clicked is sqlite_button:
+                    startup_backend_override = "SQLite"
+                    continue
+                return 1
+
+            QMessageBox.critical(None, "Startup error", str(exc))
+            return 1
+
     window.show()
+    app.aboutToQuit.connect(window.shutdown_owned_cms)
     return app.exec()
 
 

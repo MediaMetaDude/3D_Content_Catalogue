@@ -1,0 +1,50 @@
+# Editing the catalogue interface
+
+The catalogue uses Qt Designer `.ui` files for layouts. The Python code loads these files at runtime, so **do not convert them to Python files**.
+
+## Open a form for editing
+
+1. Open a terminal in the project folder.
+2. Start Qt Designer (with a PySide6 tools installation, the command is commonly `pyside6-designer`).
+3. Open the `.ui` file you want to edit.
+4. Change layout, spacing, sizes, labels, fonts, and widget properties.
+5. Save the file in this `ui` folder, keeping its existing filename.
+6. Run the catalogue and check the screen in both Light and Dark themes.
+
+If the Designer command is not available, check that the project's PySide6 tools are installed in the same Python environment used to run the app.
+
+## Current forms
+
+- `MainWindow.ui` — the main window, tabs, main catalogue/search/settings controls.
+- `ProductDialog.ui` — Add/Edit Product form.
+- `ProductDetailsDialog.ui` — full product information page.
+- `ProductDetailsPanel.ui` — compact details panel beside the catalogue results.
+
+More screens will be moved from Python into this folder incrementally.
+
+## Important: preserve object names
+
+Object names are the link between the form and the Python behaviour. You can freely change most visual properties and layout, but **do not rename or delete existing widgets** unless the corresponding Python code is updated too.
+
+For example, the product details page uses names such as `productPageName`, `productPageImage`, `productPageMetadata`, and `copyProductDetailsButton`. The catalogue side panel similarly relies on names such as `productDetailsTitle`, `productDetailsImage`, and `productDetailsPageButton`.
+
+The `.ui` file controls the layout and the widgets' default properties. Python still supplies data, handles database operations, and connects buttons and signals.
+
+## Theme styling
+
+Shared Light and Dark styling lives in:
+
+- `styles/light.qss`
+- `styles/dark.qss`
+
+Prefer editing these theme files for colours, borders, corner radii, and shared styling. Some object-specific rules use the widget object names, so those names need to stay consistent. If a widget's inline `styleSheet` property is set in Designer, it may override or compete with the theme rules; remove inline styling when you want the shared theme to control it.
+
+## Safe editing workflow
+
+1. Make one screen/layout change at a time.
+2. Save the `.ui` file.
+3. Launch the app and test the affected screen and its main buttons.
+4. Check both themes and a reasonably small window size.
+5. If a widget disappears or a button stops working, first check whether its object name changed.
+
+Keep application logic in Python; use Designer for the visual structure. This makes future layout adjustments much easier without turning the main Python file into an even larger UI builder.
