@@ -7,7 +7,6 @@ import os
 import shlex
 import subprocess
 import time
-import traceback
 from datetime import datetime
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -22,25 +21,6 @@ from PySide6.QtWidgets import (
     QComboBox, QListWidgetItem,
     QSplitter, QScrollArea, QFrame, QSizePolicy,
 )
-
-
-def cms_debug_log_path():
-    """Return a per-user log path without storing connection passwords."""
-    base = Path(os.environ.get("LOCALAPPDATA") or Path.home())
-    return base / "3D Content Catalogue" / "cms_debug.log"
-
-
-def write_cms_debug_log(message):
-    """Append timestamped diagnostic details; logging must never break the app."""
-    try:
-        path = cms_debug_log_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
-        with path.open("a", encoding="utf-8", errors="replace") as handle:
-            handle.write(f"[{timestamp}] {message.rstrip()}\n")
-    except Exception:
-        pass
-
 
 
 class AspectPixmapLabel(QLabel):
@@ -1479,10 +1459,8 @@ class MainWindow:
                 f"{opts_file}. Check the CMS installation or configure its data directory."
             )
 
-        write_cms_debug_log(f"Discovering CMS startup command from: {opts_file}")
         try:
             opts_text = opts_file.read_text(encoding="utf-8", errors="replace")
-            write_cms_debug_log(f"postmaster.opts contents: {opts_text.strip()}")
             # PostgreSQL's Windows postmaster.opts may leave the executable path
             # unquoted even when it contains spaces, while quoting the remaining args.
             # shlex.split() then incorrectly turns "C:/Program Files/..." into
@@ -1496,7 +1474,6 @@ class MainWindow:
             else:
                 args = shlex.split(opts_text, posix=True)
         except OSError as exc:
-            write_cms_debug_log(f"Could not read postmaster.opts: {exc}")
             raise RuntimeError(f"Could not read DAZ CMS startup details: {exc}") from exc
         if len(args) < 3:
             raise RuntimeError("The DAZ CMS postmaster.opts file does not contain a usable startup command.")
@@ -1522,9 +1499,6 @@ class MainWindow:
             raise RuntimeError(f"The PostgreSQL executable recorded by DAZ CMS was not found: {executable}")
         if not (recorded_data_dir / "PG_VERSION").is_file():
             raise RuntimeError(f"The selected directory does not look like a PostgreSQL cluster: {recorded_data_dir}")
-        write_cms_debug_log(f"Discovered PostgreSQL executable: {executable}")
-        write_cms_debug_log(f"Discovered CMS data directory: {recorded_data_dir}")
-        write_cms_debug_log(f"PostgreSQL cluster version marker: {(recorded_data_dir / 'PG_VERSION').read_text(encoding='utf-8', errors='replace').strip()}")
         return executable, recorded_data_dir
 
     def _start_daz_cms_if_stopped(self):
@@ -1538,10 +1512,7 @@ class MainWindow:
             discovery_dir = base / "DAZ 3D" / "cms" / "ContentCluster"
 
         pid_file = discovery_dir / "postmaster.pid"
-        write_cms_debug_log(f"Checking CMS cluster directory: {discovery_dir}")
-        write_cms_debug_log(f"PID file exists before startup attempt: {pid_file.exists()}")
         if pid_file.exists():
-            write_cms_debug_log("Startup refused because postmaster.pid exists while the connection failed.")
             raise RuntimeError(
                 "The DAZ CMS postmaster.pid file exists, but the database connection failed. "
                 "To avoid starting a second PostgreSQL instance, the catalogue has not launched another server. "
@@ -1564,28 +1535,20 @@ class MainWindow:
             # suppresses those windows while stdout/stderr are captured in the debug log.
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         command = [str(executable), "-D", str(data_dir)]
-        log_path = cms_debug_log_path()
-        write_cms_debug_log(f"Launching PostgreSQL command: {command!r}")
-        write_cms_debug_log(f"PostgreSQL stdout/stderr will be appended to: {log_path}")
         try:
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            with log_path.open("a", encoding="utf-8", errors="replace") as log_handle:
-                subprocess.Popen(
-                    command,
-                    cwd=str(executable.parent),
-                    stdin=subprocess.DEVNULL,
-                    stdout=log_handle,
-                    stderr=subprocess.STDOUT,
-                    close_fds=True,
-                    creationflags=creationflags,
-                )
+            subprocess.Popen(
+                command,
+                cwd=str(executable.parent),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                creationflags=creationflags,
+            )
             self._cms_started_by_this_app = True
             self._cms_started_executable = executable
             self._cms_started_data_dir = data_dir
-            write_cms_debug_log("subprocess.Popen returned successfully; this catalogue instance now tracks the CMS it launched.")
         except Exception as exc:
-            write_cms_debug_log(f"Failed to launch PostgreSQL: {type(exc).__name__}: {exc}")
-            write_cms_debug_log(traceback.format_exc())
             raise RuntimeError(f"Could not start the DAZ CMS PostgreSQL process: {exc}") from exc
 
     def open_readonly_cms(self):
@@ -1595,26 +1558,20 @@ class MainWindow:
             raise RuntimeError("PostgreSQL support is not installed. Install psycopg2-binary to use DAZ CMS import.") from exc
 
         try:
-            write_cms_debug_log("Attempting initial read-only connection.")
             conn = self._connect_readonly_cms_once(psycopg2)
-            write_cms_debug_log("Initial read-only connection succeeded; no startup needed.")
             return conn
         except Exception as initial_error:
-            write_cms_debug_log(f"Initial connection failed: {type(initial_error).__name__}: {initial_error}")
             # Only attempt startup after a failed connection. Never launch a second
             # server if the PID file indicates that the cluster may already be running.
             try:
                 self._start_daz_cms_if_stopped()
             except Exception as start_error:
-                write_cms_debug_log(f"Automatic startup check failed: {type(start_error).__name__}: {start_error}")
-                write_cms_debug_log(traceback.format_exc())
                 raise RuntimeError(
                     "Could not connect to DAZ CMS, and automatic startup was not possible. "
-                    f"Connection error: {initial_error}\nStartup check: {start_error}\nSee the CMS diagnostic log for more details."
+                    f"Connection error: {initial_error}\nStartup check: {start_error}"
                 ) from initial_error
 
         # PostgreSQL can take a few seconds to initialise its existing cluster.
-        write_cms_debug_log("Startup requested; retrying read-only connection for up to 25 seconds.")
         deadline = time.monotonic() + 25.0
         last_error = None
         attempt = 0
@@ -1622,18 +1579,15 @@ class MainWindow:
             attempt += 1
             try:
                 conn = self._connect_readonly_cms_once(psycopg2)
-                write_cms_debug_log(f"Read-only connection succeeded on retry {attempt}.")
                 return conn
             except Exception as exc:
                 last_error = exc
                 if attempt == 1 or attempt % 4 == 0:
-                    write_cms_debug_log(f"Connection retry {attempt} failed: {type(exc).__name__}: {exc}")
                 time.sleep(0.5)
 
-        write_cms_debug_log(f"Timed out after 25 seconds. Last connection error: {last_error}")
         raise RuntimeError(
             "The DAZ CMS server did not accept a database connection within 25 seconds. "
-            f"Last connection error: {last_error}. See the CMS diagnostic log for more details."
+            f"Last connection error: {last_error}."
         )
 
     def get_cms_content_roots(self, conn, schema):
@@ -1752,9 +1706,6 @@ class MainWindow:
     def test_cms_connection(self):
         self.save_cms_settings()
         conn = None
-        write_cms_debug_log("\n=== Test Read-only Connection started ===")
-        write_cms_debug_log(f"Python: {sys.version.split()[0]} | Platform: {sys.platform}")
-        write_cms_debug_log(f"Configured CMS host={self.cmsHostEdit.text().strip() or 'localhost'}, port={self.cmsPortSpin.value()}, database={self.cmsDatabaseEdit.text().strip() or 'Content'}, user={self.cmsUserEdit.text().strip() or 'dzcms'} (password omitted)")
         try:
             conn = self.open_readonly_cms()
             schema = self.cmsSchemaEdit.text().strip() or "dzcontent"
@@ -1775,11 +1726,8 @@ class MainWindow:
                 f"Read-only connection successful. {schema}.product contains {total:,} records; "
                 f"{with_thumb:,} have thumbnail paths. Found {len(roots)} content root(s) in DAZ CMS."
             )
-            write_cms_debug_log(f"SUCCESS: connected read-only; {schema}.product records={total}, thumbnails={with_thumb}, content_roots={len(roots)}")
             QMessageBox.information(self.ui, "DAZ CMS connection", self.cmsSummary.text())
         except Exception as exc:
-            write_cms_debug_log(f"FAILURE: {type(exc).__name__}: {exc}")
-            write_cms_debug_log(traceback.format_exc())
             self.cmsSummary.setText(f"Connection failed: {exc}")
             QMessageBox.critical(self.ui, "DAZ CMS connection failed", str(exc))
         finally:
@@ -2935,12 +2883,10 @@ class MainWindow:
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             except Exception as exc:
-                write_cms_debug_log(f"Could not check for {process_name}: {type(exc).__name__}: {exc}")
                 # Fail safe: if we cannot confirm the clients are closed, do not stop CMS.
                 return True
             output = (result.stdout or "").casefold()
             if result.returncode == 0 and output.lstrip().startswith(f'"{process_name.casefold()}"'):
-                write_cms_debug_log(f"Detected running DAZ client process: {process_name}")
                 return True
         return False
 
@@ -2954,53 +2900,36 @@ class MainWindow:
         taskkill or an immediate/forced database termination.
         """
         if os.name != "nt":
-            write_cms_debug_log("Application exit: automatic DAZ CMS shutdown is Windows-only; leaving CMS untouched.")
             return
 
         try:
             executable, data_dir = self._cms_cluster_paths()
         except Exception as exc:
-            write_cms_debug_log(f"Application exit: could not discover DAZ CMS paths; leaving CMS running: {exc}")
             return
 
         pid_file = data_dir / "postmaster.pid"
         if not pid_file.is_file():
-            write_cms_debug_log(f"Application exit: no postmaster.pid at {pid_file}; CMS appears already stopped.")
             return
 
-        write_cms_debug_log(
-            f"Application exit: requesting CMS shutdown at {data_dir} "
-            f"(started by this instance: {self._cms_started_by_this_app})."
-        )
         if self._daz_clients_are_running():
-            write_cms_debug_log("Leaving CMS running because DAZ Studio/DIM is running or client status could not be verified.")
             return
 
         pg_ctl = executable.with_name("pg_ctl.exe")
         if not pg_ctl.is_file():
-            write_cms_debug_log(f"Cannot request graceful shutdown: pg_ctl.exe not found at {pg_ctl}; leaving CMS running.")
             return
 
         command = [str(pg_ctl), "-D", str(data_dir), "stop", "-m", "fast", "-w", "-t", "20"]
-        write_cms_debug_log(f"Running graceful PostgreSQL shutdown command: {command!r}")
         try:
             result = subprocess.run(
                 command, cwd=str(executable.parent), stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=25,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-            write_cms_debug_log(f"pg_ctl shutdown exit code: {result.returncode}")
             if result.stdout:
-                write_cms_debug_log(f"pg_ctl stdout: {result.stdout.strip()}")
             if result.stderr:
-                write_cms_debug_log(f"pg_ctl stderr: {result.stderr.strip()}")
             if result.returncode == 0:
-                write_cms_debug_log("Graceful shutdown request completed successfully.")
             else:
-                write_cms_debug_log("pg_ctl did not report success; CMS may still be running. No forced termination was attempted.")
         except Exception as exc:
-            write_cms_debug_log(f"Graceful shutdown attempt failed: {type(exc).__name__}: {exc}")
-            write_cms_debug_log(traceback.format_exc())
 
     def show(self):
         self.ui.show()
