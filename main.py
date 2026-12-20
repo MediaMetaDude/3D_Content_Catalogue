@@ -506,91 +506,55 @@ class ProductDialog(QDialog):
         return False
 
 
-class ProductDetailsDialog(QDialog):
-    """Readable, copy-friendly product information page."""
+class ProductDetailsDialog:
+    """Controller for the Designer-based, readable product information page."""
     def __init__(self, controller, product_id, parent=None):
-        super().__init__(parent)
         self.controller = controller
         self.product_id = int(product_id)
-        self.setWindowTitle("Product Details")
-        self.resize(1040, 900)
-        self.setMinimumSize(760, 680)
+        self.ui = load_ui("ProductDetailsDialog.ui", parent)
+        self.ui.setWindowTitle("Product Details")
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(18, 18, 18, 18)
-        root.setSpacing(12)
+        # Keep the rounded-image rendering behaviour while letting Qt Designer
+        # control the image label's position, size and surrounding layout.
+        old_image = self.ui.productPageImage
 
-        self.name_label = QLabel()
-        self.name_label.setWordWrap(True)
-        self.name_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.name_label.setObjectName("productPageName")
-        self.name_label.setStyleSheet("font-size: 20px; font-weight: 600;")
-        root.addWidget(self.name_label)
+        def find_layout_item(layout, target):
+            if layout is None:
+                return None
+            for index in range(layout.count()):
+                item = layout.itemAt(index)
+                if item.widget() is target:
+                    return layout, index
+                child_layout = item.layout()
+                if child_layout is not None:
+                    found = find_layout_item(child_layout, target)
+                    if found:
+                        return found
+            return None
 
-        self.subtitle_label = QLabel()
-        self.subtitle_label.setObjectName("productPageSubtitle")
-        self.subtitle_label.setWordWrap(True)
-        self.subtitle_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        root.addWidget(self.subtitle_label)
+        found = find_layout_item(self.ui.layout(), old_image)
+        if found:
+            layout, index = found
+            layout.removeWidget(old_image)
+            old_image.deleteLater()
+            self.image_label = AspectPixmapLabel("No thumbnail available", self.ui.productPageScrollContent)
+            self.image_label.setObjectName("productPageImage")
+            self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.image_label.setMinimumHeight(420)
+            self.image_label.setMaximumHeight(640)
+            self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            self.image_label.setWordWrap(True)
+            layout.insertWidget(index, self.image_label)
+        else:
+            self.image_label = old_image
 
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        content = QWidget()
-        body = QVBoxLayout(content)
-        body.setContentsMargins(4, 4, 4, 4)
-        body.setSpacing(12)
-
-        self.image_label = AspectPixmapLabel("No thumbnail available")
-        self.image_label.setObjectName("productPageImage")
-        self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_label.setMinimumHeight(420)
-        self.image_label.setMaximumHeight(640)
-        self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.image_label.setWordWrap(True)
-        body.addWidget(self.image_label)
-
-        self.metadata = QTextEdit()
-        self.metadata.setReadOnly(True)
-        self.metadata.setAcceptRichText(False)
-        self.metadata.setMinimumHeight(130)
-        # Allow long tags / metadata to take the space they need. The containing
-        # scroll area can scroll instead of clipping the bottom of the text.
-        self.metadata.setMaximumHeight(16777215)
-        self.metadata.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-        self.metadata.setPlaceholderText("Product information")
-        body.addWidget(self.metadata)
-
-        desc_heading = QLabel("Description / Notes")
-        desc_heading.setObjectName("productDetailsSectionHeading")
-        body.addWidget(desc_heading)
-        self.description = QTextEdit()
-        self.description.setReadOnly(True)
-        self.description.setAcceptRichText(False)
-        self.description.setMinimumHeight(100)
-        body.addWidget(self.description)
-
-        archives_heading = QLabel("Package Archives")
-        archives_heading.setObjectName("productDetailsSectionHeading")
-        body.addWidget(archives_heading)
-        self.archives = QTextEdit()
-        self.archives.setReadOnly(True)
-        self.archives.setAcceptRichText(False)
-        self.archives.setMinimumHeight(80)
-        body.addWidget(self.archives)
-
-        scroll.setWidget(content)
-        root.addWidget(scroll, 1)
-
-        buttons = QHBoxLayout()
-        self.copy_button = QPushButton("Copy All Details")
-        self.copy_button.clicked.connect(self.copy_all_details)
-        buttons.addWidget(self.copy_button)
-        buttons.addStretch(1)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(self.accept)
-        buttons.addWidget(close_button)
-        root.addLayout(buttons)
+        self.name_label = self.ui.productPageName
+        self.subtitle_label = self.ui.productPageSubtitle
+        self.metadata = self.ui.productPageMetadata
+        self.description = self.ui.productPageDescription
+        self.archives = self.ui.productPageArchives
+        self.ui.copyProductDetailsButton.clicked.connect(self.copy_all_details)
+        self.ui.closeProductPageButton.clicked.connect(self.ui.accept)
         self.refresh_details()
 
     def refresh_details(self):
@@ -602,18 +566,24 @@ class ProductDetailsDialog(QDialog):
         name = str(product["name"] or "Unnamed product")
         store = self.controller.display_store_name(product["store"]) or "Unknown store"
         creator = str(product["creator"] or "").strip()
-        self.setWindowTitle(name + " — Product Details")
+        self.ui.setWindowTitle(name + " — Product Details")
         self.name_label.setText(name)
         self.subtitle_label.setText(store + (f"  ·  {creator}" if creator else ""))
 
         image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
-            self.image_label.set_source_pixmap(QPixmap())
+            if hasattr(self.image_label, "set_source_pixmap"):
+                self.image_label.set_source_pixmap(QPixmap())
+            else:
+                self.image_label.setPixmap(QPixmap())
             self.image_label.setText("No thumbnail available")
         else:
             self.image_label.setText("")
-            self.image_label.set_source_pixmap(pixmap)
+            if hasattr(self.image_label, "set_source_pixmap"):
+                self.image_label.set_source_pixmap(pixmap)
+            else:
+                self.image_label.setPixmap(pixmap)
 
         fields = [
             ("Creator", creator),
@@ -627,12 +597,12 @@ class ProductDetailsDialog(QDialog):
             f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
         ))
         self.description.setPlainText(str(product["description"] or "—"))
-        archives = self.controller.db.rows(
+        archive_rows = self.controller.db.rows(
             "SELECT path FROM archives WHERE product_id=? ORDER BY path", (self.product_id,)
         )
         self.archives.setPlainText(
-            "\n".join(str(row["path"]) for row in archives)
-            if archives else "No package archives recorded."
+            "\n".join(str(row["path"]) for row in archive_rows)
+            if archive_rows else "No package archives recorded."
         )
 
     def copy_all_details(self):
@@ -645,6 +615,10 @@ class ProductDetailsDialog(QDialog):
             "Package Archives:\n" + self.archives.toPlainText(),
         ]
         QApplication.clipboard().setText("\n\n".join(part for part in parts if part))
+
+    def exec(self):
+        return self.ui.exec()
+
 
 class MainWindow:
     HEADERS = ["ID", "Product", "Creator", "Store", "Product ID", "Type", "Tags", "Archives"]
