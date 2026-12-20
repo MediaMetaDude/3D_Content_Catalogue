@@ -26,16 +26,16 @@ QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus {
 }
 QComboBox { padding: 5px 8px; min-height: 22px; }
 QSpinBox, QDoubleSpinBox {
-    padding-right: 22px;
+    padding-right: 42px;
 }
 QSpinBox::up-button, QDoubleSpinBox::up-button {
     subcontrol-origin: border;
-    subcontrol-position: top right;
+    subcontrol-position: right center;
     width: 18px;
-    height: 50%;
+    height: 100%;
     background: #e5eeeb;
     border: none;
-    border-top-right-radius: 5px;
+    border-radius: 0;
 }
 QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover {
     background: #d2e2dd;
@@ -45,12 +45,13 @@ QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed {
 }
 QSpinBox::down-button, QDoubleSpinBox::down-button {
     subcontrol-origin: border;
-    subcontrol-position: bottom right;
+    subcontrol-position: right center;
+    right: 18px;
     width: 18px;
-    height: 50%;
+    height: 100%;
     background: #e5eeeb;
     border: none;
-    border-bottom-right-radius: 5px;
+    border-radius: 0;
 }
 QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {
     background: #d2e2dd;
