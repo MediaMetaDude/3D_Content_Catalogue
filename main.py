@@ -1582,7 +1582,6 @@ class MainWindow:
                 return conn
             except Exception as exc:
                 last_error = exc
-                if attempt == 1 or attempt % 4 == 0:
                 time.sleep(0.5)
 
         raise RuntimeError(
