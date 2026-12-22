@@ -989,10 +989,17 @@ class ProductDetailsDialog:
 
     @staticmethod
     def _slugify_candidate(value):
-        """Create a best-effort URL slug; never treat it as verified."""
+        """Create a best-effort URL slug for stores that omit apostrophes."""
         value = str(value or "").casefold().strip()
         value = value.replace("&", " ")
         value = value.replace("'", "")
+        value = re.sub(r"[^a-z0-9]+", "-", value)
+        return value.strip("-")
+
+    @staticmethod
+    def _slugify_renderotica(value):
+        """Renderotica slugs tested so far turn punctuation, including apostrophes, into hyphens."""
+        value = str(value or "").casefold().strip()
         value = re.sub(r"[^a-z0-9]+", "-", value)
         return value.strip("-")
 
@@ -1020,8 +1027,13 @@ class ProductDetailsDialog:
             if creator and name:
                 url = f"https://www.renderhub.com/{self._slugify_candidate(creator)}/{self._slugify_candidate(name)}"
         elif store in {"renderotica", "renderotica.com"}:
-            # SKU-only links returned 404. Do not invent a slug; paste a verified full URL.
-            url = ""
+            # Tested against multiple live product pages: SKU + title-derived slug.
+            # Keep this as a candidate; the user must still verify the destination.
+            if token.isdigit() and name:
+                url = (
+                    "https://www.renderotica.com/store/sku/"
+                    f"{token}_{self._slugify_renderotica(name)}"
+                )
         if not url:
             self.ui.storeUrlStatusLabel.setText(
                 "No safe candidate generated — enter a verified URL if known."
