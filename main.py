@@ -497,7 +497,8 @@ class Database:
                 raise RuntimeError("MariaDB needs PyMySQL. Install it with: pip install PyMySQL") from exc
             self.conn = pymysql.connect(
                 host=self.settings.get("maria_host", "localhost"),
-                port=int(self.settings.get("maria_port", 3306)),                user=self.settings.get("maria_user", ""),
+                port=int(self.settings.get("maria_port", 3306)),
+                user=self.settings.get("maria_user", ""),
                 password=self.settings.get("maria_password", ""),
                 database=self.settings.get("maria_database", "3d_content_catalogue"),
                 charset="utf8mb4", cursorclass=pymysql.cursors.DictCursor,
@@ -1999,7 +2000,8 @@ class MainWindow:
             opts_text = opts_file.read_text(encoding="utf-8", errors="replace")
             # PostgreSQL's Windows postmaster.opts may leave the executable path
             # unquoted even when it contains spaces, while quoting the remaining args.
-            # shlex.split() then incorrectly turns "C:/Program Files/..." into            # separate tokens. Extract the executable through its .exe suffix first,
+            # shlex.split() then incorrectly turns "C:/Program Files/..." into
+            # separate tokens. Extract the executable through its .exe suffix first,
             # then parse the remaining arguments normally.
             executable_match = re.match(r'^\s*(.+?\.exe)(?=\s|$)', opts_text, flags=re.IGNORECASE)
             if executable_match:
@@ -2498,7 +2500,8 @@ class MainWindow:
                     if "/runtime/support/" in f"/{path_segments}/" or path_segments.startswith("runtime/support/"):
                         image_updates[column] = ""
                 if image_updates:
-                    assignments = ", ".join(f"{column}=?" for column in image_updates)                    self.db.execute(
+                    assignments = ", ".join(f"{column}=?" for column in image_updates)
+                    self.db.execute(
                         f"UPDATE products SET {assignments} WHERE id=?",
                         tuple(image_updates.values()) + (image_row["id"],)
                     )
@@ -2997,7 +3000,8 @@ class MainWindow:
             folder = archive_path.parent
             folder_key = str(folder).casefold()
             if folder_key not in folder_images:
-                by_stem = {}                try:
+                by_stem = {}
+                try:
                     for candidate in folder.iterdir():
                         if candidate.is_file() and candidate.suffix.casefold() in image_exts:
                             by_stem.setdefault(self.filename_key(candidate.stem), []).append(candidate)
@@ -3496,7 +3500,8 @@ class MainWindow:
             catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
 
     def rounded_thumbnail(self, path, size=120, radius=12):
-        """Return a cached thumbnail synchronously for small detail-image uses."""        image = ThumbnailBatchWorker.load_thumbnail(path, size, radius)
+        """Return a cached thumbnail synchronously for small detail-image uses."""
+        image = ThumbnailBatchWorker.load_thumbnail(path, size, radius)
         return QPixmap.fromImage(image) if not image.isNull() else QPixmap()
 
     def display_results(self, key, rows):
