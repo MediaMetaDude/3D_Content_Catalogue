@@ -704,6 +704,14 @@ class ProductDialog(QDialog):
         self.ui.addArchiveButton.clicked.connect(self.add_archives)
         self.ui.storeProductIdEdit.textChanged.connect(self.auto_fill_store_fields)
         self.ui.storePrefixEdit.setMaxLength(64)
+        self.ui.editStoreUrlLayout = self.ui.editStoreUrlEdit.parentWidget().layout()
+        self.ui.editStoreUrlLayout.parentWidget().setVisible(bool(product_id))
+        url_menu = QMenu(self.ui.editStoreUrlActionsButton)
+        url_menu.setMinimumWidth(190)
+        url_menu.addAction("Check / Make URL", self.build_store_url)
+        url_menu.addAction("Test URL", self.open_store_url)
+        url_menu.addAction("Save URL", self.save_store_url)
+        self.ui.editStoreUrlActionsButton.setMenu(url_menu)
         self.ui.removeArchiveButton.clicked.connect(self.remove_archive)
         self.ui.cancelButton.clicked.connect(self.ui.reject)
         self.ui.saveProductButton.clicked.connect(self.save)
@@ -733,6 +741,8 @@ class ProductDialog(QDialog):
                     value = owner.display_store_name(value)
             widget.setText(str(value))
         self.ui.descriptionEdit.setPlainText(str(get("description")))
+        self.ui.editStoreUrlEdit.setText(str(get("store_url")))
+        self.ui.editStoreUrlStatusLabel.setText(str(get("store_url_status") or ("Saved URL" if get("store_url") else "No URL saved")))
         self.archives = [str(r["path"]) for r in self.db.rows("SELECT path FROM archives WHERE product_id=?", (self.product_id,))]
         self.refresh_archives()
 
@@ -782,6 +792,65 @@ class ProductDialog(QDialog):
     def refresh_archives(self):
         self.ui.archiveList.clear()
         self.ui.archiveList.addItems(self.archives)
+
+    @staticmethod
+    def _slugify_store_candidate(value, remove_apostrophes=True):
+        value = str(value or "").casefold().strip()
+        value = value.replace("&", " ")
+        if remove_apostrophes:
+            value = value.replace("'", "")
+        value = re.sub(r"[^a-z0-9]+", "-", value)
+        return value.strip("-")
+
+    def build_store_url(self):
+        if not self.product_id:
+            return
+        store = self.ui.storeEdit.text().casefold().strip()
+        name = self.ui.productNameEdit.text().strip()
+        creator = self.ui.creatorEdit.text().strip()
+        token = self.ui.storeProductIdEdit.text().strip()
+        url = ""
+        if store in {"daz", "daz 3d", "daz3d"} and token.isdigit():
+            sku = int(token)
+            start = (sku // 1000) * 1000
+            url = f"https://docs.daz3d.com/doku.php/public/read_me/index/{start:05d}_{start + 999:05d}/{sku}/start"
+        elif store in {"renderosity", "renderosity.com"} and token.isdigit():
+            url = f"https://www.renderosity.com/mod/bcs/?ViewProduct={token}"
+        elif store in {"renderhub", "renderhub.com"} and creator and name:
+            url = f"https://www.renderhub.com/{self._slugify_store_candidate(creator)}/{self._slugify_store_candidate(name)}"
+        elif store in {"renderotica", "renderotica.com"} and token.isdigit() and name:
+            slug = self._slugify_store_candidate(name, remove_apostrophes=False)
+            url = f"https://www.renderotica.com/store/sku/{token}_{slug}"
+        if not url:
+            self.ui.editStoreUrlStatusLabel.setText("No safe candidate generated — enter a verified URL if known.")
+            return
+        self.ui.editStoreUrlEdit.setText(url)
+        self.ui.editStoreUrlStatusLabel.setText("Candidate only — verify the page before saving as verified.")
+
+    def open_store_url(self):
+        url = self.ui.editStoreUrlEdit.text().strip()
+        if not url:
+            QMessageBox.information(self.ui, "No store URL", "Build a candidate or enter a product URL first.")
+            return
+        if not re.match(r"^https?://", url, flags=re.IGNORECASE):
+            QMessageBox.warning(self.ui, "Invalid URL", "The URL must start with http:// or https://.")
+            return
+        QDesktopServices.openUrl(QUrl(url))
+
+    def save_store_url(self):
+        if not self.product_id:
+            return
+        url = self.ui.editStoreUrlEdit.text().strip()
+        if url and not re.match(r"^https?://", url, flags=re.IGNORECASE):
+            QMessageBox.warning(self.ui, "Invalid URL", "Enter a complete URL starting with http:// or https://.")
+            return
+        status = "Manually saved — not verified" if url else ""
+        self.db.execute(
+            "UPDATE products SET store_url=?, store_url_status=? WHERE id=?",
+            (url or None, status or None, self.product_id),
+        )
+        self.ui.editStoreUrlStatusLabel.setText(status or "URL cleared")
+        QMessageBox.information(self.ui, "Store URL saved", "The URL was saved to this catalogue product.")
 
     def save(self):
         name = self.ui.productNameEdit.text().strip()
@@ -879,16 +948,9 @@ class ProductDetailsDialog:
         self.tags = self.ui.productPageTags
         self.description = self.ui.productPageDescription
         self.archives = self.ui.productPageArchives
+        self.ui.storeUrlEdit.setReadOnly(True)
         self.ui.copyProductDetailsButton.clicked.connect(self.copy_all_details)
         self.ui.closeProductPageButton.clicked.connect(self.ui.accept)
-        url_menu = QMenu(self.ui.storeUrlActionsButton)
-        build_url_action = url_menu.addAction("Check / Make URL")
-        test_url_action = url_menu.addAction("Test URL")
-        save_url_action = url_menu.addAction("Save URL")
-        build_url_action.triggered.connect(self.build_store_url)
-        test_url_action.triggered.connect(self.open_store_url)
-        save_url_action.triggered.connect(self.save_store_url)
-        self.ui.storeUrlActionsButton.setMenu(url_menu)
         self.refresh_details()
 
     def update_installation_status(self):
@@ -991,86 +1053,6 @@ class ProductDetailsDialog:
             if archive_rows else "No package archives recorded."
         )
 
-
-    @staticmethod
-    def _slugify_candidate(value):
-        """Create a best-effort URL slug for stores that omit apostrophes."""
-        value = str(value or "").casefold().strip()
-        value = value.replace("&", " ")
-        value = value.replace("'", "")
-        value = re.sub(r"[^a-z0-9]+", "-", value)
-        return value.strip("-")
-
-    @staticmethod
-    def _slugify_renderotica(value):
-        """Renderotica slugs tested so far turn punctuation, including apostrophes, into hyphens."""
-        value = str(value or "").casefold().strip()
-        value = re.sub(r"[^a-z0-9]+", "-", value)
-        return value.strip("-")
-
-    def build_store_url(self):
-        """Build a candidate URL for supported stores; candidates need user verification."""
-        rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
-        if not rows:
-            return
-        product = rows[0]
-        store = str(self.controller.display_store_name(product["store"]) or "").casefold().strip()
-        name = str(product["name"] or "").strip()
-        creator = str(product["creator"] or "").strip()
-        token = str(product["store_product_id"] or "").strip()
-        url = ""
-        if store in {"daz", "daz 3d", "daz3d"}:
-            if token.isdigit():
-                sku = int(token)
-                range_start = (sku // 1000) * 1000
-                range_path = f"{range_start:05d}_{range_start + 999:05d}"
-                url = f"https://docs.daz3d.com/doku.php/public/read_me/index/{range_path}/{sku}/start"
-        elif store in {"renderosity", "renderosity.com"}:
-            if token.isdigit():
-                url = f"https://www.renderosity.com/mod/bcs/?ViewProduct={token}"
-        elif store in {"renderhub", "renderhub.com"}:
-            if creator and name:
-                url = f"https://www.renderhub.com/{self._slugify_candidate(creator)}/{self._slugify_candidate(name)}"
-        elif store in {"renderotica", "renderotica.com"}:
-            # Tested against multiple live product pages: SKU + title-derived slug.
-            # Keep this as a candidate; the user must still verify the destination.
-            if token.isdigit() and name:
-                url = (
-                    "https://www.renderotica.com/store/sku/"
-                    f"{token}_{self._slugify_renderotica(name)}"
-                )
-        if not url:
-            self.ui.storeUrlStatusLabel.setText(
-                "No safe candidate generated — enter a verified URL if known."
-            )
-            return
-        self.ui.storeUrlEdit.setText(url)
-        self.ui.storeUrlStatusLabel.setText(
-            "Candidate only — verify the page before saving as verified."
-        )
-
-    def save_store_url(self):
-        url = self.ui.storeUrlEdit.text().strip()
-        if url and not re.match(r"^https?://", url, flags=re.IGNORECASE):
-            QMessageBox.warning(self.ui, "Invalid URL", "Enter a complete URL starting with http:// or https://.")
-            return
-        status = "Manually saved — not verified" if url else ""
-        self.controller.db.execute(
-            "UPDATE products SET store_url=?, store_url_status=? WHERE id=?",
-            (url or None, status or None, self.product_id),
-        )
-        self.ui.storeUrlStatusLabel.setText(status or "URL cleared")
-        QMessageBox.information(self.ui, "Store URL saved", "The URL was saved to this catalogue product.")
-
-    def open_store_url(self):
-        url = self.ui.storeUrlEdit.text().strip()
-        if not url:
-            QMessageBox.information(self.ui, "No store URL", "Build a candidate or enter a product URL first.")
-            return
-        if not re.match(r"^https?://", url, flags=re.IGNORECASE):
-            QMessageBox.warning(self.ui, "Invalid URL", "The URL must start with http:// or https://.")
-            return
-        QDesktopServices.openUrl(QUrl(url))
 
     def copy_all_details(self):
         parts = [
