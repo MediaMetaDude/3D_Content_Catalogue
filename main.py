@@ -1502,7 +1502,8 @@ class MainWindow:
                 "version": 1,
                 "tables": tables,
                 "exported_at": datetime.now().astimezone().isoformat()
-            }            Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+            }
+            Path(path).write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
             QMessageBox.information(
                 self.ui, "Export Catalogue",
                 "Catalogue backup exported successfully.\n\n"
