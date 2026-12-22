@@ -1002,7 +1002,8 @@ class ProductDetailsDialog:
         return value.strip("-")
 
     @staticmethod
-    def _slugify_renderotica(value):        """Renderotica slugs tested so far turn punctuation, including apostrophes, into hyphens."""
+    def _slugify_renderotica(value):
+        """Renderotica slugs tested so far turn punctuation, including apostrophes, into hyphens."""
         value = str(value or "").casefold().strip()
         value = re.sub(r"[^a-z0-9]+", "-", value)
         return value.strip("-")
