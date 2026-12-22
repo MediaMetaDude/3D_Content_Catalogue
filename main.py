@@ -13,8 +13,8 @@ from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PySide6.QtCore import QFile, Qt, QSize, QTimer, QObject, QRunnable, QThreadPool, Signal, Slot
-from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath
+from PySide6.QtCore import QFile, Qt, QSize, QTimer, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl
+from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
@@ -585,7 +585,7 @@ class Database:
         migrations = [
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
-            ("detail_image_path", "TEXT")
+            ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
         ]
         for column, kind in migrations:
             try:
@@ -873,6 +873,9 @@ class ProductDetailsDialog:
         self.archives = self.ui.productPageArchives
         self.ui.copyProductDetailsButton.clicked.connect(self.copy_all_details)
         self.ui.closeProductPageButton.clicked.connect(self.ui.accept)
+        self.ui.buildStoreUrlButton.clicked.connect(self.build_store_url)
+        self.ui.saveStoreUrlButton.clicked.connect(self.save_store_url)
+        self.ui.openStoreUrlButton.clicked.connect(self.open_store_url)
         self.refresh_details()
 
     def update_installation_status(self):
@@ -898,6 +901,10 @@ class ProductDetailsDialog:
         self.ui.setWindowTitle(name + " — Product Details")
         self.name_label.setText(name)
         self.subtitle_label.setText(store + (f"  ·  {creator}" if creator else ""))
+        saved_url = str(product["store_url"] or "").strip()
+        self.ui.storeUrlEdit.setText(saved_url)
+        status = str(product["store_url_status"] or "").strip()
+        self.ui.storeUrlStatusLabel.setText(status or ("Saved URL" if saved_url else "No URL saved"))
 
         image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
@@ -970,6 +977,72 @@ class ProductDetailsDialog:
             "\n".join(str(row["path"]) for row in archive_rows)
             if archive_rows else "No package archives recorded."
         )
+
+
+    @staticmethod
+    def _slugify_candidate(value):
+        """Create a best-effort URL slug; never treat it as verified."""
+        value = str(value or "").casefold().strip()
+        value = value.replace("&", " ")
+        value = value.replace("'", "")
+        value = re.sub(r"[^a-z0-9]+", "-", value)
+        return value.strip("-")
+
+    def build_store_url(self):
+        """Build a candidate URL for supported stores; candidates need user verification."""
+        rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
+        if not rows:
+            return
+        product = rows[0]
+        store = str(self.controller.display_store_name(product["store"]) or "").casefold().strip()
+        name = str(product["name"] or "").strip()
+        creator = str(product["creator"] or "").strip()
+        token = str(product["store_product_id"] or "").strip()
+        url = ""
+        if store in {"daz", "daz 3d", "daz3d"}:
+            if token.isdigit():
+                url = f"https://docs.daz3d.com/doku.php/public/read_me/index/{token}/start"
+        elif store in {"renderosity", "renderosity.com"}:
+            if token.isdigit():
+                url = f"https://www.renderosity.com/mod/bcs/?ViewProduct={token}"
+        elif store in {"renderhub", "renderhub.com"}:
+            if creator and name:
+                url = f"https://www.renderhub.com/{self._slugify_candidate(creator)}/{self._slugify_candidate(name)}"
+        elif store in {"renderotica", "renderotica.com"}:
+            # SKU-only links returned 404. Do not invent a slug; paste a verified full URL.
+            url = ""
+        if not url:
+            self.ui.storeUrlStatusLabel.setText(
+                "No safe candidate generated — enter a verified URL if known."
+            )
+            return
+        self.ui.storeUrlEdit.setText(url)
+        self.ui.storeUrlStatusLabel.setText(
+            "Candidate only — verify the page before saving as verified."
+        )
+
+    def save_store_url(self):
+        url = self.ui.storeUrlEdit.text().strip()
+        if url and not re.match(r"^https?://", url, flags=re.IGNORECASE):
+            QMessageBox.warning(self.ui, "Invalid URL", "Enter a complete URL starting with http:// or https://.")
+            return
+        status = "Manually saved — not verified" if url else ""
+        self.controller.db.execute(
+            "UPDATE products SET store_url=?, store_url_status=? WHERE id=?",
+            (url or None, status or None, self.product_id),
+        )
+        self.ui.storeUrlStatusLabel.setText(status or "URL cleared")
+        QMessageBox.information(self.ui, "Store URL saved", "The URL was saved to this catalogue product.")
+
+    def open_store_url(self):
+        url = self.ui.storeUrlEdit.text().strip()
+        if not url:
+            QMessageBox.information(self.ui, "No store URL", "Build a candidate or enter a product URL first.")
+            return
+        if not re.match(r"^https?://", url, flags=re.IGNORECASE):
+            QMessageBox.warning(self.ui, "Invalid URL", "The URL must start with http:// or https://.")
+            return
+        QDesktopServices.openUrl(QUrl(url))
 
     def copy_all_details(self):
         parts = [
