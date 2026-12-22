@@ -587,15 +587,23 @@ class Database:
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
             ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
         ]
+        # Inspect the schema once, then add only genuinely missing columns.
+        # The previous approach attempted every ALTER TABLE on every launch;
+        # those repeated failed DDL operations can slow startup, especially on MariaDB.
+        if self.settings.get("backend", "SQLite") == "MariaDB":
+            existing_columns = {
+                row["Field"] for row in self.rows("SHOW COLUMNS FROM products")
+            }
+        else:
+            existing_columns = {
+                row["name"] for row in self.rows("PRAGMA table_info(products)")
+            }
+
         for column, kind in migrations:
-            try:
-                if self.settings.get("backend", "SQLite") == "MariaDB":
-                    self.execute(f"ALTER TABLE products ADD COLUMN {column} {kind}")
-                else:
-                    self.execute(f"ALTER TABLE products ADD COLUMN {column} {kind}")
-            except Exception:
-                # Column already exists.
-                pass
+            if column in existing_columns:
+                continue
+            self.execute(f"ALTER TABLE products ADD COLUMN {column} {kind}")
+            existing_columns.add(column)
 
     def rows(self, sql, params=()):
         cur = self.execute(sql, params)
