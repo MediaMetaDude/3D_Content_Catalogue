@@ -13,8 +13,8 @@ from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PySide6.QtCore import QFile, Qt, QSize, QTimer, QObject, QRunnable, QThreadPool, Signal, Slot
-from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath
+from PySide6.QtCore import QFile, Qt, QSize, QTimer, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl
+from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
@@ -585,17 +585,25 @@ class Database:
         migrations = [
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
-            ("detail_image_path", "TEXT")
+            ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
         ]
+        # Inspect the schema once, then add only genuinely missing columns.
+        # The previous approach attempted every ALTER TABLE on every launch;
+        # those repeated failed DDL operations can slow startup, especially on MariaDB.
+        if self.settings.get("backend", "SQLite") == "MariaDB":
+            existing_columns = {
+                row["Field"] for row in self.rows("SHOW COLUMNS FROM products")
+            }
+        else:
+            existing_columns = {
+                row["name"] for row in self.rows("PRAGMA table_info(products)")
+            }
+
         for column, kind in migrations:
-            try:
-                if self.settings.get("backend", "SQLite") == "MariaDB":
-                    self.execute(f"ALTER TABLE products ADD COLUMN {column} {kind}")
-                else:
-                    self.execute(f"ALTER TABLE products ADD COLUMN {column} {kind}")
-            except Exception:
-                # Column already exists.
-                pass
+            if column in existing_columns:
+                continue
+            self.execute(f"ALTER TABLE products ADD COLUMN {column} {kind}")
+            existing_columns.add(column)
 
     def rows(self, sql, params=()):
         cur = self.execute(sql, params)
@@ -696,6 +704,19 @@ class ProductDialog(QDialog):
         self.ui.addArchiveButton.clicked.connect(self.add_archives)
         self.ui.storeProductIdEdit.textChanged.connect(self.auto_fill_store_fields)
         self.ui.storePrefixEdit.setMaxLength(64)
+        for url_widget in (
+            self.ui.editStoreUrlHeading,
+            self.ui.editStoreUrlEdit,
+            self.ui.editStoreUrlActionsButton,
+            self.ui.editStoreUrlStatusLabel,
+        ):
+            url_widget.setVisible(bool(product_id))
+        url_menu = QMenu(self.ui.editStoreUrlActionsButton)
+        url_menu.setMinimumWidth(190)
+        url_menu.addAction("Check / Make URL", self.build_store_url)
+        url_menu.addAction("Test URL", self.open_store_url)
+        url_menu.addAction("Save URL", self.save_store_url)
+        self.ui.editStoreUrlActionsButton.setMenu(url_menu)
         self.ui.removeArchiveButton.clicked.connect(self.remove_archive)
         self.ui.cancelButton.clicked.connect(self.ui.reject)
         self.ui.saveProductButton.clicked.connect(self.save)
@@ -725,6 +746,8 @@ class ProductDialog(QDialog):
                     value = owner.display_store_name(value)
             widget.setText(str(value))
         self.ui.descriptionEdit.setPlainText(str(get("description")))
+        self.ui.editStoreUrlEdit.setText(str(get("store_url")))
+        self.ui.editStoreUrlStatusLabel.setText(str(get("store_url_status") or ("Saved URL" if get("store_url") else "No URL saved")))
         self.archives = [str(r["path"]) for r in self.db.rows("SELECT path FROM archives WHERE product_id=?", (self.product_id,))]
         self.refresh_archives()
 
@@ -774,6 +797,65 @@ class ProductDialog(QDialog):
     def refresh_archives(self):
         self.ui.archiveList.clear()
         self.ui.archiveList.addItems(self.archives)
+
+    @staticmethod
+    def _slugify_store_candidate(value, remove_apostrophes=True):
+        value = str(value or "").casefold().strip()
+        value = value.replace("&", " ")
+        if remove_apostrophes:
+            value = value.replace("'", "")
+        value = re.sub(r"[^a-z0-9]+", "-", value)
+        return value.strip("-")
+
+    def build_store_url(self):
+        if not self.product_id:
+            return
+        store = self.ui.storeEdit.text().casefold().strip()
+        name = self.ui.productNameEdit.text().strip()
+        creator = self.ui.creatorEdit.text().strip()
+        token = self.ui.storeProductIdEdit.text().strip()
+        url = ""
+        if store in {"daz", "daz 3d", "daz3d"} and token.isdigit():
+            sku = int(token)
+            start = (sku // 1000) * 1000
+            url = f"https://docs.daz3d.com/doku.php/public/read_me/index/{start:05d}_{start + 999:05d}/{sku}/start"
+        elif store in {"renderosity", "renderosity.com"} and token.isdigit():
+            url = f"https://www.renderosity.com/mod/bcs/?ViewProduct={token}"
+        elif store in {"renderhub", "renderhub.com"} and creator and name:
+            url = f"https://www.renderhub.com/{self._slugify_store_candidate(creator)}/{self._slugify_store_candidate(name)}"
+        elif store in {"renderotica", "renderotica.com"} and token.isdigit() and name:
+            slug = self._slugify_store_candidate(name, remove_apostrophes=False)
+            url = f"https://www.renderotica.com/store/sku/{token}_{slug}"
+        if not url:
+            self.ui.editStoreUrlStatusLabel.setText("No safe candidate generated — enter a verified URL if known.")
+            return
+        self.ui.editStoreUrlEdit.setText(url)
+        self.ui.editStoreUrlStatusLabel.setText("Candidate only — verify the page before saving as verified.")
+
+    def open_store_url(self):
+        url = self.ui.editStoreUrlEdit.text().strip()
+        if not url:
+            QMessageBox.information(self.ui, "No store URL", "Build a candidate or enter a product URL first.")
+            return
+        if not re.match(r"^https?://", url, flags=re.IGNORECASE):
+            QMessageBox.warning(self.ui, "Invalid URL", "The URL must start with http:// or https://.")
+            return
+        QDesktopServices.openUrl(QUrl(url))
+
+    def save_store_url(self):
+        if not self.product_id:
+            return
+        url = self.ui.editStoreUrlEdit.text().strip()
+        if url and not re.match(r"^https?://", url, flags=re.IGNORECASE):
+            QMessageBox.warning(self.ui, "Invalid URL", "Enter a complete URL starting with http:// or https://.")
+            return
+        status = "Manually saved — not verified" if url else ""
+        self.db.execute(
+            "UPDATE products SET store_url=?, store_url_status=? WHERE id=?",
+            (url or None, status or None, self.product_id),
+        )
+        self.ui.editStoreUrlStatusLabel.setText(status or "URL cleared")
+        QMessageBox.information(self.ui, "Store URL saved", "The URL was saved to this catalogue product.")
 
     def save(self):
         name = self.ui.productNameEdit.text().strip()
@@ -871,6 +953,7 @@ class ProductDetailsDialog:
         self.tags = self.ui.productPageTags
         self.description = self.ui.productPageDescription
         self.archives = self.ui.productPageArchives
+        self.ui.storeUrlEdit.setReadOnly(True)
         self.ui.copyProductDetailsButton.clicked.connect(self.copy_all_details)
         self.ui.closeProductPageButton.clicked.connect(self.ui.accept)
         self.refresh_details()
@@ -898,6 +981,10 @@ class ProductDetailsDialog:
         self.ui.setWindowTitle(name + " — Product Details")
         self.name_label.setText(name)
         self.subtitle_label.setText(store + (f"  ·  {creator}" if creator else ""))
+        saved_url = str(product["store_url"] or "").strip()
+        self.ui.storeUrlEdit.setText(saved_url)
+        status = str(product["store_url_status"] or "").strip()
+        self.ui.storeUrlStatusLabel.setText(status or ("Saved URL" if saved_url else "No URL saved"))
 
         image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
@@ -970,6 +1057,7 @@ class ProductDetailsDialog:
             "\n".join(str(row["path"]) for row in archive_rows)
             if archive_rows else "No package archives recorded."
         )
+
 
     def copy_all_details(self):
         parts = [

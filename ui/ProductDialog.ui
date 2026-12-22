@@ -164,6 +164,18 @@
     </layout>
    </item>
    <item>
+    <layout class="QVBoxLayout" name="editStoreUrlLayout">
+     <property name="spacing"><number>5</number></property>
+     <item><widget class="QLabel" name="editStoreUrlHeading"><property name="text"><string>External Store / ReadMe URL</string></property></widget></item>
+     <item><widget class="QLineEdit" name="editStoreUrlEdit"><property name="placeholderText"><string>Paste a product URL or build a candidate below</string></property></widget></item>
+     <item><layout class="QHBoxLayout" name="editStoreUrlButtonsLayout">
+      <item><widget class="QPushButton" name="editStoreUrlActionsButton"><property name="sizePolicy"><sizepolicy hsizetype="Fixed" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="text"><string>URL Actions ▾</string></property><property name="toolTip"><string>Generate, test, or save this product URL</string></property></widget></item>
+      <item><spacer name="editStoreUrlActionsSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+     </layout></item>
+     <item><widget class="QLabel" name="editStoreUrlStatusLabel"><property name="text"><string>No URL saved</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+    </layout>
+   </item>
+   <item>
     <widget class="QLabel" name="archivesHeading">
      <property name="styleSheet">
       <string>font-size: 15px; font-weight: 600;</string>

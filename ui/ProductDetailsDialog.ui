@@ -65,6 +65,14 @@
     </widget>
    </item>
    <item>
+    <layout class="QVBoxLayout" name="productStoreLinkLayout">
+     <property name="spacing"><number>5</number></property>
+     <item><widget class="QLabel" name="storeUrlHeading"><property name="text"><string>External Store / ReadMe URL</string></property></widget></item>
+     <item><widget class="QLineEdit" name="storeUrlEdit"><property name="placeholderText"><string>Paste a product URL or build a candidate below</string></property></widget></item>
+     <item><widget class="QLabel" name="storeUrlStatusLabel"><property name="text"><string>No URL saved</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+    </layout>
+   </item>
+   <item>
     <widget class="QScrollArea" name="productPageScrollArea">
     <property name="frameShape">
      <enum>QFrame::Shape::NoFrame</enum>
