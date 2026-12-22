@@ -14,14 +14,14 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from PySide6.QtCore import QFile, Qt, QSize, QTimer, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl
-from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices
+from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices, QIntValidator
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
     QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QProgressBar,
-    QSplitter, QScrollArea, QFrame, QSizePolicy,
+    QSplitter, QScrollArea, QFrame, QSizePolicy, QToolButton,
 )
 
 
@@ -1856,7 +1856,7 @@ class MainWindow:
 
     def add_cms_import_tab(self):
         """Read-only importer from the DAZ CMS into the separate catalogue database."""
-        from PySide6.QtWidgets import QFormLayout, QGroupBox, QPlainTextEdit, QSpinBox
+        from PySide6.QtWidgets import QFormLayout, QGroupBox, QPlainTextEdit
         self.cmsTab = QWidget()
         self.cmsTab.setObjectName("cmsImportTab")
         self.ui.mainTabs.addTab(self.cmsTab, "DAZ CMS Import")
@@ -1870,13 +1870,42 @@ class MainWindow:
         group = QGroupBox("DAZ CMS connection")
         form = QFormLayout(group)
         self.cmsHostEdit = QLineEdit(str(self.settings.get("cms_host", "localhost")))
-        self.cmsPortSpin = QSpinBox(); self.cmsPortSpin.setRange(1, 65535); self.cmsPortSpin.setValue(int(self.settings.get("cms_port", 17237)))
+        try:
+            cms_port = max(1, min(65535, int(self.settings.get("cms_port", 17237))))
+        except (TypeError, ValueError):
+            cms_port = 17237
+        self.cmsPortControl = QWidget()
+        cms_port_layout = QHBoxLayout(self.cmsPortControl)
+        cms_port_layout.setContentsMargins(0, 0, 0, 0)
+        cms_port_layout.setSpacing(4)
+        self.cmsPortEdit = QLineEdit(str(cms_port))
+        self.cmsPortEdit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.cmsPortEdit.setMaxLength(5)
+        self.cmsPortEdit.setValidator(QIntValidator(1, 65535, self.cmsPortEdit))
+        self.cmsPortEdit.setToolTip("Enter a port number from 1 to 65535")
+        self.cmsPortDecreaseButton = QToolButton()
+        self.cmsPortDecreaseButton.setText("−")
+        self.cmsPortDecreaseButton.setToolTip("Decrease port number")
+        self.cmsPortDecreaseButton.setAccessibleName("Decrease port")
+        self.cmsPortDecreaseButton.setMinimumSize(30, 28)
+        self.cmsPortDecreaseButton.setMaximumWidth(30)
+        self.cmsPortIncreaseButton = QToolButton()
+        self.cmsPortIncreaseButton.setText("+")
+        self.cmsPortIncreaseButton.setToolTip("Increase port number")
+        self.cmsPortIncreaseButton.setAccessibleName("Increase port")
+        self.cmsPortIncreaseButton.setMinimumSize(30, 28)
+        self.cmsPortIncreaseButton.setMaximumWidth(30)
+        cms_port_layout.addWidget(self.cmsPortEdit, 1)
+        cms_port_layout.addWidget(self.cmsPortDecreaseButton)
+        cms_port_layout.addWidget(self.cmsPortIncreaseButton)
+        self.cmsPortDecreaseButton.clicked.connect(lambda: self.adjust_cms_port(-1))
+        self.cmsPortIncreaseButton.clicked.connect(lambda: self.adjust_cms_port(1))
         self.cmsDatabaseEdit = QLineEdit(str(self.settings.get("cms_database", "Content")))
         self.cmsSchemaEdit = QLineEdit(str(self.settings.get("cms_schema", "dzcontent")))
         self.cmsUserEdit = QLineEdit(str(self.settings.get("cms_user", "dzcms")))
         self.cmsPasswordEdit = QLineEdit(str(self.settings.get("cms_password", ""))); self.cmsPasswordEdit.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow("Host", self.cmsHostEdit)
-        form.addRow("Port", self.cmsPortSpin)
+        form.addRow("Port", self.cmsPortControl)
         form.addRow("Database", self.cmsDatabaseEdit)
         form.addRow("Schema", self.cmsSchemaEdit)
         form.addRow("Username", self.cmsUserEdit)
@@ -1921,11 +1950,22 @@ class MainWindow:
         self.cmsReport.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         layout.addWidget(self.cmsReport, 1)
 
+    def cms_port_value(self):
+        try:
+            return max(1, min(65535, int(self.cmsPortEdit.text().strip())))
+        except (TypeError, ValueError):
+            return 17237
+
+    def adjust_cms_port(self, delta):
+        self.cmsPortEdit.setText(
+            str(max(1, min(65535, self.cms_port_value() + delta)))
+        )
+
     def save_cms_settings(self):
         try:
             self.settings.update({
                 "cms_host": self.cmsHostEdit.text().strip() or "localhost",
-                "cms_port": self.cmsPortSpin.value(),
+                "cms_port": self.cms_port_value(),
                 "cms_database": self.cmsDatabaseEdit.text().strip() or "Content",
                 "cms_schema": self.cmsSchemaEdit.text().strip() or "dzcontent",
                 "cms_user": self.cmsUserEdit.text().strip() or "dzcms",
@@ -1939,7 +1979,7 @@ class MainWindow:
     def cms_connection_values(self):
         return {
             "host": self.cmsHostEdit.text().strip() or "localhost",
-            "port": self.cmsPortSpin.value(),
+            "port": self.cms_port_value(),
             "dbname": self.cmsDatabaseEdit.text().strip() or "Content",
             "user": self.cmsUserEdit.text().strip() or "dzcms",
             "password": self.cmsPasswordEdit.text(),
