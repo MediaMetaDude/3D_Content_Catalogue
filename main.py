@@ -1001,7 +1001,10 @@ class ProductDetailsDialog:
         url = ""
         if store in {"daz", "daz 3d", "daz3d"}:
             if token.isdigit():
-                url = f"https://docs.daz3d.com/doku.php/public/read_me/index/{token}/start"
+                sku = int(token)
+                range_start = (sku // 1000) * 1000
+                range_path = f"{range_start:05d}_{range_start + 999:05d}"
+                url = f"https://docs.daz3d.com/doku.php/public/read_me/index/{range_path}/{sku}/start"
         elif store in {"renderosity", "renderosity.com"}:
             if token.isdigit():
                 url = f"https://www.renderosity.com/mod/bcs/?ViewProduct={token}"
