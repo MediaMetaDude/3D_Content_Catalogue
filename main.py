@@ -704,8 +704,13 @@ class ProductDialog(QDialog):
         self.ui.addArchiveButton.clicked.connect(self.add_archives)
         self.ui.storeProductIdEdit.textChanged.connect(self.auto_fill_store_fields)
         self.ui.storePrefixEdit.setMaxLength(64)
-        self.ui.editStoreUrlLayout = self.ui.editStoreUrlEdit.parentWidget().layout()
-        self.ui.editStoreUrlLayout.parentWidget().setVisible(bool(product_id))
+        for url_widget in (
+            self.ui.editStoreUrlHeading,
+            self.ui.editStoreUrlEdit,
+            self.ui.editStoreUrlActionsButton,
+            self.ui.editStoreUrlStatusLabel,
+        ):
+            url_widget.setVisible(bool(product_id))
         url_menu = QMenu(self.ui.editStoreUrlActionsButton)
         url_menu.setMinimumWidth(190)
         url_menu.addAction("Check / Make URL", self.build_store_url)
