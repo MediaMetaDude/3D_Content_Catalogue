@@ -1368,10 +1368,12 @@ class MainWindow:
 
     def backend_changed(self, *_):
         maria = self.ui.backendCombo.currentText() == "MariaDB"
-        # Enable the whole composite control as well as each child. Qt disables
-        # descendants when a parent is disabled, so enabling only the spinbox
-        # cannot make it interactive if the wrapper has been disabled.
-        self.ui.mariaPortControl.setEnabled(maria)
+        # Find the composite wrapper by object name. QUiLoader does not
+        # consistently expose nested container widgets as Python attributes.
+        # Keep the child controls enabled/disabled explicitly as well.
+        maria_port_control = self.ui.findChild(QWidget, "mariaPortControl")
+        if maria_port_control is not None:
+            maria_port_control.setEnabled(maria)
         for name in (
             "mariaHostEdit", "mariaPortSpin", "mariaPortDecreaseButton",
             "mariaPortIncreaseButton", "mariaUserEdit", "mariaPasswordEdit",
