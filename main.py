@@ -1855,100 +1855,67 @@ class MainWindow:
         self.add_form.ui.descriptionEdit.clear()
 
     def add_cms_import_tab(self):
-        """Read-only importer from the DAZ CMS into the separate catalogue database."""
-        from PySide6.QtWidgets import QFormLayout, QGroupBox, QPlainTextEdit
-        self.cmsTab = QWidget()
-        self.cmsTab.setObjectName("cmsImportTab")
+        """Load the Designer-built DAZ CMS import tab and connect its behaviour."""
+        self.cmsTab = load_ui("CMSImportTab.ui")
         self.ui.mainTabs.addTab(self.cmsTab, "DAZ CMS Import")
-        layout = QVBoxLayout(self.cmsTab)
-        intro = QLabel(
-            "Read product records from DAZ CMS PostgreSQL and import them into this catalogue's own database. "
-            "The DAZ CMS connection is opened read-only; this importer never inserts, updates or deletes DAZ records."
-        )
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        group = QGroupBox("DAZ CMS connection")
-        form = QFormLayout(group)
-        self.cmsHostEdit = QLineEdit(str(self.settings.get("cms_host", "localhost")))
+
+        # Resolve widgets by their stable Designer object names. Keep application
+        # behaviour here; the form's layout and visual properties live in the .ui.
+        def widget(widget_type, name):
+            result = self.cmsTab.findChild(widget_type, name)
+            if result is None:
+                raise RuntimeError(f"CMSImportTab.ui is missing required widget: {name}")
+            return result
+
+        self.cmsHostEdit = widget(QLineEdit, "cmsHostEdit")
+        self.cmsPortControl = widget(QWidget, "cmsPortControl")
+        self.cmsPortEdit = widget(QLineEdit, "cmsPortEdit")
+        self.cmsPortDecreaseButton = widget(QToolButton, "cmsPortDecreaseButton")
+        self.cmsPortIncreaseButton = widget(QToolButton, "cmsPortIncreaseButton")
+        self.cmsDatabaseEdit = widget(QLineEdit, "cmsDatabaseEdit")
+        self.cmsSchemaEdit = widget(QLineEdit, "cmsSchemaEdit")
+        self.cmsUserEdit = widget(QLineEdit, "cmsUserEdit")
+        self.cmsPasswordEdit = widget(QLineEdit, "cmsPasswordEdit")
+        self.cmsSaveButton = widget(QPushButton, "cmsSaveButton")
+        self.cmsTestButton = widget(QPushButton, "cmsTestButton")
+        self.cmsImportButton = widget(QPushButton, "cmsImportButton")
+        self.cmsUpdateButton = widget(QPushButton, "cmsUpdateButton")
+        self.cmsSummary = widget(QLabel, "cmsSummary")
+        self.cmsReport = widget(QTableWidget, "cmsReport")
+
+        self.cmsHostEdit.setText(str(self.settings.get("cms_host", "localhost")))
         try:
             cms_port = max(1, min(65535, int(self.settings.get("cms_port", 17237))))
         except (TypeError, ValueError):
             cms_port = 17237
-        self.cmsPortControl = QWidget()
-        cms_port_layout = QHBoxLayout(self.cmsPortControl)
-        cms_port_layout.setContentsMargins(0, 0, 0, 0)
-        cms_port_layout.setSpacing(4)
-        self.cmsPortEdit = QLineEdit(str(cms_port))
-        self.cmsPortEdit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.cmsPortEdit.setMaxLength(5)
+        self.cmsPortEdit.setText(str(cms_port))
         self.cmsPortEdit.setValidator(QIntValidator(1, 65535, self.cmsPortEdit))
-        self.cmsPortEdit.setToolTip("Enter a port number from 1 to 65535")
-        self.cmsPortDecreaseButton = QToolButton()
-        self.cmsPortDecreaseButton.setText("−")
-        self.cmsPortDecreaseButton.setToolTip("Decrease port number")
-        self.cmsPortDecreaseButton.setAccessibleName("Decrease port")
-        self.cmsPortDecreaseButton.setMinimumSize(30, 28)
-        self.cmsPortDecreaseButton.setMaximumWidth(30)
-        self.cmsPortIncreaseButton = QToolButton()
-        self.cmsPortIncreaseButton.setText("+")
-        self.cmsPortIncreaseButton.setToolTip("Increase port number")
-        self.cmsPortIncreaseButton.setAccessibleName("Increase port")
-        self.cmsPortIncreaseButton.setMinimumSize(30, 28)
-        self.cmsPortIncreaseButton.setMaximumWidth(30)
-        cms_port_layout.addWidget(self.cmsPortEdit, 1)
-        cms_port_layout.addWidget(self.cmsPortDecreaseButton)
-        cms_port_layout.addWidget(self.cmsPortIncreaseButton)
+        self.cmsPortEdit.setMaxLength(5)
+        self.cmsDatabaseEdit.setText(str(self.settings.get("cms_database", "Content")))
+        self.cmsSchemaEdit.setText(str(self.settings.get("cms_schema", "dzcontent")))
+        self.cmsUserEdit.setText(str(self.settings.get("cms_user", "dzcms")))
+        self.cmsPasswordEdit.setText(str(self.settings.get("cms_password", "")))
+
         self.cmsPortDecreaseButton.clicked.connect(lambda: self.adjust_cms_port(-1))
         self.cmsPortIncreaseButton.clicked.connect(lambda: self.adjust_cms_port(1))
-        self.cmsDatabaseEdit = QLineEdit(str(self.settings.get("cms_database", "Content")))
-        self.cmsSchemaEdit = QLineEdit(str(self.settings.get("cms_schema", "dzcontent")))
-        self.cmsUserEdit = QLineEdit(str(self.settings.get("cms_user", "dzcms")))
-        self.cmsPasswordEdit = QLineEdit(str(self.settings.get("cms_password", ""))); self.cmsPasswordEdit.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow("Host", self.cmsHostEdit)
-        form.addRow("Port", self.cmsPortControl)
-        form.addRow("Database", self.cmsDatabaseEdit)
-        form.addRow("Schema", self.cmsSchemaEdit)
-        form.addRow("Username", self.cmsUserEdit)
-        form.addRow("Password (if required)", self.cmsPasswordEdit)
-        layout.addWidget(group)
-        note = QLabel(
-            "Content roots are read automatically from the DAZ CMS database. Thumbnail paths are checked against those roots. "
-            "A missing image is reported; no guessed JPG/PNG paths are generated. Product type is left blank because this import does not infer it."
-        )
-        note.setWordWrap(True); layout.addWidget(note)
-        buttons = QHBoxLayout()
-        self.cmsSaveButton = QPushButton("Save CMS Settings")
         self.cmsSaveButton.clicked.connect(self.save_cms_settings)
-        self.cmsTestButton = QPushButton("Test Read-only Connection")
         self.cmsTestButton.clicked.connect(self.test_cms_connection)
-        self.cmsImportButton = QPushButton("Full Import")
         self.cmsImportButton.clicked.connect(lambda: self.import_cms_products(update_only=False))
-        self.cmsImportButton.setToolTip("Read the CMS product list and rebuild/enrich the catalogue import. Use for the initial import or a deliberate full refresh.")
-        self.cmsUpdateButton = QPushButton("Update Catalogue")
         self.cmsUpdateButton.clicked.connect(lambda: self.import_cms_products(update_only=True))
-        self.cmsUpdateButton.setToolTip("Find products in DAZ CMS that are not yet in this catalogue, then import only those products.")
-        buttons.addWidget(self.cmsSaveButton); buttons.addWidget(self.cmsTestButton); buttons.addWidget(self.cmsImportButton); buttons.addWidget(self.cmsUpdateButton); buttons.addStretch(1)
-        layout.addLayout(buttons)
-        self.cmsSummary = QLabel("Not connected yet.")
-        self.cmsSummary.setWordWrap(True); layout.addWidget(self.cmsSummary)
-        self.cmsReport = QTableWidget(0, 4)
+
+        # These table sizing details are configured in code because QTableWidget's
+        # per-section header sizing is not fully represented in Designer.
         self.cmsReport.setSortingEnabled(True)
         self.cmsReport.horizontalHeader().setSortIndicatorShown(True)
-        self.cmsReport.setHorizontalHeaderLabels(["Product", "Store ID", "Thumbnail path", "Thumbnail status"])
         self.cmsReport.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.cmsReport.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        # Keep every CMS report column user-resizable. Stretch mode on selected columns
-        # made the table difficult to adjust and could clip the final heading.
         cms_header = self.cmsReport.horizontalHeader()
         cms_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         cms_header.setMinimumSectionSize(80)
-        self.cmsReport.setColumnWidth(0, 260)  # Product
-        self.cmsReport.setColumnWidth(1, 100)  # Store ID
-        self.cmsReport.setColumnWidth(2, 360)  # Thumbnail path
-        self.cmsReport.setColumnWidth(3, 160)  # Thumbnail status
-        self.cmsReport.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.cmsReport.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        layout.addWidget(self.cmsReport, 1)
+        self.cmsReport.setColumnWidth(0, 260)
+        self.cmsReport.setColumnWidth(1, 100)
+        self.cmsReport.setColumnWidth(2, 360)
+        self.cmsReport.setColumnWidth(3, 160)
 
     def cms_port_value(self):
         try:
