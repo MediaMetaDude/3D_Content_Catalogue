@@ -19,6 +19,7 @@ If the Designer command is not available, check that the project's PySide6 tools
 - `ProductDialog.ui` — Add/Edit Product form.
 - `ProductDetailsDialog.ui` — full product information page.
 - `ProductDetailsPanel.ui` — compact details panel beside the catalogue results.
+- `CMSImportTab.ui` — DAZ CMS connection settings, import actions, status and report table.
 
 More screens will be moved from Python into this folder incrementally.
 
