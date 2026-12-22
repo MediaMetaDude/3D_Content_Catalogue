@@ -71,9 +71,7 @@
      <item><widget class="QLineEdit" name="storeUrlEdit"><property name="placeholderText"><string>Paste a product URL or build a candidate below</string></property></widget></item>
      <item>
       <layout class="QHBoxLayout" name="storeUrlButtonsLayout">
-       <item><widget class="QPushButton" name="buildStoreUrlButton"><property name="text"><string>Check / Make URL</string></property></widget></item>
-       <item><widget class="QPushButton" name="openStoreUrlButton"><property name="text"><string>Test URL</string></property></widget></item>
-       <item><widget class="QPushButton" name="saveStoreUrlButton"><property name="text"><string>Save URL</string></property></widget></item>
+       <item><widget class="QPushButton" name="storeUrlActionsButton"><property name="text"><string>URL Actions ▾</string></property><property name="toolTip"><string>Generate, test, or save this product URL</string></property></widget></item>
       </layout>
      </item>
      <item><widget class="QLabel" name="storeUrlStatusLabel"><property name="text"><string>No URL saved</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
