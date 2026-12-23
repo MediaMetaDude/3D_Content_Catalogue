@@ -15,7 +15,11 @@ If the Designer command is not available, check that the project's PySide6 tools
 
 ## Current forms
 
-- `MainWindow.ui` — the main window, tabs, main catalogue/search/settings controls.
+- `MainWindow.ui` — the main window shell, tab container, shared heading and status label.
+- `CatalogueTab.ui` — catalogue search, product table, and product actions.
+- `AdvancedSearchTab.ui` — advanced search fields and results table.
+- `BrowseByTypeTab.ui` — category selection and browse results table.
+- `SettingsTab.ui` — appearance, database connection, backup, and import/export controls.
 - `ProductDialog.ui` — Add/Edit Product form.
 - `ProductDetailsDialog.ui` — full product information page.
 - `ProductDetailsPanel.ui` — compact details panel beside the catalogue results.
@@ -24,7 +28,7 @@ If the Designer command is not available, check that the project's PySide6 tools
 - `InstallerMatchingTab.ui` — installer folder, scan actions, status, and installer-match report.
 - `ThumbnailCacheTab.ui` — thumbnail cache update/cleanup actions, progress, and status.
 
-These three tabs were previously assembled in Python. Their layouts are now loaded from these forms; Python still connects their controls to the existing database, scanner, and cache behaviour.
+The catalogue, advanced-search, browse-by-type, and settings tabs are now loaded from separate forms. Stores, CMS Import, Installer Matching, and Thumbnail Cache also have separate forms. Python replaces the empty placeholders in the main window and keeps the existing controller references working, while the tab layouts live in Designer files. Python still handles database operations, dynamic data, and event connections.
 
 ## Important: preserve object names
 
@@ -45,7 +49,7 @@ Prefer editing these theme files for colours, borders, corner radii, and shared 
 
 ## Safe editing workflow
 
-1. Make one screen/layout change at a time.
+1. Make one screen/layout change at a time. Each main tab now has its own file, so edit that file instead of the main-window shell.
 2. Save the `.ui` file.
 3. Launch the app and test the affected screen and its main buttons.
 4. Check both themes and a reasonably small window size.
