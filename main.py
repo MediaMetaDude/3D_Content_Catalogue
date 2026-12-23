@@ -1100,6 +1100,7 @@ class MainWindow:
             self.settings["backend"] = startup_backend_override
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
+        self.load_designer_tabs()
         self.ui.resize(1120, 760)
         self.apply_theme()
         self.ui.catalogueSearchButton.clicked.connect(self.search_catalogue)
@@ -1688,7 +1689,10 @@ class MainWindow:
         table.setColumnCount(len(self.HEADERS))
         table.setHorizontalHeaderLabels(self.HEADERS)
         table.setColumnHidden(0, True)
-        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(55)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSortingEnabled(False)
@@ -1847,6 +1851,38 @@ class MainWindow:
             widget.clear()
         self.add_form.ui.descriptionEdit.clear()
 
+    def load_designer_tabs(self):
+        """Replace main-window placeholders with independently editable Designer forms."""
+        tab_specs = (
+            ("catalogueTab", "CatalogueTab.ui", "Catalogue"),
+            ("advancedSearchTab", "AdvancedSearchTab.ui", "Advanced Search"),
+            ("browseTab", "BrowseByTypeTab.ui", "Browse by Type"),
+            ("settingsTab", "SettingsTab.ui", "Settings"),
+        )
+        selected_index = self.ui.mainTabs.currentIndex()
+        for object_name, filename, title in tab_specs:
+            placeholder = self.ui.findChild(QWidget, object_name)
+            index = self.ui.mainTabs.indexOf(placeholder) if placeholder is not None else -1
+            if index < 0:
+                raise RuntimeError(
+                    f"MainWindow.ui is missing the {title} tab placeholder ({object_name})."
+                )
+            tab = load_ui(filename)
+            self.ui.mainTabs.removeTab(index)
+            self.ui.mainTabs.insertTab(index, tab, title)
+            placeholder.deleteLater()
+            # Keep existing controller references working while the actual layouts
+            # live in their own Designer files. A visual edit no longer requires
+            # changing every self.ui.<widget> reference throughout this module.
+            setattr(self.ui, object_name, tab)
+            for child in tab.findChildren(QWidget):
+                child_name = child.objectName()
+                if child_name:
+                    setattr(self.ui, child_name, child)
+        self.ui.mainTabs.setCurrentIndex(
+            max(0, min(selected_index, self.ui.mainTabs.count() - 1))
+        )
+
     def add_cms_import_tab(self):
         """Load the Designer-built DAZ CMS import tab and connect its behaviour."""
         self.cmsTab = load_ui("CMSImportTab.ui")
@@ -1904,7 +1940,8 @@ class MainWindow:
         self.cmsReport.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         cms_header = self.cmsReport.horizontalHeader()
         cms_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        cms_header.setMinimumSectionSize(80)
+        cms_header.setStretchLastSection(False)
+        cms_header.setMinimumSectionSize(55)
         self.cmsReport.setColumnWidth(0, 260)
         self.cmsReport.setColumnWidth(1, 100)
         self.cmsReport.setColumnWidth(2, 360)
@@ -2729,7 +2766,13 @@ class MainWindow:
         self.storesTable.horizontalHeader().setSortIndicatorShown(True)
         self.storesTable.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.storesTable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.storesTable.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        stores_header = self.storesTable.horizontalHeader()
+        stores_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        stores_header.setStretchLastSection(False)
+        stores_header.setMinimumSectionSize(55)
+        self.storesTable.setColumnHidden(0, True)  # Internal database key, not user-facing.
+        self.storesTable.setColumnWidth(1, 260)
+        self.storesTable.setColumnWidth(2, 140)
         self.saveStoreButton.clicked.connect(self.save_store)
         self.storeNameEdit.returnPressed.connect(self.save_store)
         self.storePrefixEdit.returnPressed.connect(self.save_store)
@@ -2749,6 +2792,8 @@ class MainWindow:
                 item = SortableTableWidgetItem(str(record[key] or ""))
                 if c == 0:
                     item.setData(Qt.ItemDataRole.UserRole, int(record[key] or 0))
+                elif c == 2 and str(record[key] or "").strip().isdigit():
+                    item.setData(Qt.ItemDataRole.UserRole, int(str(record[key]).strip()))
                 self.storesTable.setItem(r, c, item)
         self.storesTable.setSortingEnabled(True)
 
@@ -2847,9 +2892,10 @@ class MainWindow:
         # Keep the report's data behaviour in Python; visual layout stays editable in Designer.
         self.installerReport.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.installerReport.verticalHeader().setDefaultSectionSize(36)
-        self.installerReport.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.installerReport.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.installerReport.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        installer_header = self.installerReport.horizontalHeader()
+        installer_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        installer_header.setStretchLastSection(False)
+        installer_header.setMinimumSectionSize(55)
 
     def copy_installer_report_rows(self):
         """Copy selected installer report rows as tab-separated text for troubleshooting."""
