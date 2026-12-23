@@ -1,6 +1,8 @@
 namespace ThreeDContentCatalogue.WinUI;
 
-public partial class MainForm
+#nullable enable
+
+public partial class MainForm : Form
 {
     private System.ComponentModel.IContainer? components = null;
 
