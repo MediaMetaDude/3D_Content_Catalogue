@@ -1124,21 +1124,12 @@ class MainWindow:
             getattr(self.ui, field_name).returnPressed.connect(self.advanced_search)
         self.ui.browseButton.clicked.connect(self.browse_category)
         self.ui.saveSettingsButton.clicked.connect(self.save_settings)
-        # Import/export tools are added programmatically so the Designer layout stays simple.
-        self.exportSetupButton = QPushButton("Export Setup…")
-        self.importSetupButton = QPushButton("Import Setup…")
-        self.exportCatalogueButton = QPushButton("Export Catalogue…")
-        self.importCatalogueButton = QPushButton("Import Catalogue…")
-        settings_tab = self.ui.findChild(QWidget, "settingsTab")
-        settings_buttons = settings_tab.findChild(QHBoxLayout, "settingsButtons") if settings_tab else None
-        if settings_buttons:
-            for button in (self.exportSetupButton, self.importSetupButton,
-                           self.exportCatalogueButton, self.importCatalogueButton):
-                settings_buttons.addWidget(button)
-        self.exportSetupButton.clicked.connect(self.export_setup)
-        self.importSetupButton.clicked.connect(self.import_setup)
-        self.exportCatalogueButton.clicked.connect(self.export_catalogue)
-        self.importCatalogueButton.clicked.connect(self.import_catalogue)
+        # Backup and setup controls are defined in MainWindow.ui; Python only
+        # connects them to the existing import/export operations.
+        self.ui.exportSetupButton.clicked.connect(self.export_setup)
+        self.ui.importSetupButton.clicked.connect(self.import_setup)
+        self.ui.exportCatalogueButton.clicked.connect(self.export_catalogue)
+        self.ui.importCatalogueButton.clicked.connect(self.import_catalogue)
         self.ui.testConnectionButton.clicked.connect(self.test_connection)
         self.ui.themeCombo.currentIndexChanged.connect(self.apply_theme)
         self.add_product_tab()
