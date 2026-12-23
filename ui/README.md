@@ -50,6 +50,13 @@ Prefer editing these theme files for colours, borders, corner radii, and shared 
 ## Safe editing workflow
 
 1. Make one screen/layout change at a time. Each main tab now has its own file, so edit that file instead of the main-window shell.
+
+## Adding or removing controls
+
+- Use the Object Inspector to select the widget you want to remove, then use Designer's **Remove** action. You normally do not need to break the whole layout.
+- To add a control, drag it from the Widget Box into the correct layout; the layout will position it for you.
+- Keep the existing object name for controls whose behaviour you want to retain. Renaming a widget does not automatically update the Python code.
+- The catalogue toolbar's `refreshInstallationStatusButton` and `productDetailsToggleButton` are optional: if you remove either from `CatalogueTab.ui`, the application skips its connection. Most action buttons elsewhere are still expected by their current Python handlers, so treat those as required until their handler has been made optional too.
 2. Save the `.ui` file.
 3. Launch the app and test the affected screen and its main buttons.
 4. Check both themes and a reasonably small window size.
