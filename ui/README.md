@@ -20,8 +20,11 @@ If the Designer command is not available, check that the project's PySide6 tools
 - `ProductDetailsDialog.ui` — full product information page.
 - `ProductDetailsPanel.ui` — compact details panel beside the catalogue results.
 - `CMSImportTab.ui` — DAZ CMS connection settings, import actions, status and report table.
+- `StoreTab.ui` — store names, product-ID prefixes, and the Stores table.
+- `InstallerMatchingTab.ui` — installer folder, scan actions, status, and installer-match report.
+- `ThumbnailCacheTab.ui` — thumbnail cache update/cleanup actions, progress, and status.
 
-More screens will be moved from Python into this folder incrementally.
+These three tabs were previously assembled in Python. Their layouts are now loaded from these forms; Python still connects their controls to the existing database, scanner, and cache behaviour.
 
 ## Important: preserve object names
 
