@@ -2712,8 +2712,14 @@ class MainWindow:
 
     def add_store_tab(self):
         """Load the Designer-built Stores tab and connect its existing behaviour."""
+        # Replace the empty Stores placeholder already defined in MainWindow.ui,
+        # preserving its tab position instead of adding a duplicate tab.
+        store_index = self.ui.mainTabs.indexOf(self.ui.storeTab)
+        if store_index < 0:
+            raise RuntimeError("MainWindow.ui is missing the Stores tab placeholder.")
+        self.ui.mainTabs.removeTab(store_index)
         self.storeTab = load_ui("StoreTab.ui")
-        self.ui.mainTabs.addTab(self.storeTab, "Stores")
+        self.ui.mainTabs.insertTab(store_index, self.storeTab, "Stores")
         self.storeNameEdit = self.storeTab.findChild(QLineEdit, "storeNameEdit")
         self.storePrefixEdit = self.storeTab.findChild(QLineEdit, "storePrefixEdit")
         self.saveStoreButton = self.storeTab.findChild(QPushButton, "saveStoreButton")
