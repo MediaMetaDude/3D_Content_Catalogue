@@ -53,7 +53,10 @@
             </property>
            </widget>
           </item>
-         </layout>
+         
+         <item><widget class="QPushButton" name="refreshInstallationStatusButton"><property name="toolTip"><string>Reload installed product names from DAZ CMS after installing or uninstalling with DIM</string></property><property name="text"><string>Refresh Install Status</string></property></widget></item>
+         <item><widget class="QPushButton" name="productDetailsToggleButton"><property name="toolTip"><string>Show or hide the Product Details panel</string></property><property name="text"><string>Hide Details</string></property></widget></item>
+        </layout>
         </item>
                 <item>
          <layout class="QHBoxLayout" name="catalogueViewModeLayout">
