@@ -3448,35 +3448,42 @@ class MainWindow:
             self._start_thumbnail_cache_operation("clean")
 
     def add_view_switches(self):
-        # Add per-page Text / Thumbnails toggles and visual grids without altering the existing Designer tables.
+        """Wire the Designer-built text/thumbnail controls to the existing result data."""
         self.view_stacks = {}
         self.result_rows = {}
-        for key, tab, table_name in (("catalogue", self.ui.catalogueTab, "productsTable"),
-                                     ("advanced", self.ui.advancedSearchTab, "advancedResultsTable"),
-                                     ("browse", self.ui.browseTab, "browseResultsTable")):
-            table = getattr(self.ui, table_name)
-            # Locate the table's layout and replace its layout item with a stacked table/grid.
-            layout = table.parentWidget().layout()
-            index = next((i for i in range(layout.count()) if layout.itemAt(i).widget() is table), -1)
-            if index < 0: continue
-            layout.removeWidget(table)
-            stack = QStackedWidget()
-            stack.addWidget(table)
-            grid = QListWidget(); grid.setViewMode(QListWidget.ViewMode.IconMode); grid.setResizeMode(QListWidget.ResizeMode.Adjust)
-            grid.setMovement(QListWidget.Movement.Static); grid.setIconSize(QSize(120, 120)); grid.setGridSize(QSize(170, 175))
-            stack.addWidget(grid)
-            bar = QWidget(); barlay = QHBoxLayout(bar); barlay.setContentsMargins(0,0,0,0)
-            label = QLabel("Results view:"); mode = QComboBox(); mode.addItems(["Text", "Thumbnails"])
+        specs = (
+            ("catalogue", self.ui.catalogueTab, "productsTable",
+             "catalogueResultsStack", "catalogueThumbnailGrid", "catalogueViewModeCombo"),
+            ("advanced", self.ui.advancedSearchTab, "advancedResultsTable",
+             "advancedResultsStack", "advancedThumbnailGrid", "advancedViewModeCombo"),
+            ("browse", self.ui.browseTab, "browseResultsTable",
+             "browseResultsStack", "browseThumbnailGrid", "browseViewModeCombo"),
+        )
+        for key, tab, table_name, stack_name, grid_name, mode_name in specs:
+            table = tab.findChild(QTableWidget, table_name)
+            stack = tab.findChild(QStackedWidget, stack_name)
+            grid = tab.findChild(QListWidget, grid_name)
+            mode = tab.findChild(QComboBox, mode_name)
+            if any(widget is None for widget in (table, stack, grid, mode)):
+                raise RuntimeError(
+                    f"The {key} tab UI is missing its results table, view stack, thumbnail grid, or view selector."
+                )
+            grid.setViewMode(QListWidget.ViewMode.IconMode)
+            grid.setResizeMode(QListWidget.ResizeMode.Adjust)
+            grid.setMovement(QListWidget.Movement.Static)
+            grid.setIconSize(QSize(120, 120))
+            grid.setGridSize(QSize(170, 175))
             mode.currentIndexChanged.connect(stack.setCurrentIndex)
             mode.currentIndexChanged.connect(
                 lambda index, k=key: self.populate_thumbnail_grid(k) if index == 1 else None
             )
-            barlay.addWidget(label); barlay.addWidget(mode); barlay.addStretch(1)
-            layout.insertWidget(index, bar); layout.insertWidget(index+1, stack, 1)
             self.view_stacks[key] = (stack, grid, mode)
+
         # Table double-click handlers are installed in __init__; thumbnail grids are wired below.
         for key, (_, grid, _) in self.view_stacks.items():
-            grid.itemDoubleClicked.connect(lambda item, k=key: self.show_product_page(item.data(Qt.ItemDataRole.UserRole)))
+            grid.itemDoubleClicked.connect(
+                lambda item, k=key: self.show_product_page(item.data(Qt.ItemDataRole.UserRole))
+            )
         catalogue_view = self.view_stacks.get("catalogue")
         if catalogue_view:
             catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
