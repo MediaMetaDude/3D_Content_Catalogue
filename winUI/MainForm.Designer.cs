@@ -1,6 +1,9 @@
-namespace ThreeDContentCatalogue.WinUI;
-
 #nullable enable
+
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace ThreeDContentCatalogue.WinUI;
 
 public partial class MainForm : Form
 {
