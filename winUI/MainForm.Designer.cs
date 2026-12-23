@@ -1,13 +1,11 @@
-#nullable enable
-
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace ThreeDContentCatalogue.WinUI;
-
-public partial class MainForm : Form
+namespace ThreeDContentCatalogue.WinUI
 {
-    private System.ComponentModel.IContainer? components = null;
+public partial class MainForm : System.Windows.Forms.Form
+{
+    private System.ComponentModel.IContainer components = null;
 
     protected override void Dispose(bool disposing)
     {
@@ -360,4 +358,5 @@ public partial class MainForm : Form
     private TextBox cmsHostEdit, cmsDatabaseEdit, cmsSchemaEdit, cmsUserEdit, cmsPasswordEdit;
     private NumericUpDown cmsPortEdit;
     private Button cmsTestButton, cmsImportButton;
+}
 }
