@@ -2718,6 +2718,7 @@ class MainWindow:
         if store_index < 0:
             raise RuntimeError("MainWindow.ui is missing the Stores tab placeholder.")
         self.ui.mainTabs.removeTab(store_index)
+        self.ui.storeTab.deleteLater()
         self.storeTab = load_ui("StoreTab.ui")
         self.ui.mainTabs.insertTab(store_index, self.storeTab, "Stores")
         self.storeNameEdit = self.storeTab.findChild(QLineEdit, "storeNameEdit")
