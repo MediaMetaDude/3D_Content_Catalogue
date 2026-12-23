@@ -3252,21 +3252,19 @@ class MainWindow:
         self.catalogueSplitter.setSizes([650, 370])
         old_layout.addWidget(self.catalogueSplitter)
 
-        toolbar = self.ui.catalogueTab.findChild(QHBoxLayout, "catalogueToolbar")
-        if toolbar is not None:
-            self.refreshInstallationStatusButton = QPushButton("Refresh Install Status", self.ui.catalogueTab)
-            self.refreshInstallationStatusButton.setObjectName("refreshInstallationStatusButton")
-            self.refreshInstallationStatusButton.setToolTip(
-                "Reload installed product names from DAZ CMS after installing or uninstalling with DIM"
-            )
+        # These optional controls live in CatalogueTab.ui so they can be moved or
+        # removed in Designer without this method constructing extra widgets.
+        self.refreshInstallationStatusButton = self.ui.catalogueTab.findChild(
+            QPushButton, "refreshInstallationStatusButton"
+        )
+        if self.refreshInstallationStatusButton is not None:
             self.refreshInstallationStatusButton.clicked.connect(self.refresh_installation_status)
-            toolbar.addWidget(self.refreshInstallationStatusButton)
 
-            self.productDetailsToggleButton = QPushButton("Hide Details", self.ui.catalogueTab)
-            self.productDetailsToggleButton.setObjectName("productDetailsToggleButton")
-            self.productDetailsToggleButton.setToolTip("Show or hide the Product Details panel")
+        self.productDetailsToggleButton = self.ui.catalogueTab.findChild(
+            QPushButton, "productDetailsToggleButton"
+        )
+        if self.productDetailsToggleButton is not None:
             self.productDetailsToggleButton.clicked.connect(self.toggle_product_details_panel)
-            toolbar.addWidget(self.productDetailsToggleButton)
 
         self.current_details_product_id = None
 
@@ -3274,7 +3272,7 @@ class MainWindow:
         panel = self.catalogueSplitter.widget(1)
         visible = not panel.isVisible()
         panel.setVisible(visible)
-        if hasattr(self, "productDetailsToggleButton"):
+        if getattr(self, "productDetailsToggleButton", None) is not None:
             self.productDetailsToggleButton.setText("Hide Details" if visible else "Show Details")
 
     def update_product_details_from_table(self):
