@@ -677,6 +677,26 @@
            </widget>
           </item>
           <item>
+           <widget class="QPushButton" name="exportSetupButton">
+            <property name="text"><string>Export Setup…</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="importSetupButton">
+            <property name="text"><string>Import Setup…</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="exportCatalogueButton">
+            <property name="text"><string>Export Catalogue…</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="importCatalogueButton">
+            <property name="text"><string>Import Catalogue…</string></property>
+           </widget>
+          </item>
+          <item>
            <widget class="QPushButton" name="saveSettingsButton">
             <property name="minimumSize">
              <size>
