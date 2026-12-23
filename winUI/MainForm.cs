@@ -1,11 +1,12 @@
 using System.Windows.Forms;
 
-namespace ThreeDContentCatalogue.WinUI;
-
-public partial class MainForm : Form
+namespace ThreeDContentCatalogue.WinUI
 {
-    public MainForm()
+    public partial class MainForm : System.Windows.Forms.Form
     {
-        InitializeComponent();
+        public MainForm()
+        {
+            InitializeComponent();
+        }
     }
 }
