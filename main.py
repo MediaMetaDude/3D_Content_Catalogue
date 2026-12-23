@@ -2711,31 +2711,27 @@ class MainWindow:
         return found
 
     def add_store_tab(self):
-        tab = self.ui.storeTab
-        layout = tab.layout()
-        intro = QLabel("Define each store and the product-ID prefix used by its products. The catalogue can then fill the Store and Prefix fields automatically.")
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        form = QHBoxLayout()
-        self.storeNameEdit = QLineEdit(); self.storeNameEdit.setPlaceholderText("Store name, e.g. DAZ 3D")
-        self.storePrefixEdit = QLineEdit(); self.storePrefixEdit.setPlaceholderText("Prefix"); self.storePrefixEdit.setMaxLength(64); self.storePrefixEdit.setMaximumWidth(180)
-        form.addWidget(QLabel("Store name")); form.addWidget(self.storeNameEdit, 2)
-        form.addWidget(QLabel("Prefix")); form.addWidget(self.storePrefixEdit, 1)
-        layout.addLayout(form)
-        buttons = QHBoxLayout()
-        self.saveStoreButton = QPushButton("Add / Update Store")
-        self.deleteStoreButton = QPushButton("Delete Selected")
-        self.clearStoreButton = QPushButton("Clear Fields")
-        buttons.addWidget(self.saveStoreButton); buttons.addWidget(self.deleteStoreButton); buttons.addWidget(self.clearStoreButton); buttons.addStretch(1)
-        layout.addLayout(buttons)
-        self.storesTable = QTableWidget(0, 3)
+        """Load the Designer-built Stores tab and connect its existing behaviour."""
+        self.storeTab = load_ui("StoreTab.ui")
+        self.ui.mainTabs.addTab(self.storeTab, "Stores")
+        self.storeNameEdit = self.storeTab.findChild(QLineEdit, "storeNameEdit")
+        self.storePrefixEdit = self.storeTab.findChild(QLineEdit, "storePrefixEdit")
+        self.saveStoreButton = self.storeTab.findChild(QPushButton, "saveStoreButton")
+        self.deleteStoreButton = self.storeTab.findChild(QPushButton, "deleteStoreButton")
+        self.clearStoreButton = self.storeTab.findChild(QPushButton, "clearStoreButton")
+        self.storesTable = self.storeTab.findChild(QTableWidget, "storesTable")
+        required = (
+            self.storeNameEdit, self.storePrefixEdit, self.saveStoreButton,
+            self.deleteStoreButton, self.clearStoreButton, self.storesTable,
+        )
+        if any(widget is None for widget in required):
+            raise RuntimeError("StoreTab.ui is missing one or more required widgets.")
+
         self.storesTable.setSortingEnabled(True)
         self.storesTable.horizontalHeader().setSortIndicatorShown(True)
-        self.storesTable.setHorizontalHeaderLabels(["ID", "Store name", "Prefix"])
         self.storesTable.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.storesTable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.storesTable.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.storesTable, 1)
         self.saveStoreButton.clicked.connect(self.save_store)
         self.storeNameEdit.returnPressed.connect(self.save_store)
         self.storePrefixEdit.returnPressed.connect(self.save_store)
@@ -2816,80 +2812,46 @@ class MainWindow:
         return {"name": store["name"], "prefix": store["prefix"]}
 
     def add_installer_tab(self):
-        """Configure and index DAZ-style installer archives by their filenames."""
-        self.installerTab = QWidget()
+        """Load the Designer-built Installer Matching tab and connect its behaviour."""
+        self.installerTab = load_ui("InstallerMatchingTab.ui")
         self.ui.mainTabs.addTab(self.installerTab, "Installer Matching")
-        layout = QVBoxLayout(self.installerTab)
-        intro = QLabel(
-            "Choose the root folder containing your installer archives. The scanner matches DAZ-style names "
-            "using store prefix, product number (ignoring leading zeros), and product name. It records paths only; "
-            "it does not move, rename, extract, or install files.\n\n"
-            "Product preview images are detected when their filename matches the installer archive filename "
-            "(the same name before the extension, for example .zip, .rar or .7z). For best results, keep each "
-            "image named similarly to its matching installer; spaces and punctuation are ignored.\n\n"
-            "Please note: this program is designed to HELP you organise and identify your 3D content, not work "
-            "miracles! Automatic matching depends on the information and filenames available. Some items may be "
-            "unmatched or ambiguous and will need you to check them manually. Always review results before relying "
-            "on an automatic match."
-        )
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        path_row = QHBoxLayout()
-        self.installerRootEdit = QLineEdit(str(self.settings.get("installer_root", "")))
-        self.installerRootEdit.setPlaceholderText("Folder containing installer archives")
-        browse = QPushButton("Browse…")
+        def widget(widget_type, name):
+            result = self.installerTab.findChild(widget_type, name)
+            if result is None:
+                raise RuntimeError(f"InstallerMatchingTab.ui is missing required widget: {name}")
+            return result
+
+        self.installerRootEdit = widget(QLineEdit, "installerRootEdit")
+        self.saveInstallerRootButton = widget(QPushButton, "saveInstallerRootButton")
+        self.scanInstallersButton = widget(QPushButton, "scanInstallersButton")
+        self.updateInstallersButton = widget(QPushButton, "updateInstallersButton")
+        self.installerSummary = widget(QLabel, "installerSummary")
+        self.installerReport = widget(QTableWidget, "installerReport")
+        browse = widget(QPushButton, "browseInstallerRootButton")
+        copy_selected_button = widget(QPushButton, "copySelectedInstallerRowsButton")
+        copy_all_button = widget(QPushButton, "copyAllInstallerRowsButton")
+
+        self.installerRootEdit.setText(str(self.settings.get("installer_root", "")))
         browse.clicked.connect(self.browse_installer_root)
-        path_row.addWidget(self.installerRootEdit, 1); path_row.addWidget(browse)
-        layout.addLayout(path_row)
-        buttons = QHBoxLayout()
-        self.saveInstallerRootButton = QPushButton("Save Location")
         self.saveInstallerRootButton.clicked.connect(self.save_installer_root)
-        self.scanInstallersButton = QPushButton("Complete Full Scan")
-        self.scanInstallersButton.setToolTip(
-            "Normally needed only once for a fresh catalogue database, or when you want to rebuild all installer matches. "
-            "Scans all configured installer folders and may take some time."
-        )
         self.scanInstallersButton.clicked.connect(lambda: self.scan_installers(update_only=False))
-        self.updateInstallersButton = QPushButton("Update Scan")
-        self.updateInstallersButton.setToolTip(
-            "Use after adding new products, installer archives (ZIP, RAR, 7Z, EXE, MSI or PKG), or matching images. "
-            "Checks the configured folders but only matches archives not already recorded, then refreshes artwork paths."
-        )
         self.updateInstallersButton.clicked.connect(lambda: self.scan_installers(update_only=True))
-        buttons.addWidget(self.saveInstallerRootButton)
-        buttons.addWidget(self.scanInstallersButton)
-        buttons.addWidget(self.updateInstallersButton)
-        buttons.addStretch(1)
-        layout.addLayout(buttons)
-        self.installerSummary = QLabel("No scan run yet.")
-        self.installerSummary.setWordWrap(True)
-        layout.addWidget(self.installerSummary)
-        report_actions = QHBoxLayout()
-        copy_selected_button = QPushButton("Copy Selected Rows")
         copy_selected_button.clicked.connect(self.copy_installer_report_rows)
-        copy_all_button = QPushButton("Copy All Rows")
         copy_all_button.clicked.connect(self.copy_all_installer_report_rows)
-        report_actions.addWidget(copy_selected_button)
-        report_actions.addWidget(copy_all_button)
-        report_actions.addStretch(1)
-        layout.addLayout(report_actions)
-        self.installerReport = QTableWidget(0, 4)
+
         self.installerReport.setSortingEnabled(True)
         self.installerReport.horizontalHeader().setSortIndicatorShown(True)
-        self.installerReport.setHorizontalHeaderLabels(["Product", "Match", "Installer", "Preview image"])
         self.installerReport.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.installerReport.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.installerReport.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.installerReport.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.installerReport.customContextMenuRequested.connect(self.copy_installer_report_context_menu)
-        # Let users drag row boundaries to inspect long installer/image paths.
+        # Keep the report's data behaviour in Python; visual layout stays editable in Designer.
         self.installerReport.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.installerReport.verticalHeader().setDefaultSectionSize(36)
-        self.installerReport.setWordWrap(True)
         self.installerReport.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.installerReport.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.installerReport.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.installerReport, 1)
 
     def copy_installer_report_rows(self):
         """Copy selected installer report rows as tab-separated text for troubleshooting."""
@@ -3352,50 +3314,28 @@ class MainWindow:
             self.edit_product_by_id(self.current_details_product_id)
 
     def add_thumbnail_cache_tab(self):
-        """Add explicit controls for preparing and cleaning the persistent thumbnail cache."""
-        self.thumbnailCacheTab = QWidget()
-        self.thumbnailCacheTab.setObjectName("thumbnailCacheTab")
+        """Load the Designer-built Thumbnail Cache tab and connect its behaviour."""
+        self.thumbnailCacheTab = load_ui("ThumbnailCacheTab.ui")
         self.ui.mainTabs.addTab(self.thumbnailCacheTab, "Thumbnail Cache")
-        layout = QVBoxLayout(self.thumbnailCacheTab)
-
-        heading = QLabel("Thumbnail Cache")
-        heading.setStyleSheet("font-size: 18px; font-weight: bold;")
-        layout.addWidget(heading)
-
-        description = QLabel(
-            "Prepare thumbnails here before switching to thumbnail view. The cache is stored in "
-            "the configured catalogue folder under cache/thumbnails. Build / Update reuses valid "
-            "cached images and generates only missing or changed thumbnails. Cleanup removes cached "
-            "images that are no longer referenced by products in this catalogue."
+        self.thumbnailCacheUpdateButton = self.thumbnailCacheTab.findChild(
+            QPushButton, "thumbnailCacheUpdateButton"
         )
-        description.setWordWrap(True)
-        layout.addWidget(description)
-
-        actions = QHBoxLayout()
-        self.thumbnailCacheUpdateButton = QPushButton("Build / Update Cache")
-        self.thumbnailCacheUpdateButton.setToolTip(
-            "Prepare cached thumbnails for every product without opening thumbnail view."
+        self.thumbnailCacheCleanButton = self.thumbnailCacheTab.findChild(
+            QPushButton, "thumbnailCacheCleanButton"
         )
-        self.thumbnailCacheCleanButton = QPushButton("Remove Obsolete Cache Images")
-        self.thumbnailCacheCleanButton.setToolTip(
-            "Delete cache images that are not referenced by the current catalogue or its current source images."
+        self.thumbnailCacheProgress = self.thumbnailCacheTab.findChild(
+            QProgressBar, "thumbnailCacheProgress"
         )
-        actions.addWidget(self.thumbnailCacheUpdateButton)
-        actions.addWidget(self.thumbnailCacheCleanButton)
-        actions.addStretch(1)
-        layout.addLayout(actions)
-
-        self.thumbnailCacheProgress = QProgressBar()
+        self.thumbnailCacheStatus = self.thumbnailCacheTab.findChild(
+            QLabel, "thumbnailCacheStatus"
+        )
+        if any(widget is None for widget in (
+            self.thumbnailCacheUpdateButton, self.thumbnailCacheCleanButton,
+            self.thumbnailCacheProgress, self.thumbnailCacheStatus,
+        )):
+            raise RuntimeError("ThumbnailCacheTab.ui is missing one or more required widgets.")
         self.thumbnailCacheProgress.setRange(0, 100)
         self.thumbnailCacheProgress.setValue(0)
-        self.thumbnailCacheProgress.setTextVisible(True)
-        layout.addWidget(self.thumbnailCacheProgress)
-
-        self.thumbnailCacheStatus = QLabel("Cache has not been checked this session.")
-        self.thumbnailCacheStatus.setWordWrap(True)
-        layout.addWidget(self.thumbnailCacheStatus)
-        layout.addStretch(1)
-
         self.thumbnailCacheUpdateButton.clicked.connect(self.update_thumbnail_cache)
         self.thumbnailCacheCleanButton.clicked.connect(self.clean_thumbnail_cache)
 
