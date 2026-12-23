@@ -52,8 +52,21 @@
           </item>
          </layout>
         </item>
+                <item>
+         <layout class="QHBoxLayout" name="browseViewModeLayout">
+          <item><widget class="QLabel" name="browseViewModeLabel"><property name="text"><string>Results view:</string></property></widget></item>
+          <item><widget class="QComboBox" name="browseViewModeCombo"><item><property name="text"><string>Text</string></property></item><item><property name="text"><string>Thumbnails</string></property></item></widget></item>
+          <item><spacer name="browseViewModeSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+         </layout>
+        </item>
         <item>
-         <widget class="QTableWidget" name="browseResultsTable">
+         <widget class="QStackedWidget" name="browseResultsStack">
+          <property name="currentIndex"><number>0</number></property>
+          <widget class="QWidget" name="browseTablePage">
+           <layout class="QVBoxLayout" name="browseTablePageLayout">
+            <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
+            <item>
+             <widget class="QTableWidget" name="browseResultsTable">
           <property name="editTriggers">
            <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
           </property>
@@ -63,6 +76,16 @@
           <property name="selectionBehavior">
            <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
           </property>
+         </widget>
+            </item>
+           </layout>
+          </widget>
+          <widget class="QWidget" name="browseThumbnailPage">
+           <layout class="QVBoxLayout" name="browseThumbnailPageLayout">
+            <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
+            <item><widget class="QListWidget" name="browseThumbnailGrid"/></item>
+           </layout>
+          </widget>
          </widget>
         </item>
        </layout>
