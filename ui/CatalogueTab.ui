@@ -55,8 +55,21 @@
           </item>
          </layout>
         </item>
+                <item>
+         <layout class="QHBoxLayout" name="catalogueViewModeLayout">
+          <item><widget class="QLabel" name="catalogueViewModeLabel"><property name="text"><string>Results view:</string></property></widget></item>
+          <item><widget class="QComboBox" name="catalogueViewModeCombo"><item><property name="text"><string>Text</string></property></item><item><property name="text"><string>Thumbnails</string></property></item></widget></item>
+          <item><spacer name="catalogueViewModeSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+         </layout>
+        </item>
         <item>
-         <widget class="QTableWidget" name="productsTable">
+         <widget class="QStackedWidget" name="catalogueResultsStack">
+          <property name="currentIndex"><number>0</number></property>
+          <widget class="QWidget" name="catalogueTablePage">
+           <layout class="QVBoxLayout" name="catalogueTablePageLayout">
+            <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
+            <item>
+             <widget class="QTableWidget" name="productsTable">
           <property name="editTriggers">
            <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
           </property>
@@ -69,6 +82,16 @@
           <property name="selectionBehavior">
            <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
           </property>
+         </widget>
+            </item>
+           </layout>
+          </widget>
+          <widget class="QWidget" name="catalogueThumbnailPage">
+           <layout class="QVBoxLayout" name="catalogueThumbnailPageLayout">
+            <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
+            <item><widget class="QListWidget" name="catalogueThumbnailGrid"/></item>
+           </layout>
+          </widget>
          </widget>
         </item>
         <item>
