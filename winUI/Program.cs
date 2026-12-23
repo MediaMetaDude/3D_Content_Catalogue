@@ -1,11 +1,15 @@
-namespace ThreeDContentCatalogue.WinUI;
+using System;
+using System.Windows.Forms;
 
-internal static class Program
+namespace ThreeDContentCatalogue.WinUI
 {
-    [STAThread]
-    private static void Main()
+    internal static class Program
     {
-        ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        [STAThread]
+        private static void Main()
+        {
+            ApplicationConfiguration.Initialize();
+            Application.Run(new MainForm());
+        }
     }
 }
