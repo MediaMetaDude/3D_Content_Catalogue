@@ -1124,6 +1124,10 @@ class MainWindow:
                            "advTagsEdit", "advProductIdEdit", "advArchiveEdit"):
             getattr(self.ui, field_name).returnPressed.connect(self.advanced_search)
         self.ui.browseButton.clicked.connect(self.browse_category)
+        self.ui.browseClearButton.clicked.connect(self.clear_browse_filters)
+        self.ui.browseSearchEdit.textChanged.connect(self.browse_category)
+        self.ui.browseSearchEdit.returnPressed.connect(self.browse_category)
+        self.ui.browseSubtypeCombo.currentIndexChanged.connect(self.browse_category)
         self.ui.saveSettingsButton.clicked.connect(self.save_settings)
         # Backup and setup controls are defined in MainWindow.ui; Python only
         # connects them to the existing import/export operations.
@@ -1152,7 +1156,7 @@ class MainWindow:
         self.refresh_all()
         self.fill_table(self.ui.advancedResultsTable, [])
         self.fill_table(self.ui.browseResultsTable, [])
-        self.ui.categoryCombo.currentIndexChanged.connect(self.browse_category)
+        self.ui.categoryCombo.currentIndexChanged.connect(self._browse_main_type_changed)
         # Start the CMS lookup after the main window has finished initialising.
         # It runs on the thread pool so a slow/unavailable CMS cannot delay startup.
         QTimer.singleShot(0, self.preload_cms_installation_cache)
@@ -1778,10 +1782,12 @@ class MainWindow:
         current = self.ui.categoryCombo.currentText()
         self.ui.categoryCombo.blockSignals(True)
         self.ui.categoryCombo.clear()
+        self.ui.categoryCombo.addItem("All main types")
         self.ui.categoryCombo.addItems(cats)
         if current:
             self.ui.categoryCombo.setCurrentText(current)
         self.ui.categoryCombo.blockSignals(False)
+        self.refresh_browse_subtypes(rows)
         self.backend_changed()
 
     def search_catalogue(self):
@@ -1830,13 +1836,58 @@ class MainWindow:
         self.fill_table(self.ui.advancedResultsTable, [])
         if "advanced" in self.view_stacks: self.view_stacks["advanced"][1].clear()
 
-    def browse_category(self):
+    @staticmethod
+    def _split_product_tags(value):
+        """Split the catalogue's simple comma/semicolon-separated tag field."""
+        return [part.strip() for part in re.split(r"[,;]", str(value or "")) if part.strip()]
+
+    def refresh_browse_subtypes(self, rows=None):
+        """Populate subtype choices from tags already present in the catalogue."""
+        rows = rows if rows is not None else self.all_products()
+        selected_main = self.ui.categoryCombo.currentText()
+        selected_subtype = self.ui.browseSubtypeCombo.currentText()
+        tags = set()
+        for row in rows:
+            category = str(row["category"] or "").strip()
+            if selected_main and selected_main != "All main types" and category.casefold() != selected_main.casefold():
+                continue
+            tags.update(self._split_product_tags(row["tags"]))
+        self.ui.browseSubtypeCombo.blockSignals(True)
+        self.ui.browseSubtypeCombo.clear()
+        self.ui.browseSubtypeCombo.addItem("All subtypes")
+        self.ui.browseSubtypeCombo.addItems(sorted(tags, key=str.casefold))
+        if selected_subtype:
+            self.ui.browseSubtypeCombo.setCurrentText(selected_subtype)
+        self.ui.browseSubtypeCombo.blockSignals(False)
+
+    def _browse_main_type_changed(self, *_args):
+        self.refresh_browse_subtypes()
+        self.browse_category()
+
+    def clear_browse_filters(self):
+        self.ui.browseSearchEdit.clear()
+        self.ui.categoryCombo.setCurrentIndex(0)
+        self.ui.browseSubtypeCombo.setCurrentIndex(0)
+        self.browse_category()
+
+    def browse_category(self, *_args):
         cat = self.ui.categoryCombo.currentText()
-        if not cat:
-            self.fill_table(self.ui.browseResultsTable, [])
-            if "browse" in self.view_stacks: self.view_stacks["browse"][1].clear()
-            return
-        rows = self.db.rows("SELECT * FROM products WHERE category=? ORDER BY name COLLATE NOCASE", (cat,))
+        subtype = self.ui.browseSubtypeCombo.currentText()
+        term = self.ui.browseSearchEdit.text().strip().casefold()
+        all_rows = self.all_products()
+        if cat and cat != "All main types":
+            all_rows = [row for row in all_rows
+                        if str(row["category"] or "").strip().casefold() == cat.casefold()]
+        if subtype and subtype != "All subtypes":
+            wanted = subtype.casefold()
+            all_rows = [row for row in all_rows
+                        if any(tag.casefold() == wanted for tag in self._split_product_tags(row["tags"]))]
+        if term:
+            def searchable(row):
+                return " ".join(str(row[key] or "") for key in
+                                ("name", "creator", "store", "store_product_id", "category", "tags")).casefold()
+            all_rows = [row for row in all_rows if term in searchable(row)]
+        rows = sorted(all_rows, key=lambda row: str(row["name"] or "").casefold())
         self.display_results("browse", rows)
 
     def add_product_tab(self):
