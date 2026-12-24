@@ -46,7 +46,7 @@
     <item>
      <widget class="QTabWidget" name="mainTabs">
       <property name="currentIndex">
-       <number>1</number>
+       <number>0</number>
       </property>
       <widget class="QWidget" name="catalogueTab">
        <attribute name="title">
@@ -78,6 +78,21 @@
       <widget class="QWidget" name="settingsTab">
        <attribute name="title">
         <string>Settings</string>
+       </attribute>
+      </widget>
+      <widget class="QWidget" name="dazCmsImprtTab">
+       <attribute name="title">
+        <string>DAZ CMS Import</string>
+       </attribute>
+      </widget>
+      <widget class="QWidget" name="installerMatchingTab">
+       <attribute name="title">
+        <string>Installer Matching</string>
+       </attribute>
+      </widget>
+      <widget class="QWidget" name="thumbnailCacheTab">
+       <attribute name="title">
+        <string>Thumbnail Cache</string>
        </attribute>
       </widget>
      </widget>

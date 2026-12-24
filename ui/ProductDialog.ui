@@ -178,7 +178,7 @@
      <item>
       <widget class="QLineEdit" name="editStoreUrlEdit">
        <property name="placeholderText">
-        <string>Paste a product URL or build a candidate below</string>
+        <string>Paste a product URL or generate a suggested URL below</string>
        </property>
       </widget>
      </item>
@@ -249,7 +249,7 @@
    <item>
     <widget class="QLabel" name="archivesHelpLabel">
      <property name="text">
-      <string>Add one or more ZIP, RAR, 7z, EXE or other package files. This records paths only; it does not extract or install them.</string>
+      <string>Add one or more ZIP, RAR, 7z, EXE or other package files. This only records the paths, it does not extract or install any content</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>

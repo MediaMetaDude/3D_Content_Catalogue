@@ -827,15 +827,15 @@ class ProductDialog(QDialog):
             slug = self._slugify_store_candidate(name, remove_apostrophes=False)
             url = f"https://www.renderotica.com/store/sku/{token}_{slug}"
         if not url:
-            self.ui.editStoreUrlStatusLabel.setText("No safe candidate generated — enter a verified URL if known.")
+            self.ui.editStoreUrlStatusLabel.setText("No safe URL generated — enter a verified URL if known.")
             return
         self.ui.editStoreUrlEdit.setText(url)
-        self.ui.editStoreUrlStatusLabel.setText("Candidate only — verify the page before saving as verified.")
+        self.ui.editStoreUrlStatusLabel.setText("Suggested URL — Please verify the page before saving.")
 
     def open_store_url(self):
         url = self.ui.editStoreUrlEdit.text().strip()
         if not url:
-            QMessageBox.information(self.ui, "No store URL", "Build a candidate or enter a product URL first.")
+            QMessageBox.information(self.ui, "No store URL", "Please check for a URL or enter a product URL first.")
             return
         if not re.match(r"^https?://", url, flags=re.IGNORECASE):
             QMessageBox.warning(self.ui, "Invalid URL", "The URL must start with http:// or https://.")
