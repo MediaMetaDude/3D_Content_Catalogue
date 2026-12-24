@@ -2781,6 +2781,7 @@ class MainWindow:
         self.storesTable.setColumnHidden(0, True)  # Internal database key, not user-facing.
         self.storesTable.setColumnWidth(1, 260)
         self.storesTable.setColumnWidth(2, 140)
+        self.storesTable.setColumnWidth(3, 100)
         self.saveStoreButton.clicked.connect(self.save_store)
         self.storeNameEdit.returnPressed.connect(self.save_store)
         self.storePrefixEdit.returnPressed.connect(self.save_store)
