@@ -1101,7 +1101,7 @@ class MainWindow:
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
         self.load_designer_tabs()
-        self.ui.resize(1120, 760)
+        # Let the window manager choose the available screen size; main() opens maximised.
         self.apply_theme()
         self.ui.catalogueSearchButton.clicked.connect(self.search_catalogue)
         self.ui.catalogueSearchEdit.returnPressed.connect(self.search_catalogue)
@@ -1885,8 +1885,16 @@ class MainWindow:
 
     def add_cms_import_tab(self):
         """Load the Designer-built DAZ CMS import tab and connect its behaviour."""
+        # Replace the Designer placeholder instead of appending a duplicate tab.
+        placeholder = self.ui.dazCmsImprtTab
+        index = self.ui.mainTabs.indexOf(placeholder)
+        if index < 0:
+            raise RuntimeError("MainWindow.ui is missing the DAZ CMS Import tab placeholder.")
         self.cmsTab = load_ui("CMSImportTab.ui")
-        self.ui.mainTabs.addTab(self.cmsTab, "DAZ CMS Import")
+        self.ui.mainTabs.removeTab(index)
+        self.ui.mainTabs.insertTab(index, self.cmsTab, "DAZ CMS Import")
+        placeholder.deleteLater()
+        self.ui.dazCmsImprtTab = self.cmsTab
 
         # Resolve widgets by their stable Designer object names. Keep application
         # behaviour here; the form's layout and visual properties live in the .ui.
@@ -2783,17 +2791,26 @@ class MainWindow:
 
     def refresh_stores(self):
         if not hasattr(self, "storesTable"): return
-        rows = self.db.rows("SELECT id,name,prefix FROM stores ORDER BY name COLLATE NOCASE")
+        rows = self.db.rows("""
+            SELECT s.id, s.name, s.prefix, COUNT(p.id) AS product_count
+            FROM stores AS s
+            LEFT JOIN products AS p
+              ON lower(trim(COALESCE(p.store, ''))) = lower(trim(s.name))
+            GROUP BY s.id, s.name, s.prefix
+            ORDER BY lower(s.name)
+        """)
         self.storesTable.setSortingEnabled(False)
         self.storesTable.setRowCount(0)
         for record in rows:
             r = self.storesTable.rowCount(); self.storesTable.insertRow(r)
-            for c, key in enumerate(("id", "name", "prefix")):
+            for c, key in enumerate(("id", "name", "prefix", "product_count")):
                 item = SortableTableWidgetItem(str(record[key] or ""))
                 if c == 0:
                     item.setData(Qt.ItemDataRole.UserRole, int(record[key] or 0))
                 elif c == 2 and str(record[key] or "").strip().isdigit():
                     item.setData(Qt.ItemDataRole.UserRole, int(str(record[key]).strip()))
+                elif c == 3:
+                    item.setData(Qt.ItemDataRole.UserRole, int(record[key] or 0))
                 self.storesTable.setItem(r, c, item)
         self.storesTable.setSortingEnabled(True)
 
@@ -2856,8 +2873,16 @@ class MainWindow:
 
     def add_installer_tab(self):
         """Load the Designer-built Installer Matching tab and connect its behaviour."""
+        # Replace the Designer placeholder instead of appending a duplicate tab.
+        placeholder = self.ui.installerMatchingTab
+        index = self.ui.mainTabs.indexOf(placeholder)
+        if index < 0:
+            raise RuntimeError("MainWindow.ui is missing the Installer Matching tab placeholder.")
         self.installerTab = load_ui("InstallerMatchingTab.ui")
-        self.ui.mainTabs.addTab(self.installerTab, "Installer Matching")
+        self.ui.mainTabs.removeTab(index)
+        self.ui.mainTabs.insertTab(index, self.installerTab, "Installer Matching")
+        placeholder.deleteLater()
+        self.ui.installerMatchingTab = self.installerTab
         def widget(widget_type, name):
             result = self.installerTab.findChild(widget_type, name)
             if result is None:
@@ -3357,8 +3382,16 @@ class MainWindow:
 
     def add_thumbnail_cache_tab(self):
         """Load the Designer-built Thumbnail Cache tab and connect its behaviour."""
+        # Replace the Designer placeholder instead of appending a duplicate tab.
+        placeholder = self.ui.thumbnailCacheTab
+        index = self.ui.mainTabs.indexOf(placeholder)
+        if index < 0:
+            raise RuntimeError("MainWindow.ui is missing the Thumbnail Cache tab placeholder.")
         self.thumbnailCacheTab = load_ui("ThumbnailCacheTab.ui")
-        self.ui.mainTabs.addTab(self.thumbnailCacheTab, "Thumbnail Cache")
+        self.ui.mainTabs.removeTab(index)
+        self.ui.mainTabs.insertTab(index, self.thumbnailCacheTab, "Thumbnail Cache")
+        placeholder.deleteLater()
+        self.ui.thumbnailCacheTab = self.thumbnailCacheTab
         self.thumbnailCacheUpdateButton = self.thumbnailCacheTab.findChild(
             QPushButton, "thumbnailCacheUpdateButton"
         )
@@ -3728,7 +3761,7 @@ def main():
             QMessageBox.critical(None, "Startup error", str(exc))
             return 1
 
-    window.show()
+    window.ui.showMaximized()
     app.aboutToQuit.connect(window.shutdown_owned_cms)
     return app.exec()
 
