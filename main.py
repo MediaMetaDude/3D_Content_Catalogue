@@ -1260,17 +1260,17 @@ class MainWindow:
 
         styles_dir = Path(__file__).resolve().parent / "styles"
         self._theme_paths = {
-            "Light (recommended)": styles_dir / "light.qss",
-            "Dark": styles_dir / "dark.qss",
+            "Mint (recommended)": styles_dir / "Mint.qss",
+            "Dark Mint": styles_dir / "Dark Mint.qss",
         }
         combo.blockSignals(True)
         try:
             combo.clear()
-            combo.addItems(["Light (recommended)", "Dark"])
+            combo.addItems(["Mint (recommended)", "Dark Mint"])
             reserved_labels = {name.casefold() for name in self._theme_paths}
             for theme_path in sorted(styles_dir.glob("*.qss"), key=lambda path: path.name.casefold()):
                 # The two built-in choices keep their friendly labels above.
-                if theme_path.stem.casefold() in {"light", "dark"}:
+                if theme_path.stem.casefold() in {"Mint", "Dark Mint"}:
                     continue
                 label = theme_path.stem
                 if label.casefold() in reserved_labels or combo.findText(label) >= 0:
@@ -1281,7 +1281,7 @@ class MainWindow:
             combo.blockSignals(False)
 
     def load_settings(self):
-        defaults = {"backend": "SQLite", "theme": "Light (recommended)", "sqlite_path": str(DEFAULT_DB),
+        defaults = {"backend": "SQLite", "theme": "Mint (recommended)", "sqlite_path": str(DEFAULT_DB),
                     "installer_root": "",
                     "maria_host": "localhost", "maria_port": 3306, "maria_user": "",
                     "maria_password": "", "maria_database": "3d_content_catalogue"}
