@@ -96,7 +96,7 @@
      <item row="5" column="0">
       <widget class="QLabel" name="categoryLabel">
        <property name="text">
-        <string>Product type / category</string>
+        <string>Product type / Category</string>
        </property>
       </widget>
      </item>

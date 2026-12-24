@@ -48,17 +48,25 @@
       </widget>
      </item>
      <item row="2" column="1">
-      <widget class="QLineEdit" name="advStoreEdit"/>
+      <widget class="QLineEdit" name="advStoreEdit">
+       <property name="placeholderText">
+        <string>e.g. DAZ Store, Renderosity</string>
+       </property>
+      </widget>
      </item>
      <item row="3" column="0">
       <widget class="QLabel" name="categoryLabel">
        <property name="text">
-        <string>Category / type</string>
+        <string>Product type / Category</string>
        </property>
       </widget>
      </item>
      <item row="3" column="1">
-      <widget class="QLineEdit" name="advCategoryEdit"/>
+      <widget class="QLineEdit" name="advCategoryEdit">
+       <property name="placeholderText">
+        <string>e.g. Character, Hair, Clothing, Prop</string>
+       </property>
+      </widget>
      </item>
      <item row="4" column="0">
       <widget class="QLabel" name="tagsLabel">
