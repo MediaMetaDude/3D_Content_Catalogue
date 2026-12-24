@@ -36,6 +36,7 @@
      <column><property name="text"><string>ID</string></property></column>
      <column><property name="text"><string>Store name</string></property></column>
      <column><property name="text"><string>Prefix</string></property></column>
+     <column><property name="text"><string>Products</string></property></column>
     </widget>
    </item>
   </layout>
