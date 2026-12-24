@@ -14,14 +14,14 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from PySide6.QtCore import QFile, Qt, QSize, QTimer, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl
-from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices
+from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices, QIntValidator
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
     QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QProgressBar,
-    QSplitter, QScrollArea, QFrame, QSizePolicy,
+    QSplitter, QScrollArea, QFrame, QSizePolicy, QToolButton,
 )
 
 
@@ -419,6 +419,96 @@ APP_DIR = Path.home() / "3D_Content_Catalogue"
 SETTINGS_FILE = APP_DIR / "settings.json"
 DEFAULT_DB = APP_DIR / "catalogue.sqlite3"
 UI_DIR = Path(__file__).resolve().parent / "ui"
+
+# Fixed user-facing taxonomy for Browse by Type. This is deliberately curated:
+# dropdown choices never come from product names, filenames, or arbitrary CMS keywords.
+BROWSE_TAXONOMY = {
+    "Characters & Figures": {
+        "Characters": (), "Figures": (), "Shapes": (), "Body Morphs": (),
+        "Head Morphs": (), "Expressions": (), "Anatomy": (), "Skin": (),
+        "Eyes": (), "Makeup": (), "Tattoos": (),
+    },
+    "Clothing": {
+        "Dress": ("Dresses",), "Pants": ("Trousers", "Jeans", "Leggings"),
+        "Top": ("Tops",), "Shirt": ("Shirts", "Blouse", "Blouses", "T-Shirt", "T-Shirts"),
+        "Skirt": ("Skirts",), "Shorts": (), "Jacket": ("Jackets",), "Coat": ("Coats",),
+        "Vest": ("Vests",), "Sweater": ("Sweaters", "Jumper", "Jumpers", "Cardigan", "Cardigans"),
+        "Hoodie": ("Hoodies",), "Bodysuit": ("Bodysuits",), "Tunic": ("Tunics",),
+        "Underwear": ("Lingerie",), "Bra": ("Bras",), "Panties": ("Briefs",),
+        "Swimwear": ("Swimsuit", "Swimsuits", "Bikini", "Bikinis"),
+        "Footwear": (), "Boots": (), "Shoes": (), "Sandals": (), "Heels": ("High Heels",),
+        "Slippers": (), "Socks": (), "Tights": ("Pantyhose",), "Gloves": (),
+        "Headwear": ("Hats", "Caps"), "Armour": ("Armor",), "Belts": ("Belt",),
+        "Scarves": ("Scarf",), "Ties": ("Tie",), "Capes & Cloaks": ("Cape", "Cloak", "Cloaks"),
+        "Clothing Accessories": ("Clothing Accessory", "Clothing Accessories"),
+    },
+    "Poses & Expressions": {
+        "Body Poses": (), "Hand Poses": (), "Facial Expressions": ("Expressions",),
+        "Multi-Figure Poses": (), "Pose Sets": (),
+    },
+    "Hair": {
+        "Hairstyles": ("Hair",), "Hair Materials": (), "Hair Accessories": (),
+        "Beards": ("Facial Hair",),
+    },
+    "Props & Furniture": {
+        "Furniture": (), "Decor": ("Decoration",), "Architecture": (),
+        "Vehicles": (), "Tools": (), "Weapons": (), "Food": (), "Plants": (),
+        "Household Items": (), "Containers": (), "Electrical": (), "Effects": (),
+        "Industrial": (), "Kitchenware": (), "Machinery": (), "Medical": (),
+        "Musical Instruments": ("Musical",), "Office": (), "Sports": (),
+        "Toys": (), "Other Props": ("Props", "Prop"),
+    },
+    "Environments & Scenes": {
+        "Interiors": ("Interior", "Rooms", "Room"), "Exteriors": ("Exterior",),
+        "Buildings": ("Building",), "Landscapes": ("Landscape",),
+        "Complete Scenes": ("Scene", "Set", "Scenes"), "Environment Assets": ("Environments",),
+    },
+    "Lighting & HDRI": {
+        "Lights": ("Light",), "Light Sets": (), "HDRI Maps": ("HDRI", "Environment Maps"),
+        "Lighting Presets": (),
+    },
+    "Materials & Shaders": {
+        "Skin Materials": (), "Eye Materials": (), "Hair Materials": (),
+        "Clothing Materials": (), "Shaders": ("Shader Sets", "Shader"),
+        "Layered-Image Materials": ("Layered-Image", "LIE"),
+        "Fabric": (), "Metal": (), "Wood": (), "Glass": (),
+    },
+    "Animation": {
+        "Animations": ("Animation",), "Motion Assets": ("Motion",),
+    },
+    "Cameras & Rendering": {
+        "Cameras": ("Camera",), "Camera Presets": (), "Render Settings": (),
+        "Render Tools": (),
+    },
+    "Scripts & Utilities": {
+        "Scripts": ("Script",), "Utilities": ("Utility",), "Documentation": ("Documents", "Readme"),
+        "Helper Tools": ("Tools",),
+    },
+    "Simulation & Modifiers": {
+        "Simulation Settings": ("Simulation",), "Smoothing": ("Smooth",),
+        "Modifiers": ("Modifier",), "Visibility": (), "Reset Utilities": ("Reset",),
+    },
+}
+
+BROWSE_MAIN_TYPE_ALIASES = {
+    "Characters & Figures": ("Figures", "Figure", "Characters", "Character", "Shaping", "Anatomy"),
+    "Clothing": ("Clothes", "Clothing", "Wardrobe", "Wearables", "Preset/Wearables", "Garments"),
+    "Poses & Expressions": ("Poses", "Pose", "Expressions", "Expression"),
+    "Hair": ("Hair", "Hair Products"),
+    "Props & Furniture": ("Props", "Prop", "Accessories", "Furniture"),
+    "Environments & Scenes": ("Environments", "Environment", "Scenes", "Scene", "Set"),
+    "Lighting & HDRI": ("Lighting", "Lights", "HDRI"),
+    "Materials & Shaders": ("Materials", "Material", "Shaders", "Shader Sets", "Layered-Image"),
+    "Animation": ("Animations", "Motion"),
+    "Cameras & Rendering": ("Cameras", "Camera", "Rendering", "Render Settings"),
+    "Scripts & Utilities": ("Scripts", "Utilities", "Documents", "Documentation"),
+    "Simulation & Modifiers": ("Simulation", "Modifiers", "Visibility", "Reset"),
+}
+
+BROWSE_SUBTYPE_ALIASES = {
+    main_type: {subtype: aliases for subtype, aliases in subtype_map.items() if aliases}
+    for main_type, subtype_map in BROWSE_TAXONOMY.items()
+}
 
 
 @lru_cache(maxsize=1)
@@ -827,15 +917,15 @@ class ProductDialog(QDialog):
             slug = self._slugify_store_candidate(name, remove_apostrophes=False)
             url = f"https://www.renderotica.com/store/sku/{token}_{slug}"
         if not url:
-            self.ui.editStoreUrlStatusLabel.setText("No safe candidate generated — enter a verified URL if known.")
+            self.ui.editStoreUrlStatusLabel.setText("No safe URL generated — enter a verified URL if known.")
             return
         self.ui.editStoreUrlEdit.setText(url)
-        self.ui.editStoreUrlStatusLabel.setText("Candidate only — verify the page before saving as verified.")
+        self.ui.editStoreUrlStatusLabel.setText("Suggested URL — Please verify the page before saving.")
 
     def open_store_url(self):
         url = self.ui.editStoreUrlEdit.text().strip()
         if not url:
-            QMessageBox.information(self.ui, "No store URL", "Build a candidate or enter a product URL first.")
+            QMessageBox.information(self.ui, "No store URL", "Please check for a URL or enter a product URL first.")
             return
         if not re.match(r"^https?://", url, flags=re.IGNORECASE):
             QMessageBox.warning(self.ui, "Invalid URL", "The URL must start with http:// or https://.")
@@ -1100,7 +1190,8 @@ class MainWindow:
             self.settings["backend"] = startup_backend_override
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
-        self.ui.resize(1120, 760)
+        self.load_designer_tabs()
+        # Let the window manager choose the available screen size; main() opens maximised.
         self.apply_theme()
         self.ui.catalogueSearchButton.clicked.connect(self.search_catalogue)
         self.ui.catalogueSearchEdit.returnPressed.connect(self.search_catalogue)
@@ -1123,22 +1214,17 @@ class MainWindow:
                            "advTagsEdit", "advProductIdEdit", "advArchiveEdit"):
             getattr(self.ui, field_name).returnPressed.connect(self.advanced_search)
         self.ui.browseButton.clicked.connect(self.browse_category)
+        self.ui.browseClearButton.clicked.connect(self.clear_browse_filters)
+        self.ui.browseSearchEdit.textChanged.connect(self.browse_category)
+        self.ui.browseSearchEdit.returnPressed.connect(self.browse_category)
+        self.ui.browseSubtypeCombo.currentIndexChanged.connect(self.browse_category)
         self.ui.saveSettingsButton.clicked.connect(self.save_settings)
-        # Import/export tools are added programmatically so the Designer layout stays simple.
-        self.exportSetupButton = QPushButton("Export Setup…")
-        self.importSetupButton = QPushButton("Import Setup…")
-        self.exportCatalogueButton = QPushButton("Export Catalogue…")
-        self.importCatalogueButton = QPushButton("Import Catalogue…")
-        settings_tab = self.ui.findChild(QWidget, "settingsTab")
-        settings_buttons = settings_tab.findChild(QHBoxLayout, "settingsButtons") if settings_tab else None
-        if settings_buttons:
-            for button in (self.exportSetupButton, self.importSetupButton,
-                           self.exportCatalogueButton, self.importCatalogueButton):
-                settings_buttons.addWidget(button)
-        self.exportSetupButton.clicked.connect(self.export_setup)
-        self.importSetupButton.clicked.connect(self.import_setup)
-        self.exportCatalogueButton.clicked.connect(self.export_catalogue)
-        self.importCatalogueButton.clicked.connect(self.import_catalogue)
+        # Backup and setup controls are defined in MainWindow.ui; Python only
+        # connects them to the existing import/export operations.
+        self.ui.exportSetupButton.clicked.connect(self.export_setup)
+        self.ui.importSetupButton.clicked.connect(self.import_setup)
+        self.ui.exportCatalogueButton.clicked.connect(self.export_catalogue)
+        self.ui.importCatalogueButton.clicked.connect(self.import_catalogue)
         self.ui.testConnectionButton.clicked.connect(self.test_connection)
         self.ui.themeCombo.currentIndexChanged.connect(self.apply_theme)
         self.add_product_tab()
@@ -1160,7 +1246,7 @@ class MainWindow:
         self.refresh_all()
         self.fill_table(self.ui.advancedResultsTable, [])
         self.fill_table(self.ui.browseResultsTable, [])
-        self.ui.categoryCombo.currentIndexChanged.connect(self.browse_category)
+        self.ui.categoryCombo.currentIndexChanged.connect(self._browse_main_type_changed)
         # Start the CMS lookup after the main window has finished initialising.
         # It runs on the thread pool so a slow/unavailable CMS cannot delay startup.
         QTimer.singleShot(0, self.preload_cms_installation_cache)
@@ -1368,10 +1454,12 @@ class MainWindow:
 
     def backend_changed(self, *_):
         maria = self.ui.backendCombo.currentText() == "MariaDB"
-        # Enable the whole composite control as well as each child. Qt disables
-        # descendants when a parent is disabled, so enabling only the spinbox
-        # cannot make it interactive if the wrapper has been disabled.
-        self.ui.mariaPortControl.setEnabled(maria)
+        # Find the composite wrapper by object name. QUiLoader does not
+        # consistently expose nested container widgets as Python attributes.
+        # Keep the child controls enabled/disabled explicitly as well.
+        maria_port_control = self.ui.findChild(QWidget, "mariaPortControl")
+        if maria_port_control is not None:
+            maria_port_control.setEnabled(maria)
         for name in (
             "mariaHostEdit", "mariaPortSpin", "mariaPortDecreaseButton",
             "mariaPortIncreaseButton", "mariaUserEdit", "mariaPasswordEdit",
@@ -1695,11 +1783,27 @@ class MainWindow:
         table.setColumnCount(len(self.HEADERS))
         table.setHorizontalHeaderLabels(self.HEADERS)
         table.setColumnHidden(0, True)
-        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header = table.horizontalHeader()
+        # Keep every visible column manually resizable, but give the table useful
+        # starting widths so product names do not wrap into narrow strips on launch.
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(70)
+        initial_widths = {
+            1: 340,  # Product name
+            2: 145,  # Creator
+            3: 130,  # Store
+            4: 105,  # Product ID
+            5: 110,  # Type
+            6: 150,  # Tags
+            7: 110,  # Archives
+        }
+        for column, width in initial_widths.items():
+            table.setColumnWidth(column, width)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSortingEnabled(False)
-        table.horizontalHeader().setSortIndicatorShown(True)
+        header.setSortIndicatorShown(True)
 
     def display_store_name(self, value):
         """Return a human-readable store name when products.store contains a Stores-table ID.
@@ -1764,14 +1868,15 @@ class MainWindow:
         self.fill_table(self.ui.productsTable, rows)
         self.display_results("catalogue", rows)
         self.ui.recordCountLabel.setText(f"{len(rows)} products")
-        cats = sorted({str(r["category"] or "").strip() for r in rows if str(r["category"] or "").strip()}, key=str.casefold)
         current = self.ui.categoryCombo.currentText()
         self.ui.categoryCombo.blockSignals(True)
         self.ui.categoryCombo.clear()
-        self.ui.categoryCombo.addItems(cats)
+        self.ui.categoryCombo.addItem("All main types")
+        self.ui.categoryCombo.addItems(BROWSE_TAXONOMY.keys())
         if current:
             self.ui.categoryCombo.setCurrentText(current)
         self.ui.categoryCombo.blockSignals(False)
+        self.refresh_browse_subtypes(rows)
         self.backend_changed()
 
     def search_catalogue(self):
@@ -1820,13 +1925,104 @@ class MainWindow:
         self.fill_table(self.ui.advancedResultsTable, [])
         if "advanced" in self.view_stacks: self.view_stacks["advanced"][1].clear()
 
-    def browse_category(self):
+    @staticmethod
+    def _split_product_tags(value):
+        """Split the catalogue's simple comma/semicolon-separated tag field."""
+        return [part.strip() for part in re.split(r"[,;]", str(value or "")) if part.strip()]
+
+    @staticmethod
+    def _browse_normalise_label(value):
+        """Normalise a known category/tag label for taxonomy alias matching."""
+        return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+
+    def _browse_row_labels(self, row):
+        """Return only curated classification fields; never use product names or filenames."""
+        return [str(row["category"] or "").strip()] + self._split_product_tags(row["tags"])
+
+    def _browse_row_matches_main_type(self, row, main_type):
+        if not main_type or main_type == "All main types":
+            return True
+        allowed = BROWSE_TAXONOMY.get(main_type, {})
+        aliases = {self._browse_normalise_label(main_type)}
+        aliases.update(self._browse_normalise_label(v) for v in BROWSE_MAIN_TYPE_ALIASES.get(main_type, ()))
+        subtype_aliases = set()
+        for subtype in allowed:
+            subtype_aliases.add(self._browse_normalise_label(subtype))
+            subtype_aliases.update(
+                self._browse_normalise_label(v)
+                for v in BROWSE_SUBTYPE_ALIASES.get(main_type, {}).get(subtype, ())
+            )
+        for label in self._browse_row_labels(row):
+            normalised = self._browse_normalise_label(label)
+            if normalised in aliases or normalised in subtype_aliases:
+                return True
+        return False
+
+    def _browse_row_matches_subtype(self, row, main_type, subtype):
+        if not subtype or subtype == "All subtypes":
+            return True
+        labels = {self._browse_normalise_label(v) for v in self._browse_row_labels(row)}
+        aliases = {self._browse_normalise_label(subtype)}
+        aliases.update(
+            self._browse_normalise_label(v)
+            for v in BROWSE_SUBTYPE_ALIASES.get(main_type, {}).get(subtype, ())
+        )
+        return bool(labels & aliases)
+
+    def refresh_browse_subtypes(self, rows=None):
+        """Show only subtypes belonging to the selected curated main type."""
+        selected_main = self.ui.categoryCombo.currentText()
+        selected_subtype = self.ui.browseSubtypeCombo.currentText()
+        subtypes = []
+        if selected_main in BROWSE_TAXONOMY:
+            main_labels = {
+                self._browse_normalise_label(selected_main),
+                *(self._browse_normalise_label(value)
+                  for value in BROWSE_MAIN_TYPE_ALIASES.get(selected_main, ())),
+            }
+            subtypes = [
+                subtype for subtype in BROWSE_TAXONOMY[selected_main]
+                if self._browse_normalise_label(subtype) not in main_labels
+            ]
+        self.ui.browseSubtypeCombo.blockSignals(True)
+        self.ui.browseSubtypeCombo.clear()
+        self.ui.browseSubtypeCombo.addItem("All subtypes")
+        self.ui.browseSubtypeCombo.addItems(subtypes)
+        if selected_subtype and self.ui.browseSubtypeCombo.findText(selected_subtype) >= 0:
+            self.ui.browseSubtypeCombo.setCurrentText(selected_subtype)
+        self.ui.browseSubtypeCombo.setEnabled(selected_main in BROWSE_TAXONOMY)
+        self.ui.browseSubtypeCombo.setToolTip(
+            "Choose a subtype for the selected main type."
+            if selected_main in BROWSE_TAXONOMY
+            else "Select a main type first to see its subtypes."
+        )
+        self.ui.browseSubtypeCombo.blockSignals(False)
+
+    def _browse_main_type_changed(self, *_args):
+        self.refresh_browse_subtypes()
+        self.browse_category()
+
+    def clear_browse_filters(self):
+        self.ui.browseSearchEdit.clear()
+        self.ui.categoryCombo.setCurrentIndex(0)
+        self.ui.browseSubtypeCombo.setCurrentIndex(0)
+        self.browse_category()
+
+    def browse_category(self, *_args):
         cat = self.ui.categoryCombo.currentText()
-        if not cat:
-            self.fill_table(self.ui.browseResultsTable, [])
-            if "browse" in self.view_stacks: self.view_stacks["browse"][1].clear()
-            return
-        rows = self.db.rows("SELECT * FROM products WHERE category=? ORDER BY name COLLATE NOCASE", (cat,))
+        subtype = self.ui.browseSubtypeCombo.currentText()
+        term = self.ui.browseSearchEdit.text().strip().casefold()
+        all_rows = self.all_products()
+        if cat and cat != "All main types":
+            all_rows = [row for row in all_rows if self._browse_row_matches_main_type(row, cat)]
+        if subtype and subtype != "All subtypes":
+            all_rows = [row for row in all_rows if self._browse_row_matches_subtype(row, cat, subtype)]
+        if term:
+            def searchable(row):
+                return " ".join(str(row[key] or "") for key in
+                                ("name", "creator", "store", "store_product_id", "category", "tags")).casefold()
+            all_rows = [row for row in all_rows if term in searchable(row)]
+        rows = sorted(all_rows, key=lambda row: str(row["name"] or "").casefold())
         self.display_results("browse", rows)
 
     def add_product_tab(self):
@@ -1854,78 +2050,126 @@ class MainWindow:
             widget.clear()
         self.add_form.ui.descriptionEdit.clear()
 
+    def load_designer_tabs(self):
+        """Replace main-window placeholders with independently editable Designer forms."""
+        tab_specs = (
+            ("catalogueTab", "CatalogueTab.ui", "Catalogue"),
+            ("advancedSearchTab", "AdvancedSearchTab.ui", "Advanced Search"),
+            ("browseTab", "BrowseByTypeTab.ui", "Browse by Type"),
+            ("settingsTab", "SettingsTab.ui", "Settings"),
+        )
+        selected_index = self.ui.mainTabs.currentIndex()
+        for object_name, filename, title in tab_specs:
+            placeholder = self.ui.findChild(QWidget, object_name)
+            index = self.ui.mainTabs.indexOf(placeholder) if placeholder is not None else -1
+            if index < 0:
+                raise RuntimeError(
+                    f"MainWindow.ui is missing the {title} tab placeholder ({object_name})."
+                )
+            tab = load_ui(filename)
+            self.ui.mainTabs.removeTab(index)
+            self.ui.mainTabs.insertTab(index, tab, title)
+            placeholder.deleteLater()
+            # Keep existing controller references working while the actual layouts
+            # live in their own Designer files. A visual edit no longer requires
+            # changing every self.ui.<widget> reference throughout this module.
+            setattr(self.ui, object_name, tab)
+            for child in tab.findChildren(QWidget):
+                child_name = child.objectName()
+                if child_name:
+                    setattr(self.ui, child_name, child)
+        self.ui.mainTabs.setCurrentIndex(
+            max(0, min(selected_index, self.ui.mainTabs.count() - 1))
+        )
+
     def add_cms_import_tab(self):
-        """Read-only importer from the DAZ CMS into the separate catalogue database."""
-        from PySide6.QtWidgets import QFormLayout, QGroupBox, QPlainTextEdit, QSpinBox
-        self.cmsTab = QWidget()
-        self.cmsTab.setObjectName("cmsImportTab")
-        self.ui.mainTabs.addTab(self.cmsTab, "DAZ CMS Import")
-        layout = QVBoxLayout(self.cmsTab)
-        intro = QLabel(
-            "Read product records from DAZ CMS PostgreSQL and import them into this catalogue's own database. "
-            "The DAZ CMS connection is opened read-only; this importer never inserts, updates or deletes DAZ records."
-        )
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        group = QGroupBox("DAZ CMS connection")
-        form = QFormLayout(group)
-        self.cmsHostEdit = QLineEdit(str(self.settings.get("cms_host", "localhost")))
-        self.cmsPortSpin = QSpinBox(); self.cmsPortSpin.setRange(1, 65535); self.cmsPortSpin.setValue(int(self.settings.get("cms_port", 17237)))
-        self.cmsDatabaseEdit = QLineEdit(str(self.settings.get("cms_database", "Content")))
-        self.cmsSchemaEdit = QLineEdit(str(self.settings.get("cms_schema", "dzcontent")))
-        self.cmsUserEdit = QLineEdit(str(self.settings.get("cms_user", "dzcms")))
-        self.cmsPasswordEdit = QLineEdit(str(self.settings.get("cms_password", ""))); self.cmsPasswordEdit.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow("Host", self.cmsHostEdit)
-        form.addRow("Port", self.cmsPortSpin)
-        form.addRow("Database", self.cmsDatabaseEdit)
-        form.addRow("Schema", self.cmsSchemaEdit)
-        form.addRow("Username", self.cmsUserEdit)
-        form.addRow("Password (if required)", self.cmsPasswordEdit)
-        layout.addWidget(group)
-        note = QLabel(
-            "Content roots are read automatically from the DAZ CMS database. Thumbnail paths are checked against those roots. "
-            "A missing image is reported; no guessed JPG/PNG paths are generated. Product type is left blank because this import does not infer it."
-        )
-        note.setWordWrap(True); layout.addWidget(note)
-        buttons = QHBoxLayout()
-        self.cmsSaveButton = QPushButton("Save CMS Settings")
+        """Load the Designer-built DAZ CMS import tab and connect its behaviour."""
+        # Replace the Designer placeholder instead of appending a duplicate tab.
+        placeholder = self.ui.dazCmsImprtTab
+        index = self.ui.mainTabs.indexOf(placeholder)
+        if index < 0:
+            raise RuntimeError("MainWindow.ui is missing the DAZ CMS Import tab placeholder.")
+        self.cmsTab = load_ui("CMSImportTab.ui")
+        self.ui.mainTabs.removeTab(index)
+        self.ui.mainTabs.insertTab(index, self.cmsTab, "DAZ CMS Import")
+        placeholder.deleteLater()
+        self.ui.dazCmsImprtTab = self.cmsTab
+
+        # Resolve widgets by their stable Designer object names. Keep application
+        # behaviour here; the form's layout and visual properties live in the .ui.
+        def widget(widget_type, name):
+            result = self.cmsTab.findChild(widget_type, name)
+            if result is None:
+                raise RuntimeError(f"CMSImportTab.ui is missing required widget: {name}")
+            return result
+
+        self.cmsHostEdit = widget(QLineEdit, "cmsHostEdit")
+        self.cmsPortControl = widget(QWidget, "cmsPortControl")
+        self.cmsPortEdit = widget(QLineEdit, "cmsPortEdit")
+        self.cmsPortDecreaseButton = widget(QToolButton, "cmsPortDecreaseButton")
+        self.cmsPortIncreaseButton = widget(QToolButton, "cmsPortIncreaseButton")
+        self.cmsDatabaseEdit = widget(QLineEdit, "cmsDatabaseEdit")
+        self.cmsSchemaEdit = widget(QLineEdit, "cmsSchemaEdit")
+        self.cmsUserEdit = widget(QLineEdit, "cmsUserEdit")
+        self.cmsPasswordEdit = widget(QLineEdit, "cmsPasswordEdit")
+        self.cmsSaveButton = widget(QPushButton, "cmsSaveButton")
+        self.cmsTestButton = widget(QPushButton, "cmsTestButton")
+        self.cmsImportButton = widget(QPushButton, "cmsImportButton")
+        self.cmsUpdateButton = widget(QPushButton, "cmsUpdateButton")
+        self.cmsSummary = widget(QLabel, "cmsSummary")
+        self.cmsReport = widget(QTableWidget, "cmsReport")
+
+        self.cmsHostEdit.setText(str(self.settings.get("cms_host", "localhost")))
+        try:
+            cms_port = max(1, min(65535, int(self.settings.get("cms_port", 17237))))
+        except (TypeError, ValueError):
+            cms_port = 17237
+        self.cmsPortEdit.setText(str(cms_port))
+        self.cmsPortEdit.setValidator(QIntValidator(1, 65535, self.cmsPortEdit))
+        self.cmsPortEdit.setMaxLength(5)
+        self.cmsDatabaseEdit.setText(str(self.settings.get("cms_database", "Content")))
+        self.cmsSchemaEdit.setText(str(self.settings.get("cms_schema", "dzcontent")))
+        self.cmsUserEdit.setText(str(self.settings.get("cms_user", "dzcms")))
+        self.cmsPasswordEdit.setText(str(self.settings.get("cms_password", "")))
+
+        self.cmsPortDecreaseButton.clicked.connect(lambda: self.adjust_cms_port(-1))
+        self.cmsPortIncreaseButton.clicked.connect(lambda: self.adjust_cms_port(1))
         self.cmsSaveButton.clicked.connect(self.save_cms_settings)
-        self.cmsTestButton = QPushButton("Test Read-only Connection")
         self.cmsTestButton.clicked.connect(self.test_cms_connection)
-        self.cmsImportButton = QPushButton("Full Import")
         self.cmsImportButton.clicked.connect(lambda: self.import_cms_products(update_only=False))
-        self.cmsImportButton.setToolTip("Read the CMS product list and rebuild/enrich the catalogue import. Use for the initial import or a deliberate full refresh.")
-        self.cmsUpdateButton = QPushButton("Update Catalogue")
         self.cmsUpdateButton.clicked.connect(lambda: self.import_cms_products(update_only=True))
-        self.cmsUpdateButton.setToolTip("Find products in DAZ CMS that are not yet in this catalogue, then import only those products.")
-        buttons.addWidget(self.cmsSaveButton); buttons.addWidget(self.cmsTestButton); buttons.addWidget(self.cmsImportButton); buttons.addWidget(self.cmsUpdateButton); buttons.addStretch(1)
-        layout.addLayout(buttons)
-        self.cmsSummary = QLabel("Not connected yet.")
-        self.cmsSummary.setWordWrap(True); layout.addWidget(self.cmsSummary)
-        self.cmsReport = QTableWidget(0, 4)
+
+        # These table sizing details are configured in code because QTableWidget's
+        # per-section header sizing is not fully represented in Designer.
         self.cmsReport.setSortingEnabled(True)
         self.cmsReport.horizontalHeader().setSortIndicatorShown(True)
-        self.cmsReport.setHorizontalHeaderLabels(["Product", "Store ID", "Thumbnail path", "Thumbnail status"])
         self.cmsReport.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.cmsReport.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        # Keep every CMS report column user-resizable. Stretch mode on selected columns
-        # made the table difficult to adjust and could clip the final heading.
         cms_header = self.cmsReport.horizontalHeader()
         cms_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        cms_header.setMinimumSectionSize(80)
-        self.cmsReport.setColumnWidth(0, 260)  # Product
-        self.cmsReport.setColumnWidth(1, 100)  # Store ID
-        self.cmsReport.setColumnWidth(2, 360)  # Thumbnail path
-        self.cmsReport.setColumnWidth(3, 160)  # Thumbnail status
-        self.cmsReport.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.cmsReport.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        layout.addWidget(self.cmsReport, 1)
+        cms_header.setStretchLastSection(False)
+        cms_header.setMinimumSectionSize(55)
+        self.cmsReport.setColumnWidth(0, 260)
+        self.cmsReport.setColumnWidth(1, 100)
+        self.cmsReport.setColumnWidth(2, 360)
+        self.cmsReport.setColumnWidth(3, 160)
+
+    def cms_port_value(self):
+        try:
+            return max(1, min(65535, int(self.cmsPortEdit.text().strip())))
+        except (TypeError, ValueError):
+            return 17237
+
+    def adjust_cms_port(self, delta):
+        self.cmsPortEdit.setText(
+            str(max(1, min(65535, self.cms_port_value() + delta)))
+        )
 
     def save_cms_settings(self):
         try:
             self.settings.update({
                 "cms_host": self.cmsHostEdit.text().strip() or "localhost",
-                "cms_port": self.cmsPortSpin.value(),
+                "cms_port": self.cms_port_value(),
                 "cms_database": self.cmsDatabaseEdit.text().strip() or "Content",
                 "cms_schema": self.cmsSchemaEdit.text().strip() or "dzcontent",
                 "cms_user": self.cmsUserEdit.text().strip() or "dzcms",
@@ -1939,7 +2183,7 @@ class MainWindow:
     def cms_connection_values(self):
         return {
             "host": self.cmsHostEdit.text().strip() or "localhost",
-            "port": self.cmsPortSpin.value(),
+            "port": self.cms_port_value(),
             "dbname": self.cmsDatabaseEdit.text().strip() or "Content",
             "user": self.cmsUserEdit.text().strip() or "dzcms",
             "password": self.cmsPasswordEdit.text(),
@@ -2702,31 +2946,41 @@ class MainWindow:
         return found
 
     def add_store_tab(self):
-        tab = self.ui.storeTab
-        layout = tab.layout()
-        intro = QLabel("Define each store and the product-ID prefix used by its products. The catalogue can then fill the Store and Prefix fields automatically.")
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        form = QHBoxLayout()
-        self.storeNameEdit = QLineEdit(); self.storeNameEdit.setPlaceholderText("Store name, e.g. DAZ 3D")
-        self.storePrefixEdit = QLineEdit(); self.storePrefixEdit.setPlaceholderText("Prefix"); self.storePrefixEdit.setMaxLength(64); self.storePrefixEdit.setMaximumWidth(180)
-        form.addWidget(QLabel("Store name")); form.addWidget(self.storeNameEdit, 2)
-        form.addWidget(QLabel("Prefix")); form.addWidget(self.storePrefixEdit, 1)
-        layout.addLayout(form)
-        buttons = QHBoxLayout()
-        self.saveStoreButton = QPushButton("Add / Update Store")
-        self.deleteStoreButton = QPushButton("Delete Selected")
-        self.clearStoreButton = QPushButton("Clear Fields")
-        buttons.addWidget(self.saveStoreButton); buttons.addWidget(self.deleteStoreButton); buttons.addWidget(self.clearStoreButton); buttons.addStretch(1)
-        layout.addLayout(buttons)
-        self.storesTable = QTableWidget(0, 3)
+        """Load the Designer-built Stores tab and connect its existing behaviour."""
+        # Replace the empty Stores placeholder already defined in MainWindow.ui,
+        # preserving its tab position instead of adding a duplicate tab.
+        store_index = self.ui.mainTabs.indexOf(self.ui.storeTab)
+        if store_index < 0:
+            raise RuntimeError("MainWindow.ui is missing the Stores tab placeholder.")
+        self.ui.mainTabs.removeTab(store_index)
+        self.ui.storeTab.deleteLater()
+        self.storeTab = load_ui("StoreTab.ui")
+        self.ui.mainTabs.insertTab(store_index, self.storeTab, "Stores")
+        self.storeNameEdit = self.storeTab.findChild(QLineEdit, "storeNameEdit")
+        self.storePrefixEdit = self.storeTab.findChild(QLineEdit, "storePrefixEdit")
+        self.saveStoreButton = self.storeTab.findChild(QPushButton, "saveStoreButton")
+        self.deleteStoreButton = self.storeTab.findChild(QPushButton, "deleteStoreButton")
+        self.clearStoreButton = self.storeTab.findChild(QPushButton, "clearStoreButton")
+        self.storesTable = self.storeTab.findChild(QTableWidget, "storesTable")
+        required = (
+            self.storeNameEdit, self.storePrefixEdit, self.saveStoreButton,
+            self.deleteStoreButton, self.clearStoreButton, self.storesTable,
+        )
+        if any(widget is None for widget in required):
+            raise RuntimeError("StoreTab.ui is missing one or more required widgets.")
+
         self.storesTable.setSortingEnabled(True)
         self.storesTable.horizontalHeader().setSortIndicatorShown(True)
-        self.storesTable.setHorizontalHeaderLabels(["ID", "Store name", "Prefix"])
         self.storesTable.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.storesTable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.storesTable.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.storesTable, 1)
+        stores_header = self.storesTable.horizontalHeader()
+        stores_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        stores_header.setStretchLastSection(False)
+        stores_header.setMinimumSectionSize(55)
+        self.storesTable.setColumnHidden(0, True)  # Internal database key, not user-facing.
+        self.storesTable.setColumnWidth(1, 260)
+        self.storesTable.setColumnWidth(2, 140)
+        self.storesTable.setColumnWidth(3, 155)
         self.saveStoreButton.clicked.connect(self.save_store)
         self.storeNameEdit.returnPressed.connect(self.save_store)
         self.storePrefixEdit.returnPressed.connect(self.save_store)
@@ -2737,14 +2991,25 @@ class MainWindow:
 
     def refresh_stores(self):
         if not hasattr(self, "storesTable"): return
-        rows = self.db.rows("SELECT id,name,prefix FROM stores ORDER BY name COLLATE NOCASE")
+        rows = self.db.rows("""
+            SELECT s.id, s.name, s.prefix, COUNT(p.id) AS product_count
+            FROM stores AS s
+            LEFT JOIN products AS p
+              ON lower(trim(COALESCE(p.store, ''))) = lower(trim(s.name))
+            GROUP BY s.id, s.name, s.prefix
+            ORDER BY lower(s.name)
+        """)
         self.storesTable.setSortingEnabled(False)
         self.storesTable.setRowCount(0)
         for record in rows:
             r = self.storesTable.rowCount(); self.storesTable.insertRow(r)
-            for c, key in enumerate(("id", "name", "prefix")):
+            for c, key in enumerate(("id", "name", "prefix", "product_count")):
                 item = SortableTableWidgetItem(str(record[key] or ""))
                 if c == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, int(record[key] or 0))
+                elif c == 2 and str(record[key] or "").strip().isdigit():
+                    item.setData(Qt.ItemDataRole.UserRole, int(str(record[key]).strip()))
+                elif c == 3:
                     item.setData(Qt.ItemDataRole.UserRole, int(record[key] or 0))
                 self.storesTable.setItem(r, c, item)
         self.storesTable.setSortingEnabled(True)
@@ -2807,80 +3072,55 @@ class MainWindow:
         return {"name": store["name"], "prefix": store["prefix"]}
 
     def add_installer_tab(self):
-        """Configure and index DAZ-style installer archives by their filenames."""
-        self.installerTab = QWidget()
-        self.ui.mainTabs.addTab(self.installerTab, "Installer Matching")
-        layout = QVBoxLayout(self.installerTab)
-        intro = QLabel(
-            "Choose the root folder containing your installer archives. The scanner matches DAZ-style names "
-            "using store prefix, product number (ignoring leading zeros), and product name. It records paths only; "
-            "it does not move, rename, extract, or install files.\n\n"
-            "Product preview images are detected when their filename matches the installer archive filename "
-            "(the same name before the extension, for example .zip, .rar or .7z). For best results, keep each "
-            "image named similarly to its matching installer; spaces and punctuation are ignored.\n\n"
-            "Please note: this program is designed to HELP you organise and identify your 3D content, not work "
-            "miracles! Automatic matching depends on the information and filenames available. Some items may be "
-            "unmatched or ambiguous and will need you to check them manually. Always review results before relying "
-            "on an automatic match."
-        )
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        path_row = QHBoxLayout()
-        self.installerRootEdit = QLineEdit(str(self.settings.get("installer_root", "")))
-        self.installerRootEdit.setPlaceholderText("Folder containing installer archives")
-        browse = QPushButton("Browse…")
+        """Load the Designer-built Installer Matching tab and connect its behaviour."""
+        # Replace the Designer placeholder instead of appending a duplicate tab.
+        placeholder = self.ui.installerMatchingTab
+        index = self.ui.mainTabs.indexOf(placeholder)
+        if index < 0:
+            raise RuntimeError("MainWindow.ui is missing the Installer Matching tab placeholder.")
+        self.installerTab = load_ui("InstallerMatchingTab.ui")
+        self.ui.mainTabs.removeTab(index)
+        self.ui.mainTabs.insertTab(index, self.installerTab, "Installer Matching")
+        placeholder.deleteLater()
+        self.ui.installerMatchingTab = self.installerTab
+        def widget(widget_type, name):
+            result = self.installerTab.findChild(widget_type, name)
+            if result is None:
+                raise RuntimeError(f"InstallerMatchingTab.ui is missing required widget: {name}")
+            return result
+
+        self.installerRootEdit = widget(QLineEdit, "installerRootEdit")
+        self.saveInstallerRootButton = widget(QPushButton, "saveInstallerRootButton")
+        self.scanInstallersButton = widget(QPushButton, "scanInstallersButton")
+        self.updateInstallersButton = widget(QPushButton, "updateInstallersButton")
+        self.installerSummary = widget(QLabel, "installerSummary")
+        self.installerReport = widget(QTableWidget, "installerReport")
+        browse = widget(QPushButton, "browseInstallerRootButton")
+        copy_selected_button = widget(QPushButton, "copySelectedInstallerRowsButton")
+        copy_all_button = widget(QPushButton, "copyAllInstallerRowsButton")
+
+        self.installerRootEdit.setText(str(self.settings.get("installer_root", "")))
         browse.clicked.connect(self.browse_installer_root)
-        path_row.addWidget(self.installerRootEdit, 1); path_row.addWidget(browse)
-        layout.addLayout(path_row)
-        buttons = QHBoxLayout()
-        self.saveInstallerRootButton = QPushButton("Save Location")
         self.saveInstallerRootButton.clicked.connect(self.save_installer_root)
-        self.scanInstallersButton = QPushButton("Complete Full Scan")
-        self.scanInstallersButton.setToolTip(
-            "Normally needed only once for a fresh catalogue database, or when you want to rebuild all installer matches. "
-            "Scans all configured installer folders and may take some time."
-        )
         self.scanInstallersButton.clicked.connect(lambda: self.scan_installers(update_only=False))
-        self.updateInstallersButton = QPushButton("Update Scan")
-        self.updateInstallersButton.setToolTip(
-            "Use after adding new products, installer archives (ZIP, RAR, 7Z, EXE, MSI or PKG), or matching images. "
-            "Checks the configured folders but only matches archives not already recorded, then refreshes artwork paths."
-        )
         self.updateInstallersButton.clicked.connect(lambda: self.scan_installers(update_only=True))
-        buttons.addWidget(self.saveInstallerRootButton)
-        buttons.addWidget(self.scanInstallersButton)
-        buttons.addWidget(self.updateInstallersButton)
-        buttons.addStretch(1)
-        layout.addLayout(buttons)
-        self.installerSummary = QLabel("No scan run yet.")
-        self.installerSummary.setWordWrap(True)
-        layout.addWidget(self.installerSummary)
-        report_actions = QHBoxLayout()
-        copy_selected_button = QPushButton("Copy Selected Rows")
         copy_selected_button.clicked.connect(self.copy_installer_report_rows)
-        copy_all_button = QPushButton("Copy All Rows")
         copy_all_button.clicked.connect(self.copy_all_installer_report_rows)
-        report_actions.addWidget(copy_selected_button)
-        report_actions.addWidget(copy_all_button)
-        report_actions.addStretch(1)
-        layout.addLayout(report_actions)
-        self.installerReport = QTableWidget(0, 4)
+
         self.installerReport.setSortingEnabled(True)
         self.installerReport.horizontalHeader().setSortIndicatorShown(True)
-        self.installerReport.setHorizontalHeaderLabels(["Product", "Match", "Installer", "Preview image"])
         self.installerReport.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.installerReport.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.installerReport.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.installerReport.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.installerReport.customContextMenuRequested.connect(self.copy_installer_report_context_menu)
-        # Let users drag row boundaries to inspect long installer/image paths.
+        # Keep the report's data behaviour in Python; visual layout stays editable in Designer.
         self.installerReport.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.installerReport.verticalHeader().setDefaultSectionSize(36)
-        self.installerReport.setWordWrap(True)
-        self.installerReport.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.installerReport.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.installerReport.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.installerReport, 1)
+        installer_header = self.installerReport.horizontalHeader()
+        installer_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        installer_header.setStretchLastSection(False)
+        installer_header.setMinimumSectionSize(55)
 
     def copy_installer_report_rows(self):
         """Copy selected installer report rows as tab-separated text for troubleshooting."""
@@ -3237,21 +3477,19 @@ class MainWindow:
         self.catalogueSplitter.setSizes([650, 370])
         old_layout.addWidget(self.catalogueSplitter)
 
-        toolbar = self.ui.catalogueTab.findChild(QHBoxLayout, "catalogueToolbar")
-        if toolbar is not None:
-            self.refreshInstallationStatusButton = QPushButton("Refresh Install Status", self.ui.catalogueTab)
-            self.refreshInstallationStatusButton.setObjectName("refreshInstallationStatusButton")
-            self.refreshInstallationStatusButton.setToolTip(
-                "Reload installed product names from DAZ CMS after installing or uninstalling with DIM"
-            )
+        # These optional controls live in CatalogueTab.ui so they can be moved or
+        # removed in Designer without this method constructing extra widgets.
+        self.refreshInstallationStatusButton = self.ui.catalogueTab.findChild(
+            QPushButton, "refreshInstallationStatusButton"
+        )
+        if self.refreshInstallationStatusButton is not None:
             self.refreshInstallationStatusButton.clicked.connect(self.refresh_installation_status)
-            toolbar.addWidget(self.refreshInstallationStatusButton)
 
-            self.productDetailsToggleButton = QPushButton("Hide Details", self.ui.catalogueTab)
-            self.productDetailsToggleButton.setObjectName("productDetailsToggleButton")
-            self.productDetailsToggleButton.setToolTip("Show or hide the Product Details panel")
+        self.productDetailsToggleButton = self.ui.catalogueTab.findChild(
+            QPushButton, "productDetailsToggleButton"
+        )
+        if self.productDetailsToggleButton is not None:
             self.productDetailsToggleButton.clicked.connect(self.toggle_product_details_panel)
-            toolbar.addWidget(self.productDetailsToggleButton)
 
         self.current_details_product_id = None
 
@@ -3259,7 +3497,7 @@ class MainWindow:
         panel = self.catalogueSplitter.widget(1)
         visible = not panel.isVisible()
         panel.setVisible(visible)
-        if hasattr(self, "productDetailsToggleButton"):
+        if getattr(self, "productDetailsToggleButton", None) is not None:
             self.productDetailsToggleButton.setText("Hide Details" if visible else "Show Details")
 
     def update_product_details_from_table(self):
@@ -3343,50 +3581,36 @@ class MainWindow:
             self.edit_product_by_id(self.current_details_product_id)
 
     def add_thumbnail_cache_tab(self):
-        """Add explicit controls for preparing and cleaning the persistent thumbnail cache."""
-        self.thumbnailCacheTab = QWidget()
-        self.thumbnailCacheTab.setObjectName("thumbnailCacheTab")
-        self.ui.mainTabs.addTab(self.thumbnailCacheTab, "Thumbnail Cache")
-        layout = QVBoxLayout(self.thumbnailCacheTab)
-
-        heading = QLabel("Thumbnail Cache")
-        heading.setStyleSheet("font-size: 18px; font-weight: bold;")
-        layout.addWidget(heading)
-
-        description = QLabel(
-            "Prepare thumbnails here before switching to thumbnail view. The cache is stored in "
-            "the configured catalogue folder under cache/thumbnails. Build / Update reuses valid "
-            "cached images and generates only missing or changed thumbnails. Cleanup removes cached "
-            "images that are no longer referenced by products in this catalogue."
+        """Load the Designer-built Thumbnail Cache tab and connect its behaviour."""
+        # Replace the Designer placeholder instead of appending a duplicate tab.
+        placeholder = self.ui.thumbnailCacheTab
+        index = self.ui.mainTabs.indexOf(placeholder)
+        if index < 0:
+            raise RuntimeError("MainWindow.ui is missing the Thumbnail Cache tab placeholder.")
+        self.thumbnailCacheTab = load_ui("ThumbnailCacheTab.ui")
+        self.ui.mainTabs.removeTab(index)
+        self.ui.mainTabs.insertTab(index, self.thumbnailCacheTab, "Thumbnail Cache")
+        placeholder.deleteLater()
+        self.ui.thumbnailCacheTab = self.thumbnailCacheTab
+        self.thumbnailCacheUpdateButton = self.thumbnailCacheTab.findChild(
+            QPushButton, "thumbnailCacheUpdateButton"
         )
-        description.setWordWrap(True)
-        layout.addWidget(description)
-
-        actions = QHBoxLayout()
-        self.thumbnailCacheUpdateButton = QPushButton("Build / Update Cache")
-        self.thumbnailCacheUpdateButton.setToolTip(
-            "Prepare cached thumbnails for every product without opening thumbnail view."
+        self.thumbnailCacheCleanButton = self.thumbnailCacheTab.findChild(
+            QPushButton, "thumbnailCacheCleanButton"
         )
-        self.thumbnailCacheCleanButton = QPushButton("Remove Obsolete Cache Images")
-        self.thumbnailCacheCleanButton.setToolTip(
-            "Delete cache images that are not referenced by the current catalogue or its current source images."
+        self.thumbnailCacheProgress = self.thumbnailCacheTab.findChild(
+            QProgressBar, "thumbnailCacheProgress"
         )
-        actions.addWidget(self.thumbnailCacheUpdateButton)
-        actions.addWidget(self.thumbnailCacheCleanButton)
-        actions.addStretch(1)
-        layout.addLayout(actions)
-
-        self.thumbnailCacheProgress = QProgressBar()
+        self.thumbnailCacheStatus = self.thumbnailCacheTab.findChild(
+            QLabel, "thumbnailCacheStatus"
+        )
+        if any(widget is None for widget in (
+            self.thumbnailCacheUpdateButton, self.thumbnailCacheCleanButton,
+            self.thumbnailCacheProgress, self.thumbnailCacheStatus,
+        )):
+            raise RuntimeError("ThumbnailCacheTab.ui is missing one or more required widgets.")
         self.thumbnailCacheProgress.setRange(0, 100)
         self.thumbnailCacheProgress.setValue(0)
-        self.thumbnailCacheProgress.setTextVisible(True)
-        layout.addWidget(self.thumbnailCacheProgress)
-
-        self.thumbnailCacheStatus = QLabel("Cache has not been checked this session.")
-        self.thumbnailCacheStatus.setWordWrap(True)
-        layout.addWidget(self.thumbnailCacheStatus)
-        layout.addStretch(1)
-
         self.thumbnailCacheUpdateButton.clicked.connect(self.update_thumbnail_cache)
         self.thumbnailCacheCleanButton.clicked.connect(self.clean_thumbnail_cache)
 
@@ -3455,35 +3679,42 @@ class MainWindow:
             self._start_thumbnail_cache_operation("clean")
 
     def add_view_switches(self):
-        # Add per-page Text / Thumbnails toggles and visual grids without altering the existing Designer tables.
+        """Wire the Designer-built text/thumbnail controls to the existing result data."""
         self.view_stacks = {}
         self.result_rows = {}
-        for key, tab, table_name in (("catalogue", self.ui.catalogueTab, "productsTable"),
-                                     ("advanced", self.ui.advancedSearchTab, "advancedResultsTable"),
-                                     ("browse", self.ui.browseTab, "browseResultsTable")):
-            table = getattr(self.ui, table_name)
-            # Locate the table's layout and replace its layout item with a stacked table/grid.
-            layout = table.parentWidget().layout()
-            index = next((i for i in range(layout.count()) if layout.itemAt(i).widget() is table), -1)
-            if index < 0: continue
-            layout.removeWidget(table)
-            stack = QStackedWidget()
-            stack.addWidget(table)
-            grid = QListWidget(); grid.setViewMode(QListWidget.ViewMode.IconMode); grid.setResizeMode(QListWidget.ResizeMode.Adjust)
-            grid.setMovement(QListWidget.Movement.Static); grid.setIconSize(QSize(120, 120)); grid.setGridSize(QSize(170, 175))
-            stack.addWidget(grid)
-            bar = QWidget(); barlay = QHBoxLayout(bar); barlay.setContentsMargins(0,0,0,0)
-            label = QLabel("Results view:"); mode = QComboBox(); mode.addItems(["Text", "Thumbnails"])
+        specs = (
+            ("catalogue", self.ui.catalogueTab, "productsTable",
+             "catalogueResultsStack", "catalogueThumbnailGrid", "catalogueViewModeCombo"),
+            ("advanced", self.ui.advancedSearchTab, "advancedResultsTable",
+             "advancedResultsStack", "advancedThumbnailGrid", "advancedViewModeCombo"),
+            ("browse", self.ui.browseTab, "browseResultsTable",
+             "browseResultsStack", "browseThumbnailGrid", "browseViewModeCombo"),
+        )
+        for key, tab, table_name, stack_name, grid_name, mode_name in specs:
+            table = tab.findChild(QTableWidget, table_name)
+            stack = tab.findChild(QStackedWidget, stack_name)
+            grid = tab.findChild(QListWidget, grid_name)
+            mode = tab.findChild(QComboBox, mode_name)
+            if any(widget is None for widget in (table, stack, grid, mode)):
+                raise RuntimeError(
+                    f"The {key} tab UI is missing its results table, view stack, thumbnail grid, or view selector."
+                )
+            grid.setViewMode(QListWidget.ViewMode.IconMode)
+            grid.setResizeMode(QListWidget.ResizeMode.Adjust)
+            grid.setMovement(QListWidget.Movement.Static)
+            grid.setIconSize(QSize(120, 120))
+            grid.setGridSize(QSize(170, 175))
             mode.currentIndexChanged.connect(stack.setCurrentIndex)
             mode.currentIndexChanged.connect(
                 lambda index, k=key: self.populate_thumbnail_grid(k) if index == 1 else None
             )
-            barlay.addWidget(label); barlay.addWidget(mode); barlay.addStretch(1)
-            layout.insertWidget(index, bar); layout.insertWidget(index+1, stack, 1)
             self.view_stacks[key] = (stack, grid, mode)
+
         # Table double-click handlers are installed in __init__; thumbnail grids are wired below.
         for key, (_, grid, _) in self.view_stacks.items():
-            grid.itemDoubleClicked.connect(lambda item, k=key: self.show_product_page(item.data(Qt.ItemDataRole.UserRole)))
+            grid.itemDoubleClicked.connect(
+                lambda item, k=key: self.show_product_page(item.data(Qt.ItemDataRole.UserRole))
+            )
         catalogue_view = self.view_stacks.get("catalogue")
         if catalogue_view:
             catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
@@ -3730,7 +3961,7 @@ def main():
             QMessageBox.critical(None, "Startup error", str(exc))
             return 1
 
-    window.show()
+    window.ui.showMaximized()
     app.aboutToQuit.connect(window.shutdown_owned_cms)
     return app.exec()
 

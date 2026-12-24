@@ -6,14 +6,14 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>680</width>
-    <height>694</height>
+    <width>1280</width>
+    <height>720</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>680</width>
-    <height>650</height>
+    <width>1280</width>
+    <height>720</height>
    </size>
   </property>
   <property name="windowTitle">
@@ -165,14 +165,75 @@
    </item>
    <item>
     <layout class="QVBoxLayout" name="editStoreUrlLayout">
-     <property name="spacing"><number>5</number></property>
-     <item><widget class="QLabel" name="editStoreUrlHeading"><property name="text"><string>External Store / ReadMe URL</string></property></widget></item>
-     <item><widget class="QLineEdit" name="editStoreUrlEdit"><property name="placeholderText"><string>Paste a product URL or build a candidate below</string></property></widget></item>
-     <item><layout class="QHBoxLayout" name="editStoreUrlButtonsLayout">
-      <item><widget class="QPushButton" name="editStoreUrlActionsButton"><property name="sizePolicy"><sizepolicy hsizetype="Fixed" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="text"><string>URL Actions ▾</string></property><property name="toolTip"><string>Generate, test, or save this product URL</string></property></widget></item>
-      <item><spacer name="editStoreUrlActionsSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
-     </layout></item>
-     <item><widget class="QLabel" name="editStoreUrlStatusLabel"><property name="text"><string>No URL saved</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+     <property name="spacing">
+      <number>5</number>
+     </property>
+     <item>
+      <widget class="QLabel" name="editStoreUrlHeading">
+       <property name="text">
+        <string>External Store / ReadMe URL</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="editStoreUrlEdit">
+       <property name="placeholderText">
+        <string>Paste a product URL or generate a suggested URL below</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <layout class="QHBoxLayout" name="editStoreUrlButtonsLayout">
+       <item>
+        <spacer name="editStoreUrlActionsSpacer">
+         <property name="orientation">
+          <enum>Qt::Orientation::Horizontal</enum>
+         </property>
+         <property name="sizeType">
+          <enum>QSizePolicy::Policy::MinimumExpanding</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>20</width>
+           <height>20</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+       <item>
+        <widget class="QPushButton" name="editStoreUrlActionsButton">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="minimumSize">
+          <size>
+           <width>250</width>
+           <height>0</height>
+          </size>
+         </property>
+         <property name="toolTip">
+          <string>Generate, test, or save this product URL</string>
+         </property>
+         <property name="text">
+          <string>URL Actions ▾</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+     <item>
+      <widget class="QLabel" name="editStoreUrlStatusLabel">
+       <property name="text">
+        <string>No URL saved</string>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
     </layout>
    </item>
    <item>
@@ -188,7 +249,7 @@
    <item>
     <widget class="QLabel" name="archivesHelpLabel">
      <property name="text">
-      <string>Add one or more ZIP, RAR, 7z, EXE or other package files. This records paths only; it does not extract or install them.</string>
+      <string>Add one or more ZIP, RAR, 7z, EXE or other package files. This only records the paths, it does not extract or install any content</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>

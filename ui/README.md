@@ -15,12 +15,20 @@ If the Designer command is not available, check that the project's PySide6 tools
 
 ## Current forms
 
-- `MainWindow.ui` — the main window, tabs, main catalogue/search/settings controls.
+- `MainWindow.ui` — the main window shell, tab container, shared heading and status label.
+- `CatalogueTab.ui` — catalogue search, product table, and product actions.
+- `AdvancedSearchTab.ui` — advanced search fields and results table.
+- `BrowseByTypeTab.ui` — category selection and browse results table.
+- `SettingsTab.ui` — appearance, database connection, backup, and import/export controls.
 - `ProductDialog.ui` — Add/Edit Product form.
 - `ProductDetailsDialog.ui` — full product information page.
 - `ProductDetailsPanel.ui` — compact details panel beside the catalogue results.
+- `CMSImportTab.ui` — DAZ CMS connection settings, import actions, status and report table.
+- `StoreTab.ui` — store names, product-ID prefixes, and the Stores table.
+- `InstallerMatchingTab.ui` — installer folder, scan actions, status, and installer-match report.
+- `ThumbnailCacheTab.ui` — thumbnail cache update/cleanup actions, progress, and status.
 
-More screens will be moved from Python into this folder incrementally.
+The catalogue, advanced-search, browse-by-type, and settings tabs are loaded from separate forms. The text/thumbnail selectors, result stacks, thumbnail-grid placeholders, and catalogue toolbar actions are also defined in Designer rather than constructed in Python. Stores, CMS Import, Installer Matching, and Thumbnail Cache each have their own forms. Python replaces the main-window placeholders and connects the existing database, scanner, cache, and view behaviour.
 
 ## Important: preserve object names
 
@@ -41,10 +49,17 @@ Prefer editing these theme files for colours, borders, corner radii, and shared 
 
 ## Safe editing workflow
 
-1. Make one screen/layout change at a time.
+1. Make one screen/layout change at a time. Each main tab now has its own file, so edit that file instead of the main-window shell.
 2. Save the `.ui` file.
 3. Launch the app and test the affected screen and its main buttons.
 4. Check both themes and a reasonably small window size.
 5. If a widget disappears or a button stops working, first check whether its object name changed.
+
+## Adding or removing controls
+
+- Use the Object Inspector to select the widget you want to remove, then use Designer's **Remove** action. You normally do not need to break the whole layout.
+- To add a control, drag it from the Widget Box into the correct layout; the layout will position it for you.
+- Keep the existing object name for controls whose behaviour you want to retain. Renaming a widget does not automatically update the Python code.
+- The catalogue toolbar's `refreshInstallationStatusButton` and `productDetailsToggleButton` are optional: if you remove either from `CatalogueTab.ui`, the application skips its connection. Most action buttons elsewhere are still expected by their current Python handlers, so treat those as required until their handler has been made optional too.
 
 Keep application logic in Python; use Designer for the visual structure. This makes future layout adjustments much easier without turning the main Python file into an even larger UI builder.
