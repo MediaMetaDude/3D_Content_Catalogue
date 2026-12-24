@@ -429,11 +429,18 @@ BROWSE_TAXONOMY = {
         "Eyes": (), "Makeup": (), "Tattoos": (),
     },
     "Clothing": {
-        "Dress": (), "Pants": ("Trousers",), "Top": (), "Shirt": (),
-        "Skirt": (), "Shorts": (), "Jacket": (), "Coat": (),
-        "Underwear": (), "Swimwear": (), "Footwear": (), "Boots": (),
-        "Shoes": (), "Sandals": (), "Heels": (), "Gloves": (),
-        "Headwear": (), "Armour": ("Armor",), "Socks": (),
+        "Dress": ("Dresses",), "Pants": ("Trousers", "Jeans", "Leggings"),
+        "Top": ("Tops",), "Shirt": ("Shirts", "Blouse", "Blouses", "T-Shirt", "T-Shirts"),
+        "Skirt": ("Skirts",), "Shorts": (), "Jacket": ("Jackets",), "Coat": ("Coats",),
+        "Vest": ("Vests",), "Sweater": ("Sweaters", "Jumper", "Jumpers", "Cardigan", "Cardigans"),
+        "Hoodie": ("Hoodies",), "Bodysuit": ("Bodysuits",), "Tunic": ("Tunics",),
+        "Underwear": ("Lingerie",), "Bra": ("Bras",), "Panties": ("Briefs",),
+        "Swimwear": ("Swimsuit", "Swimsuits", "Bikini", "Bikinis"),
+        "Footwear": (), "Boots": (), "Shoes": (), "Sandals": (), "Heels": ("High Heels",),
+        "Slippers": (), "Socks": (), "Tights": ("Pantyhose",), "Gloves": (),
+        "Headwear": ("Hats", "Caps"), "Armour": ("Armor",), "Belts": ("Belt",),
+        "Scarves": ("Scarf",), "Ties": ("Tie",), "Capes & Cloaks": ("Cape", "Cloak", "Cloaks"),
+        "Clothing Accessories": ("Clothing Accessory", "Clothing Accessories"),
     },
     "Poses & Expressions": {
         "Body Poses": (), "Hand Poses": (), "Facial Expressions": ("Expressions",),
@@ -485,7 +492,7 @@ BROWSE_TAXONOMY = {
 
 BROWSE_MAIN_TYPE_ALIASES = {
     "Characters & Figures": ("Figures", "Figure", "Characters", "Character", "Shaping", "Anatomy"),
-    "Clothing": ("Clothes", "Clothing", "Wardrobe", "Wearables", "Preset/Wearables"),
+    "Clothing": ("Clothes", "Clothing", "Wardrobe", "Wearables", "Preset/Wearables", "Garments"),
     "Poses & Expressions": ("Poses", "Pose", "Expressions", "Expression"),
     "Hair": ("Hair", "Hair Products"),
     "Props & Furniture": ("Props", "Prop", "Accessories", "Furniture"),
@@ -1963,25 +1970,32 @@ class MainWindow:
         return bool(labels & aliases)
 
     def refresh_browse_subtypes(self, rows=None):
-        """Populate subtypes exclusively from the fixed, curated taxonomy."""
+        """Show only subtypes belonging to the selected curated main type."""
         selected_main = self.ui.categoryCombo.currentText()
         selected_subtype = self.ui.browseSubtypeCombo.currentText()
         subtypes = []
         if selected_main in BROWSE_TAXONOMY:
-            subtypes = list(BROWSE_TAXONOMY[selected_main].keys())
-        elif not selected_main or selected_main == "All main types":
-            # With no main type selected, expose only the curated subtype names,
-            # not arbitrary user tags, filenames, or product titles.
-            subtypes = sorted(
-                {subtype for groups in BROWSE_TAXONOMY.values() for subtype in groups},
-                key=str.casefold,
-            )
+            main_labels = {
+                self._browse_normalise_label(selected_main),
+                *(self._browse_normalise_label(value)
+                  for value in BROWSE_MAIN_TYPE_ALIASES.get(selected_main, ())),
+            }
+            subtypes = [
+                subtype for subtype in BROWSE_TAXONOMY[selected_main]
+                if self._browse_normalise_label(subtype) not in main_labels
+            ]
         self.ui.browseSubtypeCombo.blockSignals(True)
         self.ui.browseSubtypeCombo.clear()
         self.ui.browseSubtypeCombo.addItem("All subtypes")
         self.ui.browseSubtypeCombo.addItems(subtypes)
         if selected_subtype and self.ui.browseSubtypeCombo.findText(selected_subtype) >= 0:
             self.ui.browseSubtypeCombo.setCurrentText(selected_subtype)
+        self.ui.browseSubtypeCombo.setEnabled(selected_main in BROWSE_TAXONOMY)
+        self.ui.browseSubtypeCombo.setToolTip(
+            "Choose a subtype for the selected main type."
+            if selected_main in BROWSE_TAXONOMY
+            else "Select a main type first to see its subtypes."
+        )
         self.ui.browseSubtypeCombo.blockSignals(False)
 
     def _browse_main_type_changed(self, *_args):
