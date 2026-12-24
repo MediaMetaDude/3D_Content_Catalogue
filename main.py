@@ -420,6 +420,89 @@ SETTINGS_FILE = APP_DIR / "settings.json"
 DEFAULT_DB = APP_DIR / "catalogue.sqlite3"
 UI_DIR = Path(__file__).resolve().parent / "ui"
 
+# Fixed user-facing taxonomy for Browse by Type. This is deliberately curated:
+# dropdown choices never come from product names, filenames, or arbitrary CMS keywords.
+BROWSE_TAXONOMY = {
+    "Characters & Figures": {
+        "Characters": (), "Figures": (), "Shapes": (), "Body Morphs": (),
+        "Head Morphs": (), "Expressions": (), "Anatomy": (), "Skin": (),
+        "Eyes": (), "Makeup": (), "Tattoos": (),
+    },
+    "Clothing": {
+        "Dress": (), "Pants": ("Trousers",), "Top": (), "Shirt": (),
+        "Skirt": (), "Shorts": (), "Jacket": (), "Coat": (),
+        "Underwear": (), "Swimwear": (), "Footwear": (), "Boots": (),
+        "Shoes": (), "Sandals": (), "Heels": (), "Gloves": (),
+        "Headwear": (), "Armour": ("Armor",), "Socks": (),
+    },
+    "Poses & Expressions": {
+        "Body Poses": (), "Hand Poses": (), "Facial Expressions": ("Expressions",),
+        "Multi-Figure Poses": (), "Pose Sets": (),
+    },
+    "Hair": {
+        "Hairstyles": ("Hair",), "Hair Materials": (), "Hair Accessories": (),
+        "Beards": ("Facial Hair",),
+    },
+    "Props & Furniture": {
+        "Furniture": (), "Decor": ("Decoration",), "Architecture": (),
+        "Vehicles": (), "Tools": (), "Weapons": (), "Food": (), "Plants": (),
+        "Household Items": (), "Containers": (), "Electrical": (), "Effects": (),
+        "Industrial": (), "Kitchenware": (), "Machinery": (), "Medical": (),
+        "Musical Instruments": ("Musical",), "Office": (), "Sports": (),
+        "Toys": (), "Other Props": ("Props", "Prop"),
+    },
+    "Environments & Scenes": {
+        "Interiors": ("Interior", "Rooms", "Room"), "Exteriors": ("Exterior",),
+        "Buildings": ("Building",), "Landscapes": ("Landscape",),
+        "Complete Scenes": ("Scene", "Set", "Scenes"), "Environment Assets": ("Environments",),
+    },
+    "Lighting & HDRI": {
+        "Lights": ("Light",), "Light Sets": (), "HDRI Maps": ("HDRI", "Environment Maps"),
+        "Lighting Presets": (),
+    },
+    "Materials & Shaders": {
+        "Skin Materials": (), "Eye Materials": (), "Hair Materials": (),
+        "Clothing Materials": (), "Shaders": ("Shader Sets", "Shader"),
+        "Layered-Image Materials": ("Layered-Image", "LIE"),
+        "Fabric": (), "Metal": (), "Wood": (), "Glass": (),
+    },
+    "Animation": {
+        "Animations": ("Animation",), "Motion Assets": ("Motion",),
+    },
+    "Cameras & Rendering": {
+        "Cameras": ("Camera",), "Camera Presets": (), "Render Settings": (),
+        "Render Tools": (),
+    },
+    "Scripts & Utilities": {
+        "Scripts": ("Script",), "Utilities": ("Utility",), "Documentation": ("Documents", "Readme"),
+        "Helper Tools": ("Tools",),
+    },
+    "Simulation & Modifiers": {
+        "Simulation Settings": ("Simulation",), "Smoothing": ("Smooth",),
+        "Modifiers": ("Modifier",), "Visibility": (), "Reset Utilities": ("Reset",),
+    },
+}
+
+BROWSE_MAIN_TYPE_ALIASES = {
+    "Characters & Figures": ("Figures", "Figure", "Characters", "Character", "Shaping", "Anatomy"),
+    "Clothing": ("Clothes", "Clothing", "Wardrobe", "Wearables", "Preset/Wearables"),
+    "Poses & Expressions": ("Poses", "Pose", "Expressions", "Expression"),
+    "Hair": ("Hair", "Hair Products"),
+    "Props & Furniture": ("Props", "Prop", "Accessories", "Furniture"),
+    "Environments & Scenes": ("Environments", "Environment", "Scenes", "Scene", "Set"),
+    "Lighting & HDRI": ("Lighting", "Lights", "HDRI"),
+    "Materials & Shaders": ("Materials", "Material", "Shaders", "Shader Sets", "Layered-Image"),
+    "Animation": ("Animations", "Motion"),
+    "Cameras & Rendering": ("Cameras", "Camera", "Rendering", "Render Settings"),
+    "Scripts & Utilities": ("Scripts", "Utilities", "Documents", "Documentation"),
+    "Simulation & Modifiers": ("Simulation", "Modifiers", "Visibility", "Reset"),
+}
+
+BROWSE_SUBTYPE_ALIASES = {
+    main_type: {subtype: aliases for subtype, aliases in subtype_map.items() if aliases}
+    for main_type, subtype_map in BROWSE_TAXONOMY.items()
+}
+
 
 @lru_cache(maxsize=1)
 def thumbnail_cache_directory():
@@ -1778,12 +1861,11 @@ class MainWindow:
         self.fill_table(self.ui.productsTable, rows)
         self.display_results("catalogue", rows)
         self.ui.recordCountLabel.setText(f"{len(rows)} products")
-        cats = sorted({str(r["category"] or "").strip() for r in rows if str(r["category"] or "").strip()}, key=str.casefold)
         current = self.ui.categoryCombo.currentText()
         self.ui.categoryCombo.blockSignals(True)
         self.ui.categoryCombo.clear()
         self.ui.categoryCombo.addItem("All main types")
-        self.ui.categoryCombo.addItems(cats)
+        self.ui.categoryCombo.addItems(BROWSE_TAXONOMY.keys())
         if current:
             self.ui.categoryCombo.setCurrentText(current)
         self.ui.categoryCombo.blockSignals(False)
@@ -1841,22 +1923,64 @@ class MainWindow:
         """Split the catalogue's simple comma/semicolon-separated tag field."""
         return [part.strip() for part in re.split(r"[,;]", str(value or "")) if part.strip()]
 
+    @staticmethod
+    def _browse_normalise_label(value):
+        """Normalise a known category/tag label for taxonomy alias matching."""
+        return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+
+    def _browse_row_labels(self, row):
+        """Return only curated classification fields; never use product names or filenames."""
+        return [str(row["category"] or "").strip()] + self._split_product_tags(row["tags"])
+
+    def _browse_row_matches_main_type(self, row, main_type):
+        if not main_type or main_type == "All main types":
+            return True
+        allowed = BROWSE_TAXONOMY.get(main_type, {})
+        aliases = {self._browse_normalise_label(main_type)}
+        aliases.update(self._browse_normalise_label(v) for v in BROWSE_MAIN_TYPE_ALIASES.get(main_type, ()))
+        subtype_aliases = set()
+        for subtype in allowed:
+            subtype_aliases.add(self._browse_normalise_label(subtype))
+            subtype_aliases.update(
+                self._browse_normalise_label(v)
+                for v in BROWSE_SUBTYPE_ALIASES.get(main_type, {}).get(subtype, ())
+            )
+        for label in self._browse_row_labels(row):
+            normalised = self._browse_normalise_label(label)
+            if normalised in aliases or normalised in subtype_aliases:
+                return True
+        return False
+
+    def _browse_row_matches_subtype(self, row, main_type, subtype):
+        if not subtype or subtype == "All subtypes":
+            return True
+        labels = {self._browse_normalise_label(v) for v in self._browse_row_labels(row)}
+        aliases = {self._browse_normalise_label(subtype)}
+        aliases.update(
+            self._browse_normalise_label(v)
+            for v in BROWSE_SUBTYPE_ALIASES.get(main_type, {}).get(subtype, ())
+        )
+        return bool(labels & aliases)
+
     def refresh_browse_subtypes(self, rows=None):
-        """Populate subtype choices from tags already present in the catalogue."""
-        rows = rows if rows is not None else self.all_products()
+        """Populate subtypes exclusively from the fixed, curated taxonomy."""
         selected_main = self.ui.categoryCombo.currentText()
         selected_subtype = self.ui.browseSubtypeCombo.currentText()
-        tags = set()
-        for row in rows:
-            category = str(row["category"] or "").strip()
-            if selected_main and selected_main != "All main types" and category.casefold() != selected_main.casefold():
-                continue
-            tags.update(self._split_product_tags(row["tags"]))
+        subtypes = []
+        if selected_main in BROWSE_TAXONOMY:
+            subtypes = list(BROWSE_TAXONOMY[selected_main].keys())
+        elif not selected_main or selected_main == "All main types":
+            # With no main type selected, expose only the curated subtype names,
+            # not arbitrary user tags, filenames, or product titles.
+            subtypes = sorted(
+                {subtype for groups in BROWSE_TAXONOMY.values() for subtype in groups},
+                key=str.casefold,
+            )
         self.ui.browseSubtypeCombo.blockSignals(True)
         self.ui.browseSubtypeCombo.clear()
         self.ui.browseSubtypeCombo.addItem("All subtypes")
-        self.ui.browseSubtypeCombo.addItems(sorted(tags, key=str.casefold))
-        if selected_subtype:
+        self.ui.browseSubtypeCombo.addItems(subtypes)
+        if selected_subtype and self.ui.browseSubtypeCombo.findText(selected_subtype) >= 0:
             self.ui.browseSubtypeCombo.setCurrentText(selected_subtype)
         self.ui.browseSubtypeCombo.blockSignals(False)
 
@@ -1876,12 +2000,9 @@ class MainWindow:
         term = self.ui.browseSearchEdit.text().strip().casefold()
         all_rows = self.all_products()
         if cat and cat != "All main types":
-            all_rows = [row for row in all_rows
-                        if str(row["category"] or "").strip().casefold() == cat.casefold()]
+            all_rows = [row for row in all_rows if self._browse_row_matches_main_type(row, cat)]
         if subtype and subtype != "All subtypes":
-            wanted = subtype.casefold()
-            all_rows = [row for row in all_rows
-                        if any(tag.casefold() == wanted for tag in self._split_product_tags(row["tags"]))]
+            all_rows = [row for row in all_rows if self._browse_row_matches_subtype(row, cat, subtype)]
         if term:
             def searchable(row):
                 return " ".join(str(row[key] or "") for key in
