@@ -1,0 +1,108 @@
+# 3D Content Catalogue — TODO & Roadmap
+
+**Working branch:** Testing  
+**Stability rule:** keep Main as the known-good fallback. Test changes on Testing; merge to Main only after the user has tested them and confirmed they work.
+
+Status labels: **DONE** = implemented and previously checked; **TESTING** = implemented but needs hands-on verification; **IN PROGRESS** = partial implementation; **TODO** = not yet completed or status needs confirming.
+
+## Six agreed priorities
+
+### 1. Product classification, Browse by Type, filtering and sorting — IN PROGRESS
+- [x] Initial Browse by Type UI pass: main-type selector, subtype selector, free-text search, Clear button.
+- [x] Search can match product name, creator, store, product ID, category and existing tags.
+- [x] Existing text/table and thumbnail result views remain in use.
+- [ ] User to test the latest UI on Testing with newly acquired products.
+- [ ] Design and implement the curated product taxonomy using the DAZ CMS investigation.
+- [ ] Make subtype choices depend on the selected curated main type, rather than treating every existing tag as a subtype.
+- [ ] Add safe, data-driven classification rules; avoid guessing from filenames/extensions or importing noisy CMS vendor_words.
+- [ ] Keep categories specific (e.g. Dress, Pants, Hair, HDRI, Body Morph); do not create a generic Wardrobe category.
+- [ ] Keep renderer compatibility, Genesis generation, coverage, and use-case flags such as “Ready to Render” as attributes/tags where appropriate, not as product types.
+- [ ] Review how multi-category products should be represented and ensure counts/results behave correctly.
+
+### 2. Archive tracking, rescanning and missing/moved files — TODO / VERIFY
+- [ ] Verify archive paths persist correctly after restart and after catalogue backup/restore.
+- [ ] Test rescanning when files are added, removed, moved or renamed.
+- [ ] Make missing or moved archives easy to identify without silently discarding records.
+- [ ] Confirm archive counts and product associations stay correct for products with multiple archives.
+
+### 3. Searchable tags and personal notes — IN PROGRESS
+- [x] Existing tags are searchable in the main catalogue and the new Browse by Type search.
+- [ ] Decide and implement the curated tagging workflow, including how tags are added, edited, and normalised.
+- [ ] Keep user-entered tags/notes separate from noisy DAZ CMS keywords; do not import vendor_words wholesale.
+- [ ] Verify tags remain searchable and intact after editing, importing, exporting and restoring the catalogue.
+- [ ] Confirm whether personal notes need a dedicated field/UI or whether current description/notes handling is sufficient.
+
+### 4. Backup, restore and repair — VERIFY
+- [x] Backup/export and import controls are present in the UI.
+- [ ] Run an end-to-end backup/restore test on a copy of the catalogue, including products, archives, stores, URLs, tags and image paths.
+- [ ] Check error handling for incomplete or incompatible backups and ensure a failed restore does not leave a half-restored catalogue.
+- [ ] Document a safe recovery procedure before making larger schema changes.
+
+### 5. Custom thumbnails and thumbnail cache — MOSTLY DONE; TESTING
+- [x] Persistent thumbnail cache is stored under the configured catalogue folder.
+- [x] Thumbnail Cache tab has update and obsolete-cache cleanup controls.
+- [x] Cache can be reused after restarting; it should not need rebuilding on every launch.
+- [ ] Verify cache update/cleanup against real products and after products are deleted or their artwork changes.
+- [ ] Investigate products without usable thumbnails; latest reported cache run had 203 products without usable thumbnails out of 3,303 checked.
+- [ ] Confirm newly acquired products can be matched to suitable artwork without assigning DAZ Runtime/Support images as product artwork.
+
+### 6. Readmes, documentation and original product pages — IN PROGRESS
+- [x] Product URL actions are grouped on Edit Product: Check / Make URL, Test URL, Save URL.
+- [x] View Product displays the saved URL and its status read-only.
+- [x] Initial URL checks were tried with DAZ, RenderHub, Renderosity and Renderotica.
+- [ ] Continue testing URL generation and validation against real products; removed products and 404s must remain possible outcomes, not be treated as proof that URL generation is broken.
+- [ ] Keep generated URLs explicitly fallible and let the user review them before saving.
+- [ ] Decide how readme/documentation files and original product-page links should be surfaced from product details.
+
+## Other implementation and regression checks
+
+### Completed or previously checked
+- [x] MariaDB port input sizing/stepper layout was corrected in Settings.
+- [x] DAZ CMS installation-status preload/cache was added; reported startup status was ready with 3,319 product names cached, and the first View Product opening delay became effectively instant.
+- [x] URL Actions moved from View Product to Edit Product, leaving View Product read-only for the saved URL/status.
+- [x] Main window startup maximises to the available screen; duplicate/dynamic tab construction was previously investigated.
+- [x] Thumbnail cache tab and persistent cache were added.
+
+### Outstanding / verify
+- [ ] Apply the same graphical sizing fix to the SQL port input on the DAZ CMS Import tab.
+- [ ] Confirm DAZ CMS status/preload and shutdown behaviour over repeated cold starts, including when CMS is unavailable.
+- [ ] Re-test Store tab keyboard behaviour (Enter key) and store-prefix handling.
+- [ ] Verify product URL behaviour for missing, removed, or unusual store products, including any .dsx/image metadata handling that affects matching.
+- [ ] Run a focused performance/regression pass after Browse by Type changes, including text and thumbnail modes.
+- [ ] Keep changes scoped and avoid broad cleanup while the current features are being tested.
+
+## DAZ CMS taxonomy decisions to preserve
+
+- Use CMS types/categories as evidence, not as a taxonomy to expose unchanged to users.
+- Preset/Wearables is redundant with clothing classification; do not make it a separate type.
+- Preset/Layered-Image is a material application method (DAZ Layered Image Editor/LIE); classify under Materials and optionally tag LIE.
+- Preset/Morph/Apply and Preset/Morph/Remove describe operations, not product categories. Classify by purpose, such as character, body morph, head morph or expression.
+- Merge “Shader Sets” and “Shaders” under one consistent Shaders label.
+- Keep HDRI distinct from Lights.
+- Keep Documents and Utilities; both have useful content in the user's library.
+- Treat “Ready to Render” as a use-case tag, not a product type.
+- Do not use file extensions such as .duf, .ds, .dsa, .dsb, .dse, or .dsx as reliable product-type metadata.
+- CMS tblKeyword, vendor_words, auto_words and user_words are not a trustworthy ready-made tag taxonomy.
+- “Scene” and “Set” are inconsistently used in CMS data. Classify actual product purpose and keep user-owned saved scenes distinct from store products.
+
+## Next session: test-first plan
+
+1. User tests current Testing branch Browse by Type UI with newly acquired products.
+2. Record any errors or confusing behaviour before adding more features.
+3. Fix only issues confirmed by testing.
+4. Then implement the curated taxonomy and map it into main type → subtype browsing.
+5. Re-test, and only then consider merging to Main.
+
+---
+
+## Session handover prompt
+
+Copy/paste this at the start of the next session:
+
+> We are continuing the **DAZ 3D Content Catalogue** project in MediaMetaDude/3D_Content_Catalogue. Work on the **Testing** branch only; keep **Main** as the stable fallback and do not merge until I have tested the changes.
+>
+> First, read TODO_ROADMAP.md on Testing and check the current branch files before changing anything. The latest Browse by Type first pass added a free-text search field, a main-type selector, a subtype selector and Clear. Search matches name, creator, store, product ID, category and existing tags. At present the main types are existing catalogue categories and subtypes are existing tags; this is only a temporary first pass, not the finished curated taxonomy. I am going to test this with newly acquired products and report anything that breaks.
+>
+> Our next major task is to implement the curated, DAZ-informed product taxonomy and connect it to Browse by Type. Use the CMS findings recorded in TODO_ROADMAP.md. Categories should describe what a product is; tags/attributes should describe details such as Genesis generation, renderer compatibility, pose action, body region or “Ready to Render”. Do not infer tags from .duf/.ds* extensions, do not import vendor_words wholesale, do not create a generic Wardrobe category, keep HDRI separate from Lights, merge Shaders/Shader Sets, treat Layered-Image as a material method, and treat Morph Apply/Remove as operations rather than categories.
+>
+> Preserve the existing text and thumbnail views, keep changes focused, verify code and UI files together, and report exactly what changed and what still needs me to test. Also remember the remaining regression checks in the roadmap, especially the SQL port box on the DAZ CMS Import tab and archive/backup behaviour.
