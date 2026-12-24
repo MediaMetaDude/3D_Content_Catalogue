@@ -1690,13 +1690,26 @@ class MainWindow:
         table.setHorizontalHeaderLabels(self.HEADERS)
         table.setColumnHidden(0, True)
         header = table.horizontalHeader()
+        # Keep every visible column manually resizable, but give the table useful
+        # starting widths so product names do not wrap into narrow strips on launch.
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(False)
-        header.setMinimumSectionSize(55)
+        header.setMinimumSectionSize(70)
+        initial_widths = {
+            1: 340,  # Product name
+            2: 145,  # Creator
+            3: 130,  # Store
+            4: 105,  # Product ID
+            5: 110,  # Type
+            6: 150,  # Tags
+            7: 110,  # Archives
+        }
+        for column, width in initial_widths.items():
+            table.setColumnWidth(column, width)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSortingEnabled(False)
-        table.horizontalHeader().setSortIndicatorShown(True)
+        header.setSortIndicatorShown(True)
 
     def display_store_name(self, value):
         """Return a human-readable store name when products.store contains a Stores-table ID.
@@ -2781,7 +2794,7 @@ class MainWindow:
         self.storesTable.setColumnHidden(0, True)  # Internal database key, not user-facing.
         self.storesTable.setColumnWidth(1, 260)
         self.storesTable.setColumnWidth(2, 140)
-        self.storesTable.setColumnWidth(3, 100)
+        self.storesTable.setColumnWidth(3, 155)
         self.saveStoreButton.clicked.connect(self.save_store)
         self.storeNameEdit.returnPressed.connect(self.save_store)
         self.storePrefixEdit.returnPressed.connect(self.save_store)
