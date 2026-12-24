@@ -1191,6 +1191,7 @@ class MainWindow:
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
         self.load_designer_tabs()
+        self.populate_theme_combo()
         # Let the window manager choose the available screen size; main() opens maximised.
         self.apply_theme()
         self.ui.catalogueSearchButton.clicked.connect(self.search_catalogue)
@@ -1250,6 +1251,34 @@ class MainWindow:
         # Start the CMS lookup after the main window has finished initialising.
         # It runs on the thread pool so a slow/unavailable CMS cannot delay startup.
         QTimer.singleShot(0, self.preload_cms_installation_cache)
+
+    def populate_theme_combo(self):
+        """Offer built-in themes plus every compatible local QSS file in styles/."""
+        combo = getattr(self.ui, "themeCombo", None)
+        if combo is None:
+            return
+
+        styles_dir = Path(__file__).resolve().parent / "styles"
+        self._theme_paths = {
+            "Light (recommended)": styles_dir / "light.qss",
+            "Dark": styles_dir / "dark.qss",
+        }
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            combo.addItems(["Light (recommended)", "Dark"])
+            reserved_labels = {name.casefold() for name in self._theme_paths}
+            for theme_path in sorted(styles_dir.glob("*.qss"), key=lambda path: path.name.casefold()):
+                # The two built-in choices keep their friendly labels above.
+                if theme_path.stem.casefold() in {"light", "dark"}:
+                    continue
+                label = theme_path.stem
+                if label.casefold() in reserved_labels or combo.findText(label) >= 0:
+                    continue
+                combo.addItem(label)
+                self._theme_paths[label] = theme_path
+        finally:
+            combo.blockSignals(False)
 
     def load_settings(self):
         defaults = {"backend": "SQLite", "theme": "Light (recommended)", "sqlite_path": str(DEFAULT_DB),
@@ -1363,7 +1392,10 @@ class MainWindow:
             pass
 
     def fill_settings(self):
-        self.ui.themeCombo.setCurrentText(self.settings.get("theme", "Light (recommended)"))
+        saved_theme = str(self.settings.get("theme", "Light (recommended)"))
+        if self.ui.themeCombo.findText(saved_theme) < 0:
+            saved_theme = "Light (recommended)"
+        self.ui.themeCombo.setCurrentText(saved_theme)
         self.ui.backendCombo.setCurrentText(self.settings.get("backend", "SQLite"))
         self.ui.sqlitePathEdit.setText(self.settings.get("sqlite_path", str(DEFAULT_DB)))
         self.ui.mariaHostEdit.setText(self.settings.get("maria_host", "localhost"))
@@ -1394,38 +1426,52 @@ class MainWindow:
                 "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", "")}
 
     def apply_theme(self, *_):
-        """Load the selected external QSS theme, with a safe fallback."""
+        """Apply the selected QSS theme, falling back safely if it cannot be read."""
         if not hasattr(self, "ui"):
             return
 
-        theme_name = "dark.qss" if self.ui.themeCombo.currentText() == "Dark" else "light.qss"
-        theme_path = Path(__file__).resolve().parent / "styles" / theme_name
+        selected_theme = self.ui.themeCombo.currentText() or "Light (recommended)"
+        theme_paths = getattr(self, "_theme_paths", {})
+        theme_path = theme_paths.get(selected_theme)
+        if theme_path is None:
+            theme_path = Path(__file__).resolve().parent / "styles" / "light.qss"
+
+        warning = ""
         try:
-            stylesheet = theme_path.read_text(encoding="utf-8")
-        except OSError:
-            stylesheet = """
-                QWidget { background: #f7f8f6; color: #30383a; }
-                QLineEdit, QPlainTextEdit, QTableWidget, QSpinBox, QComboBox {
-                    background: white; color: #30383a;
-                    border: 1px solid #cbd4d2; padding: 5px 8px; border-radius: 7px;
-                }
-                QPushButton { background: #dcebe8; color: #244646;
-                    padding: 7px 12px; border: 1px solid #b9d1cc; border-radius: 8px; }
-                QPushButton:hover { background: #c9e0dc; }
-                QTabBar::tab { padding: 8px 12px; }
-            """
+            stylesheet = theme_path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as exc:
+            warning = f"Theme '{selected_theme}' could not be loaded ({exc}); using the Light theme instead."
+            fallback_path = Path(__file__).resolve().parent / "styles" / "light.qss"
+            try:
+                stylesheet = fallback_path.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeError):
+                stylesheet = """
+                    QWidget { background: #f7f8f6; color: #30383a; }
+                    QLineEdit, QPlainTextEdit, QTableWidget, QSpinBox, QComboBox {
+                        background: white; color: #30383a;
+                        border: 1px solid #cbd4d2; padding: 5px 8px; border-radius: 7px;
+                    }
+                    QPushButton { background: #dcebe8; color: #244646;
+                        padding: 7px 12px; border: 1px solid #b9d1cc; border-radius: 8px; }
+                    QPushButton:hover { background: #c9e0dc; }
+                    QTabBar::tab { padding: 8px 12px; }
+                """
         self.ui.setStyleSheet(stylesheet)
         self.apply_catalogue_header_styles()
+        if warning and hasattr(self.ui, "statusLabel"):
+            self.ui.statusLabel.setText(warning)
 
     def apply_catalogue_header_styles(self):
-        """Apply rounded styling directly to the dynamic Catalogue detail headers."""
+        """Style built-in headers; let custom QSS themes style them themselves."""
         if not hasattr(self, "productDetailsTitle") or self.productDetailsTitle is None:
             return
-        dark = (
-            hasattr(self, "ui")
-            and hasattr(self.ui, "themeCombo")
-            and self.ui.themeCombo.currentText() == "Dark"
-        )
+        selected_theme = self.ui.themeCombo.currentText() if hasattr(self, "ui") and hasattr(self.ui, "themeCombo") else ""
+        if selected_theme not in ("Light (recommended)", "Dark"):
+            self.productDetailsTitle.setStyleSheet("")
+            if hasattr(self, "productDetailsHint") and self.productDetailsHint is not None:
+                self.productDetailsHint.setStyleSheet("")
+            return
+        dark = selected_theme == "Dark"
         if dark:
             title_style = (
                 "QLabel { color: #a8d7cd; font-size: 16px; font-weight: 600; "
