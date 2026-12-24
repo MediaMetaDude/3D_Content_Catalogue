@@ -62,7 +62,7 @@
             <property name="minimumSize">
              <size><width>170</width><height>0</height></size>
             </property>
-            <property name="toolTip"><string>Filter by a tag/subtype used in the catalogue</string></property>
+            <property name="toolTip"><string>Choose a curated subtype for the selected main type</string></property>
            </widget>
           </item>
           <item>
