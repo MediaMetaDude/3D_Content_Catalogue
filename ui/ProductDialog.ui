@@ -45,7 +45,7 @@
      <item row="1" column="0">
       <widget class="QLabel" name="creatorLabel">
        <property name="text">
-        <string>Creator / artist</string>
+        <string>Creator / Artist</string>
        </property>
       </widget>
      </item>
@@ -69,7 +69,7 @@
      <item row="3" column="0">
       <widget class="QLabel" name="storeProductIdLabel">
        <property name="text">
-        <string>Store product ID / SKU</string>
+        <string>Product ID / SKU</string>
        </property>
       </widget>
      </item>
@@ -110,17 +110,24 @@
      <item row="6" column="0">
       <widget class="QLabel" name="tagsLabel">
        <property name="text">
-        <string>Tags (comma-separated)</string>
+        <string>Tags</string>
        </property>
       </widget>
      </item>
      <item row="6" column="1">
-      <widget class="QLineEdit" name="tagsEdit"/>
+      <widget class="QLineEdit" name="tagsEdit">
+       <property name="text">
+        <string/>
+       </property>
+       <property name="placeholderText">
+        <string>e.g. Alley, Cloud, Dress - please note the space after the comma - it is required!!!!</string>
+       </property>
+      </widget>
      </item>
      <item row="7" column="0">
       <widget class="QLabel" name="thumbnailLabel">
        <property name="text">
-        <string>Thumbnail image path</string>
+        <string>Product Image</string>
        </property>
       </widget>
      </item>
@@ -147,7 +154,7 @@
      <item row="8" column="0">
       <widget class="QLabel" name="descriptionLabel">
        <property name="text">
-        <string>Description / notes</string>
+        <string>Description / Notes</string>
        </property>
       </widget>
      </item>

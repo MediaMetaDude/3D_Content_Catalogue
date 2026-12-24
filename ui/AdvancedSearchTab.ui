@@ -76,12 +76,16 @@
       </widget>
      </item>
      <item row="4" column="1">
-      <widget class="QLineEdit" name="advTagsEdit"/>
+      <widget class="QLineEdit" name="advTagsEdit">
+       <property name="placeholderText">
+        <string>e.g. tag, tag2 - please notice the space after the comma - it is required!!!</string>
+       </property>
+      </widget>
      </item>
      <item row="5" column="0">
       <widget class="QLabel" name="productIdLabel">
        <property name="text">
-        <string>Store product ID / SKU</string>
+        <string>Product ID / SKU</string>
        </property>
       </widget>
      </item>
