@@ -12,9 +12,9 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 - [x] Search can match product name, creator, store, product ID, category and existing tags.
 - [x] Existing text/table and thumbnail result views remain in use.
 - [ ] User to test the latest UI on Testing with newly acquired products.
-- [ ] Design and implement the curated product taxonomy using the DAZ CMS investigation.
-- [ ] Make subtype choices depend on the selected curated main type, rather than treating every existing tag as a subtype.
-- [ ] Add safe, data-driven classification rules; avoid guessing from filenames/extensions or importing noisy CMS vendor_words.
+- [x] Add a fixed, curated 12-item main-type list and curated subtype choices in `main.py`; subtype choices no longer come from arbitrary catalogue tags.
+- [x] Make subtype choices depend on the selected main type; keep product matching limited to curated category/tag labels and aliases, never product titles or archive filenames.
+- [ ] Validate and refine the subtype hierarchy against the decisions already recorded from the DAZ CMS review; do not repeat the CMS investigation or invent new taxonomy items.
 - [ ] Keep categories specific (e.g. Dress, Pants, Hair, HDRI, Body Morph); do not create a generic Wardrobe category.
 - [ ] Keep renderer compatibility, Genesis generation, coverage, and use-case flags such as “Ready to Render” as attributes/tags where appropriate, not as product types.
 - [ ] Review how multi-category products should be represented and ensure counts/results behave correctly.
@@ -101,7 +101,7 @@ Copy/paste this at the start of the next session:
 
 > We are continuing the **DAZ 3D Content Catalogue** project in MediaMetaDude/3D_Content_Catalogue. Work on the **Testing** branch only; keep **Main** as the stable fallback and do not merge until I have tested the changes.
 >
-> First, read TODO_ROADMAP.md on Testing and check the current branch files before changing anything. The latest Browse by Type first pass added a free-text search field, a main-type selector, a subtype selector and Clear. Search matches name, creator, store, product ID, category and existing tags. At present the main types are existing catalogue categories and subtypes are existing tags; this is only a temporary first pass, not the finished curated taxonomy. I am going to test this with newly acquired products and report anything that breaks.
+> First, read TODO_ROADMAP.md on Testing and check the current branch files before changing anything. The latest Browse by Type first pass added a free-text search field, a main-type selector, a subtype selector and Clear. Search matches name, creator, store, product ID, category and existing tags. The latest Testing update replaces the temporary dynamic category/tag dropdowns with the fixed curated main-type list and a curated main-type-specific subtype list. Product matching uses curated category/tag aliases; the implementation still needs hands-on validation and refinement. I am going to test this with newly acquired products and report anything that breaks.
 >
 > Our next major task is to implement the curated, DAZ-informed product taxonomy and connect it to Browse by Type. Use the CMS findings recorded in TODO_ROADMAP.md. Categories should describe what a product is; tags/attributes should describe details such as Genesis generation, renderer compatibility, pose action, body region or “Ready to Render”. Do not infer tags from .duf/.ds* extensions, do not import vendor_words wholesale, do not create a generic Wardrobe category, keep HDRI separate from Lights, merge Shaders/Shader Sets, treat Layered-Image as a material method, and treat Morph Apply/Remove as operations rather than categories.
 >
