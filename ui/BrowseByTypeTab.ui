@@ -7,6 +7,20 @@
        </attribute>
        <layout class="QVBoxLayout" name="browseLayout">
         <item>
+         <layout class="QHBoxLayout" name="browseSearchLayout">
+          <item>
+           <widget class="QLabel" name="browseSearchLabel">
+            <property name="text"><string>Find products:</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLineEdit" name="browseSearchEdit">
+            <property name="placeholderText"><string>Search product, creator, store, type or tag…</string></property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
          <layout class="QHBoxLayout" name="browseToolbar">
           <item>
            <widget class="QLabel" name="browseTypeLabel">
@@ -23,7 +37,7 @@
              </size>
             </property>
             <property name="text">
-             <string>Product type:</string>
+             <string>Main type:</string>
             </property>
            </widget>
           </item>
@@ -31,10 +45,30 @@
            <widget class="QComboBox" name="categoryCombo">
             <property name="minimumSize">
              <size>
-              <width>150</width>
+              <width>170</width>
               <height>0</height>
              </size>
             </property>
+            <property name="toolTip"><string>Choose a main product category</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="browseSubtypeLabel">
+            <property name="text"><string>Subtype:</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QComboBox" name="browseSubtypeCombo">
+            <property name="minimumSize">
+             <size><width>170</width><height>0</height></size>
+            </property>
+            <property name="toolTip"><string>Filter by a tag/subtype used in the catalogue</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="browseClearButton">
+            <property name="minimumSize"><size><width>85</width><height>0</height></size></property>
+            <property name="text"><string>Clear</string></property>
            </widget>
           </item>
           <item>
