@@ -2046,44 +2046,70 @@ class MainWindow:
             else APP_DIR
         ) / "metadata.sqlite3"
         paths_by_token = {}
+        paths_by_name = {}
+        main_type_aliases = {}
         main_types = set()
         if metadata_db_path.is_file():
             connection = None
             try:
                 connection = sqlite3.connect(str(metadata_db_path))
                 rows = connection.execute(
-                    """SELECT pm.cms_token, cp.category_path
+                    """SELECT pm.cms_token, pm.product_name, cp.category_path
                        FROM product_metadata pm
                        JOIN cms_category_paths cp ON cp.product_key = pm.product_key
-                       WHERE pm.cms_token IS NOT NULL AND pm.cms_token <> ''
-                       ORDER BY pm.cms_token, cp.category_path COLLATE NOCASE"""
+                       WHERE cp.category_path IS NOT NULL AND trim(cp.category_path) <> ''
+                       ORDER BY pm.cms_token, pm.product_name COLLATE NOCASE,
+                                cp.category_path COLLATE NOCASE"""
                 ).fetchall()
-                for token, path in rows:
+                for token, product_name, path in rows:
                     token = str(token or "").strip()
+                    product_name = " ".join(str(product_name or "").split())
                     path = str(path or "").strip()
-                    if not token or not path:
+                    if not path:
                         continue
-                    paths_by_token.setdefault(token, []).append(path)
+                    if token:
+                        paths_by_token.setdefault(token, []).append(path)
+                    if product_name:
+                        paths_by_name.setdefault(product_name.casefold(), []).append(path)
                     main_type, _subtype = cms_category_levels(path)
                     if main_type:
-                        main_types.add(main_type)
+                        # Display one label for punctuation/spacing variants such as
+                        # Web-links / Weblinks and Simulation Settings / Simulation-Settings.
+                        norm = self._browse_normalise_label(main_type)
+                        if norm:
+                            main_type_aliases.setdefault(norm, main_type)
+                main_types = set(main_type_aliases.values())
             except sqlite3.Error:
                 # The catalogue remains usable if the optional metadata DB is absent
                 # or an older database has not yet been upgraded.
                 paths_by_token = {}
+                paths_by_name = {}
                 main_types = set()
             finally:
                 if connection is not None:
                     connection.close()
-        self._cms_category_paths_by_token = paths_by_token
+        self._cms_category_paths_by_token = {
+            key: sorted(set(paths), key=str.casefold) for key, paths in paths_by_token.items()
+        }
+        self._cms_category_paths_by_name = {
+            key: sorted(set(paths), key=str.casefold) for key, paths in paths_by_name.items()
+        }
+        self._cms_main_type_aliases = main_type_aliases
         self._cms_main_types = sorted(main_types, key=str.casefold)
 
-    def _browse_row_labels(self, row):
-        """Return DAZ CMS category levels for this product's token."""
+    def _browse_paths_for_row(self, row):
+        """Find cached CMS paths by product token, falling back to exact product name."""
         token = str(row["store_product_id"] or "").strip()
         paths = self._cms_category_paths_by_token.get(token, [])
+        if paths:
+            return paths
+        name = " ".join(str(row["name"] or "").split()).casefold()
+        return self._cms_category_paths_by_name.get(name, [])
+
+    def _browse_row_labels(self, row):
+        """Return DAZ CMS category levels for this product's token/name."""
         labels = []
-        for path in paths:
+        for path in self._browse_paths_for_row(row):
             main_type, subtype = cms_category_levels(path)
             if main_type:
                 labels.append(main_type)
@@ -2091,27 +2117,26 @@ class MainWindow:
                 labels.append(subtype)
         return labels
 
+    def _browse_label_matches(self, left, right):
+        return self._browse_normalise_label(left) == self._browse_normalise_label(right)
+
     def _browse_row_matches_main_type(self, row, main_type):
         if not main_type or main_type == "All main types":
             return True
-        if str(row["category"] or "").strip().casefold() == main_type.casefold():
+        if self._browse_label_matches(row["category"] or "", main_type):
             return True
         return any(
-            cms_category_levels(path)[0].casefold() == main_type.casefold()
-            for path in self._cms_category_paths_by_token.get(
-                str(row["store_product_id"] or "").strip(), []
-            )
+            self._browse_label_matches(cms_category_levels(path)[0], main_type)
+            for path in self._browse_paths_for_row(row)
         )
 
     def _browse_row_matches_subtype(self, row, main_type, subtype):
         if not subtype or subtype == "All subtypes":
             return True
-        for path in self._cms_category_paths_by_token.get(
-            str(row["store_product_id"] or "").strip(), []
-        ):
+        for path in self._browse_paths_for_row(row):
             path_main, path_subtype = cms_category_levels(path)
-            if (path_main.casefold() == str(main_type or "").casefold()
-                    and path_subtype.casefold() == subtype.casefold()):
+            if (self._browse_label_matches(path_main, main_type)
+                    and self._browse_label_matches(path_subtype, subtype)):
                 return True
         return False
 
@@ -2119,13 +2144,18 @@ class MainWindow:
         """Populate direct-child subtypes from DAZ CMS paths for the chosen main type."""
         selected_main = self.ui.categoryCombo.currentText()
         selected_subtype = self.ui.browseSubtypeCombo.currentText()
-        subtypes = set()
+        subtypes_by_norm = {}
         if selected_main and selected_main != "All main types":
-            for paths in self._cms_category_paths_by_token.values():
+            all_paths = list(self._cms_category_paths_by_token.values())
+            all_paths.extend(self._cms_category_paths_by_name.values())
+            for paths in all_paths:
                 for path in paths:
                     path_main, path_subtype = cms_category_levels(path)
-                    if path_main.casefold() == selected_main.casefold() and path_subtype:
-                        subtypes.add(path_subtype)
+                    if self._browse_label_matches(path_main, selected_main) and path_subtype:
+                        norm = self._browse_normalise_label(path_subtype)
+                        if norm:
+                            subtypes_by_norm.setdefault(norm, path_subtype)
+        subtypes = set(subtypes_by_norm.values())
         self.ui.browseSubtypeCombo.blockSignals(True)
         self.ui.browseSubtypeCombo.clear()
         self.ui.browseSubtypeCombo.addItem("All subtypes")
