@@ -193,6 +193,7 @@ class MetadataStore:
             for table, column, rows in (
                 ("cms_category_paths", "category_path", category_rows),
                 ("cms_content_types", "content_type", type_rows),
+                ("cms_default_load_types", "content_type", default_type_rows),
                 ("cms_keywords", "keyword", keyword_rows),
             ):
                 self.connection.executemany(
