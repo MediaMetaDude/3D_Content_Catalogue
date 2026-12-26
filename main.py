@@ -237,6 +237,66 @@ class CMSInstallationCacheWorker(QRunnable):
             raise
 
 
+class SupportMetadataScanSignals(QObject):
+    finished = Signal(object, str)
+
+
+class SupportMetadataScanWorker(QRunnable):
+    """Scan Runtime/Support DSX files away from the UI thread."""
+    def __init__(self, roots):
+        super().__init__()
+        self.roots = [str(root) for root in roots]
+        self.signals = SupportMetadataScanSignals()
+
+    @staticmethod
+    def _xml_values(root):
+        result = {}
+        for node in root.iter():
+            tag = node.tag.rsplit("}", 1)[-1].casefold() if isinstance(node.tag, str) else ""
+            value = node.attrib.get("VALUE", node.attrib.get("Value", ""))
+            if value and tag and tag not in result:
+                result[tag] = value.strip()
+        return result
+
+    @staticmethod
+    def _path_category(install_path):
+        cleaned = str(install_path or "").strip().rstrip("\\\\/")
+        return Path(cleaned.replace("\\\\", "/")).name if cleaned else ""
+
+    def run(self):
+        found = {}
+        seen = set()
+        try:
+            for root_path in self.roots:
+                support = Path(root_path.strip().strip('"')) / "Runtime" / "Support"
+                if not support.is_dir():
+                    continue
+                for path in support.rglob("*.dsx"):
+                    key = str(path).casefold()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    try:
+                        values = self._xml_values(ET.parse(path).getroot())
+                    except (ET.ParseError, OSError):
+                        continue
+                    product_name = values.get("productname", "").strip() or path.stem
+                    install_path = values.get("userinstallpath", "").strip()
+                    entry = {
+                        "name": product_name,
+                        "store_id": values.get("storeid", "").strip(),
+                        "vendor": values.get("vendor", "").strip(),
+                        "product_token": values.get("producttoken", "").strip(),
+                        "category": self._path_category(install_path),
+                        "path": str(path),
+                        "support_stem": path.stem,
+                    }
+                    found.setdefault(product_name.casefold().strip(), []).append(entry)
+            self.signals.finished.emit(found, "")
+        except Exception as exc:
+            self.signals.finished.emit(None, str(exc))
+
+
 class CMSMetadataReadSignals(QObject):
     finished = Signal(object, str)
 
@@ -2805,6 +2865,17 @@ class MainWindow:
 
 
     @Slot(object, str)
+    def _on_support_metadata_scan_finished(self, data, error):
+        """Receive support-file scan results on the GUI thread."""
+        result = getattr(self, "_support_scan_wait_result", None)
+        event_loop = getattr(self, "_support_scan_wait_loop", None)
+        if result is not None:
+            result["data"] = data
+            result["error"] = error
+        if event_loop is not None:
+            event_loop.quit()
+
+    @Slot(object, str)
     def _on_cms_metadata_scan_finished(self, data, error):
         """Receive worker results on the GUI thread and resume the waiting import."""
         result = getattr(self, "_cms_metadata_wait_result", None)
@@ -2985,7 +3056,22 @@ class MainWindow:
             configured_store_map = {normalise_store_name(row["name"]): row for row in configured_stores}
             # Support metadata may still help infer product/store metadata, but Support
             # artwork is deliberately never assigned as a catalogue thumbnail.
-            support_lookup = self.support_metadata_for_roots(roots)
+            support_loop = QEventLoop()
+            support_result = {"data": None, "error": ""}
+            support_worker = SupportMetadataScanWorker(roots)
+            self._active_support_scan_worker = support_worker
+            self._support_scan_wait_loop = support_loop
+            self._support_scan_wait_result = support_result
+            support_worker.signals.finished.connect(self._on_support_metadata_scan_finished)
+            self.cmsSummary.setText("Scanning Runtime/Support metadata in background…")
+            QThreadPool.globalInstance().start(support_worker)
+            support_loop.exec()
+            self._active_support_scan_worker = None
+            self._support_scan_wait_loop = None
+            self._support_scan_wait_result = None
+            if support_result["error"]:
+                raise RuntimeError("Support metadata scan failed: " + support_result["error"])
+            support_lookup = support_result["data"] or {}
             imported = skipped = 0
             stores_assigned = prefixes_assigned = 0
             categories_inferred = 0
