@@ -13,7 +13,7 @@ from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PySide6.QtCore import QFile, Qt, QSize, QTimer, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl
+from PySide6.QtCore import QFile, Qt, QSize, QTimer, QEventLoop, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl
 from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices, QIntValidator
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
@@ -235,6 +235,45 @@ class CMSInstallationCacheWorker(QRunnable):
         except Exception:
             conn.close()
             raise
+
+
+class CMSMetadataReadSignals(QObject):
+    finished = Signal(object, str)
+
+
+class CMSMetadataReadWorker(QRunnable):
+    """Read the legacy DAZ CMS metadata on a worker thread using its own read-only connection."""
+    def __init__(self, connection_values, schema):
+        super().__init__()
+        self.connection_values = dict(connection_values)
+        self.schema = schema
+        self.signals = CMSMetadataReadSignals()
+
+    def run(self):
+        conn = None
+        try:
+            import psycopg2
+            conn = psycopg2.connect(**self.connection_values)
+            conn.set_session(readonly=True, autocommit=False)
+            with conn.cursor() as cur:
+                cur.execute("SHOW default_transaction_read_only")
+                if str(cur.fetchone()[0]).casefold() not in ("on", "true", "1"):
+                    raise RuntimeError("PostgreSQL did not confirm read-only mode for metadata scanning.")
+            from metadata import read_product_metadata
+            metadata = read_product_metadata(conn, self.schema)
+            self.signals.finished.emit(metadata, "")
+        except Exception as exc:
+            self.signals.finished.emit(None, str(exc))
+        finally:
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
 
 class ThumbnailCacheWorkerSignals(QObject):
@@ -2828,7 +2867,24 @@ class MainWindow:
 
                 metadata_store = MetadataStore(metadata_db_path)
                 try:
-                    cms_metadata_by_token = read_product_metadata(conn, schema)
+                    # Run the potentially lengthy category/type/keyword scan on a worker
+                    # connection. A nested Qt event loop keeps the window responsive while
+                    # the import waits for the metadata result; the worker never touches UI
+                    # widgets or shares the main import connection.
+                    metadata_loop = QEventLoop()
+                    metadata_result = {"data": None, "error": ""}
+                    metadata_worker = CMSMetadataReadWorker(self.cms_connection_values(), schema)
+                    metadata_worker.signals.finished.connect(
+                        lambda data, error: (
+                            metadata_result.update(data=data, error=error),
+                            metadata_loop.quit()
+                        )
+                    )
+                    QThreadPool.globalInstance().start(metadata_worker)
+                    metadata_loop.exec()
+                    if metadata_result["error"]:
+                        raise RuntimeError(metadata_result["error"])
+                    cms_metadata_by_token = metadata_result["data"] or {}
                     for cms_token, source_metadata in cms_metadata_by_token.items():
                         names = source_metadata.get("product_names", [])
                         creators = source_metadata.get("creators", [])
