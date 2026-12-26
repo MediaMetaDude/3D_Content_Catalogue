@@ -2786,6 +2786,12 @@ class MainWindow:
                 finally:
                     metadata_store.close()
             except Exception as metadata_exc:
+                # Clear any failed PostgreSQL statement so the existing catalogue
+                # import can continue. The connection remains configured read-only.
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
                 # A schema/version mismatch must not prevent the existing catalogue
                 # import from completing. Report the metadata problem clearly instead.
                 cms_metadata_by_token = {}
