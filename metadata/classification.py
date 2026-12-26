@@ -150,22 +150,36 @@ def classify_default_load_type(content_type):
 
 
 def primary_default_load_type(content_types):
-    """Choose a repeatable primary type when a product has multiple Default Load types."""
-    classified = []
+    """Choose a product's primary type from its DAZ Default Load types.
+
+    A product can have more than one Default Load type. Prefer the type that
+    occurs most often rather than giving Clothing (or any other type) a blanket
+    priority over the product's actual dominant content. Use a stable tie-break
+    only when the CMS data provides no majority.
+    """
+    counts = {}
+    examples = {}
     for content_type in content_types or ():
         main_type, subtype = classify_default_load_type(content_type)
-        if main_type:
-            classified.append((main_type, subtype, str(content_type)))
-    if not classified:
+        if not main_type:
+            continue
+        counts[main_type] = counts.get(main_type, 0) + 1
+        examples.setdefault(main_type, []).append((subtype, str(content_type)))
+    if not counts:
         return "", ""
-    priority = {
-        "Characters": 0, "Clothing": 1, "Hair": 2, "Accessories": 3,
-        "Props": 4, "Environments": 5, "Scenes": 6, "Poses": 7,
+    tie_priority = {
+        "Characters": 0, "Environments": 1, "Scenes": 2, "Props": 3,
+        "Clothing": 4, "Hair": 5, "Accessories": 6, "Poses": 7,
         "Lights": 8, "Cameras": 9, "Animations": 10, "Materials": 11,
         "Render Settings": 12, "Utilities": 13, "Presets": 14,
     }
-    classified.sort(key=lambda item: (priority.get(item[0], 50), item[0].casefold(), item[1].casefold(), item[2].casefold()))
-    return classified[0][0], classified[0][1]
+    main_type = sorted(
+        counts,
+        key=lambda value: (-counts[value], tie_priority.get(value, 50), value.casefold()),
+    )[0]
+    subtypes = [subtype for subtype, _ in examples[main_type] if subtype]
+    subtype = sorted(subtypes, key=str.casefold)[0] if subtypes else ""
+    return main_type, subtype
 
 
 def cms_category_levels(category_path):
