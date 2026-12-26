@@ -3000,7 +3000,10 @@ class MainWindow:
                     self._active_cms_metadata_worker = metadata_worker
                     self._cms_metadata_wait_loop = metadata_loop
                     self._cms_metadata_wait_result = metadata_result
-                    metadata_worker.signals.finished.connect(self._on_cms_metadata_scan_finished)
+                    metadata_worker.signals.finished.connect(
+                        self._on_cms_metadata_scan_finished,
+                        Qt.ConnectionType.DirectConnection,
+                    )
                     QThreadPool.globalInstance().start(metadata_worker)
                     self.cmsSummary.setText(
                         "Scanning DAZ CMS categories, content types and keywords in background…"
@@ -3065,7 +3068,10 @@ class MainWindow:
             self._active_support_scan_worker = support_worker
             self._support_scan_wait_loop = support_loop
             self._support_scan_wait_result = support_result
-            support_worker.signals.finished.connect(self._on_support_metadata_scan_finished)
+            support_worker.signals.finished.connect(
+                self._on_support_metadata_scan_finished,
+                Qt.ConnectionType.DirectConnection,
+            )
             self.cmsSummary.setText("Scanning Runtime/Support metadata in background…")
             QThreadPool.globalInstance().start(support_worker)
             support_loop.exec()
