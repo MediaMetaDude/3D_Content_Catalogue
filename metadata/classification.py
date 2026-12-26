@@ -106,7 +106,7 @@ def classify_default_load_type(content_type):
     # Some DAZ CMS Default Load paths explicitly identify HDRI/environment maps
     # below Preset or another container. Recognise the metadata path itself,
     # never the product's display name or filename.
-    normalised_parts = {re.sub(r"[^a-z0-9]+", "", part.casefold()) for part in parts}
+    normalised_parts = {"".join(char for char in part.casefold() if char.isalnum()) for part in parts}
     if normalised_parts & {"hdri", "hdrimaps", "environmentmap", "environmentmaps"}:
         return "HDRI", "HDRI Maps"
 
