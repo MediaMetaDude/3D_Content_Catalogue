@@ -2117,6 +2117,46 @@ class MainWindow:
         self._cms_main_type_aliases = main_type_aliases
         self._cms_main_types = sorted(set(main_type_aliases.values()), key=str.casefold)
 
+        # Keep one primary type per product for main-type filtering. The full list
+        # of Default Load-derived paths remains available for subtype matching.
+        self._cms_primary_type_by_token = {}
+        self._cms_primary_type_by_name = {}
+        if metadata_db_path.is_file():
+            connection = None
+            try:
+                connection = sqlite3.connect(str(metadata_db_path))
+                rows = connection.execute(
+                    """SELECT pm.cms_token, pm.product_name, dt.content_type
+                       FROM product_metadata pm
+                       JOIN cms_default_load_types dt ON dt.product_key = pm.product_key
+                       WHERE dt.content_type IS NOT NULL AND trim(dt.content_type) <> ''
+                       ORDER BY pm.cms_token, pm.product_name COLLATE NOCASE,
+                                dt.content_type COLLATE NOCASE"""
+                ).fetchall()
+                types_by_token = {}
+                types_by_name = {}
+                for token, product_name, content_type in rows:
+                    token = str(token or "").strip()
+                    name = " ".join(str(product_name or "").split()).casefold()
+                    if token:
+                        types_by_token.setdefault(token, []).append(str(content_type))
+                    if name:
+                        types_by_name.setdefault(name, []).append(str(content_type))
+                for token, content_types in types_by_token.items():
+                    primary, _ = primary_default_load_type(content_types)
+                    if primary:
+                        self._cms_primary_type_by_token[token] = primary
+                for name, content_types in types_by_name.items():
+                    primary, _ = primary_default_load_type(content_types)
+                    if primary:
+                        self._cms_primary_type_by_name[name] = primary
+            except sqlite3.Error:
+                self._cms_primary_type_by_token = {}
+                self._cms_primary_type_by_name = {}
+            finally:
+                if connection is not None:
+                    connection.close()
+
     def _browse_paths_for_row(self, row):
         """Find cached CMS paths by product token, falling back to exact product name."""
         token = str(row["store_product_id"] or "").strip()
@@ -2143,13 +2183,16 @@ class MainWindow:
     def _browse_row_matches_main_type(self, row, main_type):
         if not main_type or main_type == "All main types":
             return True
-        # CMS paths are authoritative for browsing. Do not include rows merely
-        # because their legacy catalogue Type matches; those values may be old
-        # install-root labels such as _Daz or TEMP and cause unrelated results.
-        return any(
-            self._browse_label_matches(cms_category_levels(path)[0], main_type)
-            for path in self._browse_paths_for_row(row)
-        )
+        # Browse by the same single primary type used for the catalogue import.
+        # A product may have several DAZ Default Load types (for example, a scene
+        # containing props and cameras); matching any one of them makes it appear
+        # under unrelated main types. Keep secondary types in the raw metadata.
+        token = str(row["store_product_id"] or "").strip()
+        primary = self._cms_primary_type_by_token.get(token, "")
+        if not primary:
+            name = " ".join(str(row["name"] or "").split()).casefold()
+            primary = self._cms_primary_type_by_name.get(name, "")
+        return self._browse_label_matches(primary, main_type)
 
     def _browse_row_matches_subtype(self, row, main_type, subtype):
         if not subtype or subtype == "All subtypes":
