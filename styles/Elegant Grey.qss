@@ -26,7 +26,7 @@ QPushButton {
 	border-style: solid;
 	color: #ffffff;
 	padding: 2px;
-	background-color: qlineargradient(spread:pad, x1:0.5, y1:1, x2:0.5, y2:0, stop:0 rgba(77, 77, 77, 255), stop:1 rgba(97, 97, 97, 255));
+	background-color: #424242;
 }
 
 QPushButton:hover {
@@ -39,7 +39,7 @@ QPushButton:hover {
 	border-style: solid;
 	color: #ffffff;
 	padding: 2px;
-	background-color: qlineargradient(spread:pad, x1:0.5, y1:1, x2:0.5, y2:0, stop:0 rgba(107, 107, 107, 255), stop:1 rgba(157, 157, 157, 255));
+	background-color: #505050;
 }
 
 QPushButton:pressed {
@@ -52,7 +52,7 @@ QPushButton:pressed {
 	border-style: solid;
 	color: #ffffff;
 	padding: 2px;
-	background-color: qlineargradient(spread:pad, x1:0.5, y1:1, x2:0.5, y2:0, stop:0 rgba(77, 77, 77, 255), stop:1 rgba(97, 97, 97, 255));
+	background-color: #353535;
 }
 
 QPushButton:disabled {
@@ -63,9 +63,9 @@ QPushButton:disabled {
 	border-bottom-color: #3a3a3a;
 	border-bottom-width: 1px;
 	border-style: solid;
-	color: #ffffff;
+	color: #c8c8c8;
 	padding: 2px;
-	background-color: qlineargradient(spread:pad, x1:0.5, y1:1, x2:0.5, y2:0, stop:0 rgba(57, 57, 57, 255), stop:1 rgba(77, 77, 77, 255));
+	background-color: #3a3a3a;
 }
 
 QLineEdit {
@@ -80,7 +80,8 @@ QLineEdit {
 }
 
 QLabel {
-	color:#000000;
+	/* Light text for labels on the dark catalogue/product panel. */
+	color: #f0f0f0;
 }
 
 QProgressBar {
