@@ -2157,6 +2157,16 @@ class MainWindow:
                 if connection is not None:
                     connection.close()
 
+        # Only offer main types that are actually primary for at least one product.
+        # Secondary Default Load types remain stored and can still inform subtype
+        # matching, but must not create misleading empty main-type choices.
+        self._cms_main_type_aliases = {
+            self._browse_normalise_label(value): value
+            for value in set(self._cms_primary_type_by_token.values())
+            | set(self._cms_primary_type_by_name.values())
+        }
+        self._cms_main_types = sorted(set(self._cms_main_type_aliases.values()), key=str.casefold)
+
     def _browse_paths_for_row(self, row):
         """Find cached CMS paths by product token, falling back to exact product name."""
         token = str(row["store_product_id"] or "").strip()
