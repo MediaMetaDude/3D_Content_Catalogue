@@ -3118,11 +3118,11 @@ class MainWindow:
                     name_key = product_name.casefold()
                     if not product_name:
                         continue
-                    if re.search(r"\\bboots?\\b", name_key):
+                    if re.search(r"\bboots?\b", name_key):
                         cms_main_type_by_token[str(cms_token)] = "Clothing"
-                    elif re.search(r"\\bhair\\b", name_key) and not re.search(r"\\bmaterial(s)?\\b", name_key):
+                    elif re.search(r"\bhair\b", name_key) and not re.search(r"\bmaterial(s)?\b", name_key):
                         cms_main_type_by_token[str(cms_token)] = "Hair"
-                    elif re.match(r"^arianna\\s+8(?:\\.1)?(?:\\s|$)", name_key):
+                    elif re.match(r"^arianna\s+8(?:\.1)?(?:\s|$)", name_key):
                         cms_main_type_by_token[str(cms_token)] = "Characters"
                 # Run HD add-on inheritance after all base-product corrections, so
                 # add-ons inherit the corrected semantic type (not the raw CMS root).
@@ -3134,9 +3134,9 @@ class MainWindow:
                 }
                 for cms_token, source_metadata in cms_metadata_by_token.items():
                     product_name = str(source_metadata.get("product_name") or "").strip()
-                    if not re.search(r"\\bhd\\s+add[- ]?on\\b", product_name, flags=re.IGNORECASE):
+                    if not re.search(r"\bhd\s+add[- ]?on\b", product_name, flags=re.IGNORECASE):
                         continue
-                    base_name = re.sub(r"\\s+hd\\s+add[- ]?on\\s*$", "", product_name, flags=re.IGNORECASE).strip().casefold()
+                    base_name = re.sub(r"\s+hd\s+add[- ]?on\s*$", "", product_name, flags=re.IGNORECASE).strip().casefold()
                     base_type = corrected_type_by_name.get(base_name)
                     if base_type:
                         cms_main_type_by_token[str(cms_token)] = base_type
