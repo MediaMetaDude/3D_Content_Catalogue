@@ -3012,18 +3012,16 @@ class MainWindow:
                     if metadata_result["error"]:
                         raise RuntimeError(metadata_result["error"])
                     cms_metadata_by_token = metadata_result["data"] or {}
-                    for cms_token, source_metadata in cms_metadata_by_token.items():
-                        names = source_metadata.get("product_names", [])
-                        creators = source_metadata.get("creators", [])
-                        metadata_store.replace_cms_metadata(
-                            MetadataStore.daz_product_key(cms_token),
-                            cms_token=cms_token,
-                            product_name=names[0] if names else "",
-                            creator=creators[0] if creators else "",
-                            category_paths=source_metadata.get("category_paths", []),
-                            content_types=source_metadata.get("content_types", []),
-                            keywords=source_metadata.get("keywords", []),
-                        )
+                    metadata_records = {
+                        MetadataStore.daz_product_key(cms_token): {
+                            **source_metadata,
+                            "cms_token": cms_token,
+                        }
+                        for cms_token, source_metadata in cms_metadata_by_token.items()
+                    }
+                    self.cmsSummary.setText("Saving DAZ CMS metadata to the local metadata database…")
+                    QApplication.processEvents()
+                    metadata_store.replace_many_cms_metadata(metadata_records)
                     metadata_count = len(cms_metadata_by_token)
                 finally:
                     metadata_store.close()
