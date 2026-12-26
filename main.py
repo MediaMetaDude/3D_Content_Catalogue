@@ -13,11 +13,11 @@ from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PySide6.QtCore import QFile, Qt, QSize, QTimer, QEventLoop, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl
+from PySide6.QtCore import QFile, Qt, QSize, QTimer, QEventLoop, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl, QStringListModel
 from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices, QIntValidator
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
-    QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
+    QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView, QCompleter,
     QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QProgressBar,
@@ -918,6 +918,7 @@ class ProductDialog(QDialog):
         self.ui.browseThumbnailButton.clicked.connect(self.browse_thumbnail)
         self.ui.addArchiveButton.clicked.connect(self.add_archives)
         self.ui.storeProductIdEdit.textChanged.connect(self.auto_fill_store_fields)
+        self.setup_tag_autocomplete()
         self.ui.storePrefixEdit.setMaxLength(64)
         for url_widget in (
             self.ui.editStoreUrlHeading,
@@ -937,6 +938,58 @@ class ProductDialog(QDialog):
         self.ui.saveProductButton.clicked.connect(self.save)
         if product_id:
             self.populate()
+
+    def setup_tag_autocomplete(self):
+        """Suggest existing user tags and CMS keywords while editing a product."""
+        suggestions = {}
+        try:
+            for row in self.db.rows("SELECT tags FROM products WHERE tags IS NOT NULL AND trim(tags) <> ''"):
+                for tag in normalize_user_tags(row["tags"]).split(", "):
+                    if tag:
+                        suggestions.setdefault(tag.casefold(), tag)
+        except (sqlite3.Error, TypeError, KeyError):
+            pass
+
+        # CMS keywords are useful suggestions, but are not automatically saved as
+        # user tags. The user chooses which terms belong on the product.
+        metadata_path = APP_DIR / "metadata.sqlite3"
+        if metadata_path.is_file():
+            connection = None
+            try:
+                connection = sqlite3.connect(str(metadata_path))
+                for (tag,) in connection.execute(
+                    "SELECT DISTINCT keyword FROM cms_keywords ORDER BY keyword COLLATE NOCASE"
+                ):
+                    value = " ".join(str(tag or "").split()).strip()
+                    if value:
+                        suggestions.setdefault(value.casefold(), value)
+                for (tag,) in connection.execute(
+                    "SELECT DISTINCT tag FROM user_tags ORDER BY tag COLLATE NOCASE"
+                ):
+                    value = " ".join(str(tag or "").split()).strip()
+                    if value:
+                        suggestions.setdefault(value.casefold(), value)
+            except sqlite3.Error:
+                pass
+            finally:
+                if connection is not None:
+                    connection.close()
+
+        self._tag_suggestion_values = sorted(suggestions.values(), key=str.casefold)
+        self._tag_suggestion_model = QStringListModel(self._tag_suggestion_values, self.ui.tagsEdit)
+        self._tag_completer = QCompleter(self._tag_suggestion_model, self.ui.tagsEdit)
+        self._tag_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self._tag_completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self._tag_completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.ui.tagsEdit.setCompleter(self._tag_completer)
+        self._tag_completer.activated.connect(self._apply_tag_completion)
+
+    def _apply_tag_completion(self, completion):
+        """Replace only the tag currently being typed, preserving earlier tags."""
+        current = self.ui.tagsEdit.text()
+        prefix = current.rsplit(",", 1)[0] if "," in current else ""
+        prefix = prefix.rstrip()
+        self.ui.tagsEdit.setText(f"{prefix}, {completion}" if prefix else str(completion))
 
     def populate(self):
         rows = self.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
