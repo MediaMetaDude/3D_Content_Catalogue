@@ -2816,6 +2816,8 @@ class MainWindow:
             # user tags are held in their own table and are never replaced by a refresh.
             metadata_note = ""
             metadata_count = 0
+            cms_metadata_by_token = {}
+            cms_main_type_by_token = {}
             metadata_db_path = (
                 Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
                 if self.settings.get("backend", "SQLite") == "SQLite"
@@ -2845,7 +2847,6 @@ class MainWindow:
                 # Derive each product's main type from DAZ's real category hierarchy.
                 # When a product has multiple top-level categories, choose the most
                 # frequently represented main category, with alphabetical tie-breaking.
-                cms_main_type_by_token = {}
                 for cms_token, source_metadata in cms_metadata_by_token.items():
                     counts = {}
                     for category_path in source_metadata.get("category_paths", []):
