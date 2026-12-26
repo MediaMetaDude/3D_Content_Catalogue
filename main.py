@@ -2753,7 +2753,45 @@ class MainWindow:
             roots = self.get_cms_content_roots(conn, schema)
             # Prefer actual CMS content-folder relationships for the main category.
             base_categories, base_category_note = self.get_cms_product_base_categories(conn, schema)
-            # Product tags are personal user-entered keywords, never imported from DAZ CMS.
+
+            # Keep the original DAZ category paths, technical content types and keywords
+            # in the application's separate metadata DB. This is read-only against CMS;
+            # user tags are held in their own table and are never replaced by a refresh.
+            metadata_note = ""
+            metadata_count = 0
+            metadata_db_path = (
+                Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+                if self.settings.get("backend", "SQLite") == "SQLite"
+                else APP_DIR
+            ) / "metadata.sqlite3"
+            try:
+                from metadata import MetadataStore, read_product_metadata
+
+                metadata_store = MetadataStore(metadata_db_path)
+                try:
+                    cms_metadata_by_token = read_product_metadata(conn, schema)
+                    for cms_token, source_metadata in cms_metadata_by_token.items():
+                        names = source_metadata.get("product_names", [])
+                        creators = source_metadata.get("creators", [])
+                        metadata_store.replace_cms_metadata(
+                            MetadataStore.daz_product_key(cms_token),
+                            cms_token=cms_token,
+                            product_name=names[0] if names else "",
+                            creator=creators[0] if creators else "",
+                            category_paths=source_metadata.get("category_paths", []),
+                            content_types=source_metadata.get("content_types", []),
+                            keywords=source_metadata.get("keywords", []),
+                        )
+                    metadata_count = len(cms_metadata_by_token)
+                finally:
+                    metadata_store.close()
+            except Exception as metadata_exc:
+                # A schema/version mismatch must not prevent the existing catalogue
+                # import from completing. Report the metadata problem clearly instead.
+                cms_metadata_by_token = {}
+                metadata_note = str(metadata_exc)
+
+            # CMS keywords belong in metadata.sqlite3, not in the personal Tags field.
             cms_tags_by_product = {}
             # Match CMS store names to the user's configured store/prefix list.
             configured_stores = self.db.rows("SELECT name,prefix FROM stores WHERE prefix<>''")
@@ -2936,6 +2974,7 @@ class MainWindow:
                 f"products spanning multiple content roots: {multi_root_products:,}. "
                 f"DAZ CMS connection remained read-only. "
                 + (f"Note: {base_category_note}. " if base_category_note else "Categories primarily use DAZ CMS base directories. ")
+                + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
                 + "Runtime/Support artwork is not assigned; run Installer Matching to locate suitable product images."
             )
             QMessageBox.information(self.ui, "CMS catalogue operation complete", self.cmsSummary.text())
