@@ -3,6 +3,7 @@ import hashlib
 import sqlite3
 import sys
 import re
+import traceback
 import difflib
 import os
 import shlex
@@ -4336,7 +4337,7 @@ def main():
                     continue
                 return 1
 
-            QMessageBox.critical(None, "Startup error", str(exc))
+            QMessageBox.critical(None, "Startup error", f"{exc}\n\n{traceback.format_exc()}")
             return 1
 
     window.ui.showMaximized()
