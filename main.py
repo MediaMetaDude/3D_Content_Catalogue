@@ -2799,6 +2799,13 @@ class MainWindow:
                 except Exception: pass
 
 
+    @Slot(object, object, object, object)
+    def _finish_cms_metadata_scan(self, event_loop, result, data, error):
+        """Receive worker results on the GUI thread and resume the waiting import."""
+        result["data"] = data
+        result["error"] = error
+        event_loop.quit()
+
     def import_cms_products(self, update_only=False):
         """Import all CMS products, or cheaply identify and process only new products."""
         self.save_cms_settings()
@@ -2904,14 +2911,19 @@ class MainWindow:
                     metadata_loop = QEventLoop()
                     metadata_result = {"data": None, "error": ""}
                     metadata_worker = CMSMetadataReadWorker(self.cms_connection_values(), schema)
+                    # Keep the worker alive until its queued completion signal is handled.
+                    self._active_cms_metadata_worker = metadata_worker
                     metadata_worker.signals.finished.connect(
-                        lambda data, error: (
-                            metadata_result.update(data=data, error=error),
-                            metadata_loop.quit()
+                        lambda data, error: self._finish_cms_metadata_scan(
+                            metadata_loop, metadata_result, data, error
                         )
                     )
                     QThreadPool.globalInstance().start(metadata_worker)
+                    self.cmsSummary.setText(
+                        "Scanning DAZ CMS categories, content types and keywords in background…"
+                    )
                     metadata_loop.exec()
+                    self._active_cms_metadata_worker = None
                     if metadata_result["error"]:
                         raise RuntimeError(metadata_result["error"])
                     cms_metadata_by_token = metadata_result["data"] or {}
