@@ -96,12 +96,7 @@ BROWSE_SUBTYPE_ALIASES = {
 }
 
 def classify_default_load_type(content_type):
-    """
-
-import re
-
-
-Map a DAZ Default Load content type to a readable catalogue main type and subtype."""
+    """Map a DAZ Default Load content type to a readable catalogue main type and subtype."""
     parts = [part.strip() for part in str(content_type or "").split("/") if part.strip()]
     if not parts:
         return "", ""
