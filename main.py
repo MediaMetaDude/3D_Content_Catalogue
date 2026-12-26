@@ -637,7 +637,7 @@ def classify_default_load_type(content_type):
         return "Characters", leaf if len(parts) > 2 else ""
     if root == "follower":
         if len(parts) > 1 and parts[1].casefold() == "wardrobe":
-            return "Clothing", leaf if len(parts) > 2 else "Clothing"
+            return "Clothing", leaf if len(parts) > 2 else ""
         if len(parts) > 1 and parts[1].casefold() == "hair":
             return "Hair", leaf if len(parts) > 2 else ""
         if len(parts) > 1 and parts[1].casefold() in {"accessory", "attachment"}:
