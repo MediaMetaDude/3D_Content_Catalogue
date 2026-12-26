@@ -3093,8 +3093,10 @@ class MainWindow:
                 finally:
                     metadata_store.close()
                 # Derive each product's main type from DAZ's real category hierarchy.
-                # When a product has multiple top-level categories, choose the most
-                # frequently represented main category, with alphabetical tie-breaking.
+                # A few DAZ products are categorised by their technical content mechanism
+                # (for example Shaping or Materials) rather than what the product is.
+                # Apply clear product-name corrections after the CMS category is read.
+                product_type_by_name = {}
                 for cms_token, source_metadata in cms_metadata_by_token.items():
                     counts = {}
                     for category_path in source_metadata.get("category_paths", []):
@@ -3105,6 +3107,30 @@ class MainWindow:
                         cms_main_type_by_token[str(cms_token)] = sorted(
                             counts, key=lambda value: (-counts[value], value.casefold())
                         )[0]
+                    product_name = str(source_metadata.get("product_name") or "").strip()
+                    if product_name and str(cms_token) in cms_main_type_by_token:
+                        product_type_by_name[product_name.casefold()] = cms_main_type_by_token[str(cms_token)]
+
+                # Product names are a useful correction when the CMS root category is
+                # misleading. Keep these rules conservative and specific.
+                for cms_token, source_metadata in cms_metadata_by_token.items():
+                    product_name = str(source_metadata.get("product_name") or "").strip()
+                    name_key = product_name.casefold()
+                    if not product_name:
+                        continue
+                    if re.search(r"\\bboots?\\b", name_key):
+                        cms_main_type_by_token[str(cms_token)] = "Clothing"
+                    elif re.search(r"\\bhair\\b", name_key) and not re.search(r"\\bmaterial(s)?\\b", name_key):
+                        cms_main_type_by_token[str(cms_token)] = "Hair"
+                    elif re.match(r"^arianna\\s+8(?:\\.1)?(?:\\s|$)", name_key):
+                        cms_main_type_by_token[str(cms_token)] = "Characters"
+                    elif re.search(r"\\bhd\\s+add[- ]?on\\b", name_key):
+                        # HD add-ons inherit the type of their base product when the
+                        # matching base product is present in the same CMS scan.
+                        base_name = re.sub(r"\\s+hd\\s+add[- ]?on\\s*$", "", product_name, flags=re.IGNORECASE).strip().casefold()
+                        base_type = product_type_by_name.get(base_name)
+                        if base_type:
+                            cms_main_type_by_token[str(cms_token)] = base_type
             except Exception as metadata_exc:
                 # Clear any failed PostgreSQL statement so the existing catalogue
                 # import can continue. The connection remains configured read-only.
