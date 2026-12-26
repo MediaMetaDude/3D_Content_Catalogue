@@ -707,7 +707,7 @@ QTextEdit:focus {
 
 QTextEdit:selected {
   background: #9FCBFF;
-  color: #C0C4C8;
+  color: #19232D;
 }
 
 /* QPlainTextEdit ---------------------------------------------------------
@@ -726,7 +726,7 @@ QPlainTextEdit:focus {
 
 QPlainTextEdit:selected {
   background: #9FCBFF;
-  color: #C0C4C8;
+  color: #19232D;
 }
 
 /* QSizeGrip --------------------------------------------------------------
@@ -1896,7 +1896,7 @@ QListView:selected,
 QTableView:selected,
 QColumnView:selected {
   background-color: #9FCBFF;
-  color: #C0C4C8;
+  color: #19232D;
 }
 
 QTreeView:focus,
@@ -2204,7 +2204,7 @@ QAbstractView:hover {
 
 QAbstractView:selected {
   background: #9FCBFF;
-  color: #C0C4C8;
+  color: #19232D;
 }
 
 /* PlotWidget -------------------------------------------------------------
