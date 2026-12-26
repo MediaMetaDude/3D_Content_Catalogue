@@ -7,16 +7,21 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 
 ## Six agreed priorities
 
-### 1. Product classification, Browse by Type, filtering and sorting — IN PROGRESS
+### 1. Product classification, Browse by Type, filtering and sorting — PAUSED pending full DB/files
 - [x] Initial Browse by Type UI pass: main-type selector, subtype selector, free-text search, Clear button.
 - [x] Search can match product name, creator, store, product ID, category and existing tags.
 - [x] Existing text/table and thumbnail result views remain in use.
 - [ ] User to test the latest UI on Testing with newly acquired products.
-- [x] Add a fixed, curated 12-item main-type list and curated subtype choices in `main.py`; subtype choices no longer come from arbitrary catalogue tags.
-- [x] Make subtype choices depend on the selected main type; keep product matching limited to curated category/tag labels and aliases, never product titles or archive filenames.
+- [x] Move Default Load classification logic into `metadata/classification.py` so classification rules are not kept in `main.py`.
+- [x] Store raw DAZ CMS category paths, content types, Default Load types and keywords in the app metadata database; keep these distinct from user tags.
+- [x] Update the classification and Browse by Type code on Testing to use DAZ CMS Default Load metadata as the main-type source, and adjust primary-type selection and dropdown/filter behaviour.
+- [x] Add HDRI path detection and remove the regex dependency from that check after a startup `NameError: re is not defined` issue.
+- [ ] **PAUSED:** Do not continue changing classification rules or rebuild metadata until the user has access to the full database, product files and thumbnails. Verify types visually against real products when available.
+- [ ] Confirm HDRI appears as its own main type/subtype where appropriate, distinct from Lights.
+- [ ] Re-test mixed products and Browse by Type filtering (especially Cameras, environments, props and scenes) using actual CMS records and thumbnails before making further rule changes.
 - [ ] Fix Browse by Type subtype filtering: a product tagged `Alley` appears in a free-text search when no subtype is selected, but disappears when a subtype such as Exteriors is selected. Review how descriptive tags map to curated subtypes (e.g. Alley → Exteriors) without making matching overly broad.
 - [ ] Investigate why the Browse by Type table's Type column displays `_Daz` instead of the same product type/category wording used elsewhere; confirm the correct field and standardise the column.
-- [ ] Validate and refine the subtype hierarchy against the decisions already recorded from the DAZ CMS review; do not repeat the CMS investigation or invent new taxonomy items.
+- [ ] When the full DB and product files are available, validate the subtype hierarchy against the existing DAZ CMS findings; do not repeat the CMS investigation or invent new taxonomy items.
 - [ ] Keep categories specific (e.g. Dress, Pants, Hair, HDRI, Body Morph); do not create a generic Wardrobe category.
 - [ ] Keep renderer compatibility, Genesis generation, coverage, and use-case flags such as “Ready to Render” as attributes/tags where appropriate, not as product types.
 - [ ] Review how multi-category products should be represented and ensure counts/results behave correctly.
@@ -58,9 +63,18 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 - [ ] Keep generated URLs explicitly fallible and let the user review them before saving.
 - [ ] Decide how readme/documentation files and original product-page links should be surfaced from product details.
 
+## Stylesheets and visual readability
+
+- [x] Review QSS styles on Testing after user reported visibility/readability problems.
+- [x] `styles/Light Grey.qss`: changed selected-item/text foreground from pale grey to dark slate on the pale-blue selection background to improve contrast. Commit: `57556aa2407992b6565bf61601c484ffcefbd41f`.
+- [x] `styles/Elegant Grey.qss`: changed button backgrounds to darker greys for readable white button text, softened disabled-button text, and changed `QLabel` text from black to light grey/white for dark product panels and the “No thumbnail available” message. Commit: `fe451cbebe3587196122eb1fb9c3dd58ea2b77b6`.
+- [ ] User to test Elegant Grey on the Catalogue tab: product details, button normal/hover/pressed/disabled states, and “No thumbnail available” message. If light-background labels become unreadable, add targeted widget-specific selectors rather than changing all labels globally.
+- [ ] Other themes were mostly left unchanged; do not modify them without a reported issue.
+
 ## Other implementation and regression checks
 
 ### Completed or previously checked
+- [x] Fixed the startup classifier issue by removing the `re` dependency from the HDRI path normalisation check; user reported the app looked better afterwards. Commit: `5574da6db4d0e5e395d1a5bb733fe0970cc5a4f9`.
 - [x] MariaDB port input sizing/stepper layout was corrected in Settings.
 - [x] DAZ CMS installation-status preload/cache was added; reported startup status was ready with 3,319 product names cached, and the first View Product opening delay became effectively instant.
 - [x] URL Actions moved from View Product to Edit Product, leaving View Product read-only for the saved URL/status.
@@ -94,11 +108,12 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 
 ## Next session: test-first plan
 
-1. Fix confirmed UI/import issues: compressed tables on non-Catalogue tabs, SQL port control sizing on the DAZ CMS Import tab, and excluding `LOCAL USER` from CMS product imports.
-2. Fix Browse by Type subtype matching so relevant tags (e.g. `Alley`) can place a product under Exteriors; correct the `_Daz` Type-column display.
-3. Update the Tags field label/placeholder to `Tags` / `e.g. Sky, Cloud, Ground` (user may edit this wording directly in the UI file); keep parsing tolerant of both comma-spacing styles.
-4. Re-test Browse by Type using both free-text searches and selected subtypes, in text and thumbnail modes.
-5. Continue with the remaining curated taxonomy and regression tasks; only consider merging to Main after the user tests and approves.
+1. **Do not resume metadata classification yet.** User wants to wait until they have access to the full database, installed product files and thumbnails; preserve current Testing-branch work and avoid further classification changes or metadata rebuilds.
+2. Review/test `styles/Elegant Grey.qss` on the Catalogue tab after syncing commit `fe451cbebe3587196122eb1fb9c3dd58ea2b77b6`: product details, buttons in normal/hover/pressed/disabled states, and the “No thumbnail available” message. Fix any remaining contrast issues with targeted selectors.
+3. Keep `styles/Light Grey.qss` selected-text contrast change (`57556aa2407992b6565bf61601c484ffcefbd41f`) as a separate improvement; no further changes unless testing reveals a problem.
+4. For independent UI work, tackle confirmed self-contained issues: compressed tables on non-Catalogue tabs, SQL port control sizing on the DAZ CMS Import tab, and excluding `LOCAL USER` from CMS product imports. Keep changes scoped.
+5. Once full DB/files/thumbnails are available, visually verify main types, HDRI separation, Cameras filtering and mixed products. Then address remaining Browse by Type subtype matching and the `_Daz` Type-column display using the already-collected CMS data, not guesses or a repeated investigation.
+6. Keep other roadmap tasks (archive tracking, tags/notes, backup/restore, thumbnail cache, URLs/readmes, regression tests) pending as recorded; only merge to Main after the user tests and approves.
 
 ---
 
@@ -108,9 +123,15 @@ Copy/paste this at the start of the next session:
 
 > We are continuing the **DAZ 3D Content Catalogue** project in MediaMetaDude/3D_Content_Catalogue. Work on the **Testing** branch only; keep **Main** as the stable fallback and do not merge until I have tested the changes.
 >
-> First, read TODO_ROADMAP.md on Testing and check the current branch files before changing anything. The latest Browse by Type first pass added a free-text search field, a main-type selector, a subtype selector and Clear. Search matches name, creator, store, product ID, category and existing tags. The latest Testing update replaces the temporary dynamic category/tag dropdowns with the fixed curated main-type list and a curated main-type-specific subtype list. Product matching uses curated category/tag aliases; the implementation still needs hands-on validation and refinement. In my latest test, searching for `Alley` finds the product when no subtype is selected, but selecting a subtype causes it to disappear. Fix this mapping/filter interaction (e.g. `Alley` should be recognised as an exterior-related tag where appropriate), without making taxonomy matching too broad.
+> First, read TODO_ROADMAP.md on Testing and check the current branch files before changing anything. Work on Testing only; keep Main untouched until I have tested and approved changes.
 >
-> Our next major task is to implement the curated, DAZ-informed product taxonomy and connect it to Browse by Type. Use the CMS findings recorded in TODO_ROADMAP.md. Categories should describe what a product is; tags/attributes should describe details such as Genesis generation, renderer compatibility, pose action, body region or “Ready to Render”. Do not infer tags from .duf/.ds* extensions, do not import vendor_words wholesale, do not create a generic Wardrobe category, keep HDRI separate from Lights, merge Shaders/Shader Sets, treat Layered-Image as a material method, and treat Morph Apply/Remove as operations rather than categories.
+> **Important current status:** pause metadata classification work until I have access to the full database, installed product files and thumbnails. Do not rebuild metadata or make more classification-rule changes in the meantime. The existing CMS investigation is already done; we need to verify the results visually against real products when I am back at the full setup.
+>
+> Recent metadata/classification changes on Testing moved classification logic into `metadata/classification.py`, stored DAZ CMS metadata in the app database, and adjusted Default Load-based primary classification and Browse by Type filtering. An HDRI detection check caused `NameError: re is not defined`; the regex dependency was removed and I reported that the app looked better. Once the full DB/files/thumbnails are available, check whether HDRI is offered as its own type/subtype and verify Cameras results against actual camera presets, environments, props and scenes. Do not guess or restart the CMS investigation.
+>
+> Once I have the full DB/files/thumbnails again, use the existing DAZ CMS findings recorded in TODO_ROADMAP.md to validate and finish the curated, DAZ-informed product taxonomy and Browse by Type. Categories should describe what a product is; tags/attributes should describe details such as Genesis generation, renderer compatibility, pose action, body region or “Ready to Render”. Do not infer tags from .duf/.ds* extensions, do not import vendor_words wholesale, do not create a generic Wardrobe category, keep HDRI separate from Lights, merge Shaders/Shader Sets, treat Layered-Image as a material method, and treat Morph Apply/Remove as operations rather than categories.
+>
+> Recent QSS work: `styles/Elegant Grey.qss` was updated to improve button and QLabel contrast (commit `fe451cbebe3587196122eb1fb9c3dd58ea2b77b6`); test the Catalogue product panel, buttons and “No thumbnail available” message. `styles/Light Grey.qss` selected-text contrast was improved (commit `57556aa2407992b6565bf61601c484ffcefbd41f`). Other themes were largely left unchanged.
 >
 > Other confirmed follow-up issues from the latest CMS test: tables on tabs other than Catalogue appear squashed/compressed; the DAZ CMS import must ignore the catch-all `LOCAL USER` folder/category; the Browse by Type table shows `_Daz` in its Type column instead of the Product Type/Category wording used elsewhere; and the SQL port input on the DAZ CMS Import tab needs the same graphical sizing fix already applied to the MariaDB port control in Settings. Update the Tags field hint to label `Tags` with placeholder example `e.g. Sky, Cloud, Ground`; the user may make that small UI wording change directly. Both comma-spacing styles must remain accepted by the parser.
 >
