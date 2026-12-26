@@ -59,6 +59,14 @@ class MetadataStore:
                         ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS cms_default_load_types (
+                    product_key TEXT NOT NULL,
+                    content_type TEXT NOT NULL,
+                    PRIMARY KEY (product_key, content_type),
+                    FOREIGN KEY (product_key) REFERENCES product_metadata(product_key)
+                        ON DELETE CASCADE
+                );
+
                 CREATE TABLE IF NOT EXISTS user_tags (
                     product_key TEXT NOT NULL,
                     tag TEXT NOT NULL,
@@ -105,6 +113,7 @@ class MetadataStore:
         category_paths: Iterable[Any] = (),
         content_types: Iterable[Any] = (),
         keywords: Iterable[Any] = (),
+        default_load_types: Iterable[Any] = (),
     ) -> None:
         """Replace DAZ-sourced fields only; never modify user_tags."""
         key = str(product_key or "").strip()
@@ -113,6 +122,7 @@ class MetadataStore:
         categories = self._clean_values(category_paths)
         types = self._clean_values(content_types)
         tags = self._clean_values(keywords)
+        default_types = self._clean_values(default_load_types)
         with self.connection:
             self.connection.execute("""
                 INSERT INTO product_metadata
@@ -129,6 +139,7 @@ class MetadataStore:
             for table, column, values in (
                 ("cms_category_paths", "category_path", categories),
                 ("cms_content_types", "content_type", types),
+                ("cms_default_load_types", "content_type", default_types),
                 ("cms_keywords", "keyword", tags),
             ):
                 self.connection.execute(
@@ -145,6 +156,7 @@ class MetadataStore:
         category_rows = []
         type_rows = []
         keyword_rows = []
+        default_type_rows = []
         keys = []
         for product_key, metadata in records.items():
             key = str(product_key or "").strip()
@@ -162,6 +174,7 @@ class MetadataStore:
             category_rows.extend((key, value) for value in self._clean_values(metadata.get("category_paths", [])))
             type_rows.extend((key, value) for value in self._clean_values(metadata.get("content_types", [])))
             keyword_rows.extend((key, value) for value in self._clean_values(metadata.get("keywords", [])))
+            default_type_rows.extend((key, value) for value in self._clean_values(metadata.get("default_load_types", [])))
 
         if not product_rows:
             return
@@ -239,6 +252,7 @@ class MetadataStore:
             "creator": row["creator"] or "",
             "category_paths": values("cms_category_paths", "category_path"),
             "content_types": values("cms_content_types", "content_type"),
+            "default_load_types": values("cms_default_load_types", "content_type"),
             "cms_keywords": values("cms_keywords", "keyword"),
             "user_tags": values("user_tags", "tag"),
         }
