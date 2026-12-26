@@ -818,6 +818,17 @@ class Database:
             self.conn.close()
 
 
+def normalize_user_tags(value):
+    """Parse comma-separated user tags, trim whitespace, deduplicate and format consistently."""
+    values = value.split(",") if isinstance(value, str) else (value or [])
+    cleaned = {}
+    for item in values:
+        tag = " ".join(str(item or "").split()).strip()
+        if tag:
+            cleaned.setdefault(tag.casefold(), tag)
+    return ", ".join(sorted(cleaned.values(), key=str.casefold))
+
+
 class DropLineEdit(QLineEdit):
     """Line edit that accepts a file dragged from Explorer or Dolphin."""
     def __init__(self, parent=None, on_files=None):
@@ -1069,7 +1080,7 @@ class ProductDialog(QDialog):
         values = (
             name, self.ui.creatorEdit.text().strip(), self.ui.storeEdit.text().strip(),
             self.ui.storeProductIdEdit.text().strip(), self.ui.storePrefixEdit.text().strip().upper(),
-            self.ui.categoryEdit.text().strip(), self.ui.tagsEdit.text().strip(),
+            self.ui.categoryEdit.text().strip(), normalize_user_tags(self.ui.tagsEdit.text()),
             self.ui.thumbnailPathEdit.text().strip(), self.ui.descriptionEdit.toPlainText().strip()
         )
         if self.product_id:
