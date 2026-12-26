@@ -3124,13 +3124,22 @@ class MainWindow:
                         cms_main_type_by_token[str(cms_token)] = "Hair"
                     elif re.match(r"^arianna\\s+8(?:\\.1)?(?:\\s|$)", name_key):
                         cms_main_type_by_token[str(cms_token)] = "Characters"
-                    elif re.search(r"\\bhd\\s+add[- ]?on\\b", name_key):
-                        # HD add-ons inherit the type of their base product when the
-                        # matching base product is present in the same CMS scan.
-                        base_name = re.sub(r"\\s+hd\\s+add[- ]?on\\s*$", "", product_name, flags=re.IGNORECASE).strip().casefold()
-                        base_type = product_type_by_name.get(base_name)
-                        if base_type:
-                            cms_main_type_by_token[str(cms_token)] = base_type
+                # Run HD add-on inheritance after all base-product corrections, so
+                # add-ons inherit the corrected semantic type (not the raw CMS root).
+                corrected_type_by_name = {
+                    str(source_metadata.get("product_name") or "").strip().casefold(): cms_main_type_by_token[str(cms_token)]
+                    for cms_token, source_metadata in cms_metadata_by_token.items()
+                    if str(source_metadata.get("product_name") or "").strip()
+                    and str(cms_token) in cms_main_type_by_token
+                }
+                for cms_token, source_metadata in cms_metadata_by_token.items():
+                    product_name = str(source_metadata.get("product_name") or "").strip()
+                    if not re.search(r"\\bhd\\s+add[- ]?on\\b", product_name, flags=re.IGNORECASE):
+                        continue
+                    base_name = re.sub(r"\\s+hd\\s+add[- ]?on\\s*$", "", product_name, flags=re.IGNORECASE).strip().casefold()
+                    base_type = corrected_type_by_name.get(base_name)
+                    if base_type:
+                        cms_main_type_by_token[str(cms_token)] = base_type
             except Exception as metadata_exc:
                 # Clear any failed PostgreSQL statement so the existing catalogue
                 # import can continue. The connection remains configured read-only.
