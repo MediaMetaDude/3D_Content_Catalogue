@@ -80,6 +80,7 @@ def read_product_metadata(conn, schema: str = "dzcontent") -> dict[str, dict[str
             "creators": set(),
             "category_paths": set(),
             "content_types": set(),
+            "default_load_types": set(),
             "keywords": set(),
         })
 
@@ -122,17 +123,20 @@ def read_product_metadata(conn, schema: str = "dzcontent") -> dict[str, dict[str
     with conn.cursor(name="cms_metadata_types") as cur:
         cur.itersize = 4000
         cur.execute(f"""
-            SELECT p."fldToken", t."fldType"::text
+            SELECT p."fldToken", t."fldType"::text, t."fldDefaultLoad"
             FROM "{schema}"."tblProduct" p
             JOIN "{schema}"."tblProductContent" pc ON pc."fldProduct" = p."RecID"
             JOIN "{schema}"."tblContent" c ON c."RecID" = pc."fldContent"
             LEFT JOIN "{schema}"."tblType" t ON t."RecID" = c."fldContentType"
             WHERE p."fldToken" IS NOT NULL AND t."fldType" IS NOT NULL
         """)
-        for token, content_type in cur:
+        for token, content_type, default_load in cur:
             item = record(token)
             if item is not None and content_type and str(content_type).strip():
-                item["content_types"].add(str(content_type).strip())
+                clean_type = str(content_type).strip()
+                item["content_types"].add(clean_type)
+                if default_load is True or str(default_load).strip().casefold() in {"t", "true", "1", "yes"}:
+                    item["default_load_types"].add(clean_type)
 
     with conn.cursor(name="cms_metadata_keywords") as cur:
         cur.itersize = 4000
@@ -151,6 +155,6 @@ def read_product_metadata(conn, schema: str = "dzcontent") -> dict[str, dict[str
 
     # Return ordinary JSON-friendly lists in deterministic order.
     for item in result.values():
-        for field in ("product_names", "creators", "category_paths", "content_types", "keywords"):
+        for field in ("product_names", "creators", "category_paths", "content_types", "default_load_types", "keywords"):
             item[field] = sorted(item[field], key=str.casefold)
     return result
