@@ -2107,6 +2107,7 @@ class MainWindow:
         ) / "metadata.sqlite3"
         paths_by_token = {}
         paths_by_name = {}
+        product_name_labels = set()
         main_type_aliases = {}
         main_types = set()
         if metadata_db_path.is_file():
@@ -2131,6 +2132,7 @@ class MainWindow:
                         paths_by_token.setdefault(token, []).append(path)
                     if product_name:
                         paths_by_name.setdefault(product_name.casefold(), []).append(path)
+                        product_name_labels.add(self._browse_normalise_label(product_name))
                     main_type, _subtype = cms_category_levels(path)
                     if main_type and main_type.casefold() != "documents":
                         # Documents contains package instructions/tips and is not useful
@@ -2154,6 +2156,7 @@ class MainWindow:
         self._cms_category_paths_by_name = {
             key: sorted(set(paths), key=str.casefold) for key, paths in paths_by_name.items()
         }
+        self._cms_product_name_labels = product_name_labels
         self._cms_main_type_aliases = main_type_aliases
         self._cms_main_types = sorted(main_types, key=str.casefold)
 
@@ -2218,7 +2221,9 @@ class MainWindow:
                             and self._browse_label_matches(path_main, selected_main)
                             and path_subtype):
                         norm = self._browse_normalise_label(path_subtype)
-                        if norm:
+                        # Some malformed/legacy CMS category links expose product names
+                        # as apparent child categories. Keep product names out of the UI.
+                        if norm and norm not in self._cms_product_name_labels:
                             subtypes_by_norm.setdefault(norm, path_subtype)
         subtypes = set(subtypes_by_norm.values())
         self.ui.browseSubtypeCombo.blockSignals(True)
