@@ -139,6 +139,56 @@ class MetadataStore:
                     [(key, value) for value in values],
                 )
 
+    def replace_many_cms_metadata(self, records: Mapping[str, Mapping[str, Any]]) -> None:
+        """Replace many CMS records in one SQLite transaction; preserve all user tags."""
+        product_rows = []
+        category_rows = []
+        type_rows = []
+        keyword_rows = []
+        keys = []
+        for product_key, metadata in records.items():
+            key = str(product_key or "").strip()
+            if not key:
+                continue
+            keys.append(key)
+            names = metadata.get("product_names", [])
+            creators = metadata.get("creators", [])
+            token = str(metadata.get("cms_token") or "").strip()
+            product_rows.append((
+                key, token,
+                str(names[0] if names else metadata.get("product_name", "") or "").strip(),
+                str(creators[0] if creators else metadata.get("creator", "") or "").strip(),
+            ))
+            category_rows.extend((key, value) for value in self._clean_values(metadata.get("category_paths", [])))
+            type_rows.extend((key, value) for value in self._clean_values(metadata.get("content_types", [])))
+            keyword_rows.extend((key, value) for value in self._clean_values(metadata.get("keywords", [])))
+
+        if not product_rows:
+            return
+        # One transaction avoids thousands of slow per-product commits on the UI thread.
+        with self.connection:
+            self.connection.executemany("""
+                INSERT INTO product_metadata
+                    (product_key, cms_token, product_name, creator, updated_at)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(product_key) DO UPDATE SET
+                    cms_token=excluded.cms_token,
+                    product_name=excluded.product_name,
+                    creator=excluded.creator,
+                    updated_at=CURRENT_TIMESTAMP
+            """, product_rows)
+            for table, column, rows in (
+                ("cms_category_paths", "category_path", category_rows),
+                ("cms_content_types", "content_type", type_rows),
+                ("cms_keywords", "keyword", keyword_rows),
+            ):
+                self.connection.executemany(
+                    f"DELETE FROM {table} WHERE product_key = ?", [(key,) for key in keys]
+                )
+                self.connection.executemany(
+                    f"INSERT OR IGNORE INTO {table} (product_key, {column}) VALUES (?, ?)", rows
+                )
+
     def add_user_tag(self, product_key: str, tag: str) -> bool:
         """Add a user tag without altering CMS keywords; return whether it was added."""
         key = str(product_key or "").strip()
