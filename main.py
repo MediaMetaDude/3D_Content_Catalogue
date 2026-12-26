@@ -2072,9 +2072,9 @@ class MainWindow:
                     if product_name:
                         paths_by_name.setdefault(product_name.casefold(), []).append(path)
                     main_type, _subtype = cms_category_levels(path)
-                    if main_type:
-                        # Display one label for punctuation/spacing variants such as
-                        # Web-links / Weblinks and Simulation Settings / Simulation-Settings.
+                    if main_type and main_type.casefold() != "documents":
+                        # Documents contains package instructions/tips and is not useful
+                        # as a product-browsing type. Exclude it from Browse by Type.
                         norm = self._browse_normalise_label(main_type)
                         if norm:
                             main_type_aliases.setdefault(norm, main_type)
@@ -2123,8 +2123,9 @@ class MainWindow:
     def _browse_row_matches_main_type(self, row, main_type):
         if not main_type or main_type == "All main types":
             return True
-        if self._browse_label_matches(row["category"] or "", main_type):
-            return True
+        # CMS paths are authoritative for browsing. Do not include rows merely
+        # because their legacy catalogue Type matches; those values may be old
+        # install-root labels such as _Daz or TEMP and cause unrelated results.
         return any(
             self._browse_label_matches(cms_category_levels(path)[0], main_type)
             for path in self._browse_paths_for_row(row)
@@ -2135,6 +2136,8 @@ class MainWindow:
             return True
         for path in self._browse_paths_for_row(row):
             path_main, path_subtype = cms_category_levels(path)
+            if path_main.casefold() == "documents":
+                continue
             if (self._browse_label_matches(path_main, main_type)
                     and self._browse_label_matches(path_subtype, subtype)):
                 return True
@@ -2151,7 +2154,9 @@ class MainWindow:
             for paths in all_paths:
                 for path in paths:
                     path_main, path_subtype = cms_category_levels(path)
-                    if self._browse_label_matches(path_main, selected_main) and path_subtype:
+                    if (path_main.casefold() != "documents"
+                            and self._browse_label_matches(path_main, selected_main)
+                            and path_subtype):
                         norm = self._browse_normalise_label(path_subtype)
                         if norm:
                             subtypes_by_norm.setdefault(norm, path_subtype)
@@ -2799,12 +2804,16 @@ class MainWindow:
                 except Exception: pass
 
 
-    @Slot(object, object, object, object)
-    def _finish_cms_metadata_scan(self, event_loop, result, data, error):
+    @Slot(object, str)
+    def _on_cms_metadata_scan_finished(self, data, error):
         """Receive worker results on the GUI thread and resume the waiting import."""
-        result["data"] = data
-        result["error"] = error
-        event_loop.quit()
+        result = getattr(self, "_cms_metadata_wait_result", None)
+        event_loop = getattr(self, "_cms_metadata_wait_loop", None)
+        if result is not None:
+            result["data"] = data
+            result["error"] = error
+        if event_loop is not None:
+            event_loop.quit()
 
     def import_cms_products(self, update_only=False):
         """Import all CMS products, or cheaply identify and process only new products."""
@@ -2913,17 +2922,17 @@ class MainWindow:
                     metadata_worker = CMSMetadataReadWorker(self.cms_connection_values(), schema)
                     # Keep the worker alive until its queued completion signal is handled.
                     self._active_cms_metadata_worker = metadata_worker
-                    metadata_worker.signals.finished.connect(
-                        lambda data, error: self._finish_cms_metadata_scan(
-                            metadata_loop, metadata_result, data, error
-                        )
-                    )
+                    self._cms_metadata_wait_loop = metadata_loop
+                    self._cms_metadata_wait_result = metadata_result
+                    metadata_worker.signals.finished.connect(self._on_cms_metadata_scan_finished)
                     QThreadPool.globalInstance().start(metadata_worker)
                     self.cmsSummary.setText(
                         "Scanning DAZ CMS categories, content types and keywords in background…"
                     )
                     metadata_loop.exec()
                     self._active_cms_metadata_worker = None
+                    self._cms_metadata_wait_loop = None
+                    self._cms_metadata_wait_result = None
                     if metadata_result["error"]:
                         raise RuntimeError(metadata_result["error"])
                     cms_metadata_by_token = metadata_result["data"] or {}
