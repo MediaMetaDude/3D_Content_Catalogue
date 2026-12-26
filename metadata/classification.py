@@ -1,3 +1,5 @@
+import re
+
 """DAZ Default Load classification and Browse by Type display definitions.
 
 Raw DAZ values remain in metadata.sqlite3. This module translates the Default Load
@@ -100,6 +102,14 @@ def classify_default_load_type(content_type):
         return "", ""
     root = parts[0].casefold()
     leaf = parts[-1]
+
+    # Some DAZ CMS Default Load paths explicitly identify HDRI/environment maps
+    # below Preset or another container. Recognise the metadata path itself,
+    # never the product's display name or filename.
+    normalised_parts = {re.sub(r"[^a-z0-9]+", "", part.casefold()) for part in parts}
+    if normalised_parts & {"hdri", "hdrimaps", "environmentmap", "environmentmaps"}:
+        return "HDRI", "HDRI Maps"
+
     if root == "actor":
         return "Characters", leaf if len(parts) > 2 else ""
     if root == "follower":
