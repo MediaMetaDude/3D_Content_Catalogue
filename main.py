@@ -527,6 +527,21 @@ def thumbnail_cache_directory():
     return catalogue_folder / "cache" / "thumbnails"
 
 
+def cms_category_levels(category_path):
+    """Return the DAZ top-level category and its direct child category.
+
+    DAZ's generic 'Default' root is a container, not a useful product type.
+    Deeper levels remain stored in metadata.sqlite3 but are not required for
+    the Browse by Type selectors.
+    """
+    parts = [part.strip() for part in str(category_path or "").split("/") if part.strip()]
+    if parts and parts[0].casefold() in {"default", "content"}:
+        parts = parts[1:]
+    if not parts:
+        return "", ""
+    return parts[0], parts[1] if len(parts) > 1 else ""
+
+
 def thumbnail_cache_path_for_source(path, size=120, radius=12):
     """Return the persistent cache filename for a source image, or None if unavailable."""
     try:
@@ -1179,6 +1194,8 @@ class MainWindow:
         self._cms_installation_cache_loading = False
         self._cms_installation_cache_worker = None
         self._product_details_dialogs = []
+        self._cms_category_paths_by_token = {}
+        self._cms_main_types = []
         APP_DIR.mkdir(parents=True, exist_ok=True)
         first_run = not SETTINGS_FILE.exists()
         self.settings = self.load_settings()
@@ -1915,10 +1932,11 @@ class MainWindow:
         self.display_results("catalogue", rows)
         self.ui.recordCountLabel.setText(f"{len(rows)} products")
         current = self.ui.categoryCombo.currentText()
+        self.load_cms_category_cache()
         self.ui.categoryCombo.blockSignals(True)
         self.ui.categoryCombo.clear()
         self.ui.categoryCombo.addItem("All main types")
-        self.ui.categoryCombo.addItems(BROWSE_TAXONOMY.keys())
+        self.ui.categoryCombo.addItems(self._cms_main_types)
         if current:
             self.ui.categoryCombo.setCurrentText(current)
         self.ui.categoryCombo.blockSignals(False)
@@ -1981,66 +1999,105 @@ class MainWindow:
         """Normalise a known category/tag label for taxonomy alias matching."""
         return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
+    def load_cms_category_cache(self):
+        """Load the CMS category paths cached in metadata.sqlite3 for Browse by Type."""
+        metadata_db_path = (
+            Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+            if self.settings.get("backend", "SQLite") == "SQLite"
+            else APP_DIR
+        ) / "metadata.sqlite3"
+        paths_by_token = {}
+        main_types = set()
+        if metadata_db_path.is_file():
+            connection = None
+            try:
+                connection = sqlite3.connect(str(metadata_db_path))
+                rows = connection.execute(
+                    """SELECT pm.cms_token, cp.category_path
+                       FROM product_metadata pm
+                       JOIN cms_category_paths cp ON cp.product_key = pm.product_key
+                       WHERE pm.cms_token IS NOT NULL AND pm.cms_token <> ''
+                       ORDER BY pm.cms_token, cp.category_path COLLATE NOCASE"""
+                ).fetchall()
+                for token, path in rows:
+                    token = str(token or "").strip()
+                    path = str(path or "").strip()
+                    if not token or not path:
+                        continue
+                    paths_by_token.setdefault(token, []).append(path)
+                    main_type, _subtype = cms_category_levels(path)
+                    if main_type:
+                        main_types.add(main_type)
+            except sqlite3.Error:
+                # The catalogue remains usable if the optional metadata DB is absent
+                # or an older database has not yet been upgraded.
+                paths_by_token = {}
+                main_types = set()
+            finally:
+                if connection is not None:
+                    connection.close()
+        self._cms_category_paths_by_token = paths_by_token
+        self._cms_main_types = sorted(main_types, key=str.casefold)
+
     def _browse_row_labels(self, row):
-        """Return only curated classification fields; never use product names or filenames."""
-        return [str(row["category"] or "").strip()] + self._split_product_tags(row["tags"])
+        """Return DAZ CMS category levels for this product's token."""
+        token = str(row["store_product_id"] or "").strip()
+        paths = self._cms_category_paths_by_token.get(token, [])
+        labels = []
+        for path in paths:
+            main_type, subtype = cms_category_levels(path)
+            if main_type:
+                labels.append(main_type)
+            if subtype:
+                labels.append(subtype)
+        return labels
 
     def _browse_row_matches_main_type(self, row, main_type):
         if not main_type or main_type == "All main types":
             return True
-        allowed = BROWSE_TAXONOMY.get(main_type, {})
-        aliases = {self._browse_normalise_label(main_type)}
-        aliases.update(self._browse_normalise_label(v) for v in BROWSE_MAIN_TYPE_ALIASES.get(main_type, ()))
-        subtype_aliases = set()
-        for subtype in allowed:
-            subtype_aliases.add(self._browse_normalise_label(subtype))
-            subtype_aliases.update(
-                self._browse_normalise_label(v)
-                for v in BROWSE_SUBTYPE_ALIASES.get(main_type, {}).get(subtype, ())
+        if str(row["category"] or "").strip().casefold() == main_type.casefold():
+            return True
+        return any(
+            cms_category_levels(path)[0].casefold() == main_type.casefold()
+            for path in self._cms_category_paths_by_token.get(
+                str(row["store_product_id"] or "").strip(), []
             )
-        for label in self._browse_row_labels(row):
-            normalised = self._browse_normalise_label(label)
-            if normalised in aliases or normalised in subtype_aliases:
-                return True
-        return False
+        )
 
     def _browse_row_matches_subtype(self, row, main_type, subtype):
         if not subtype or subtype == "All subtypes":
             return True
-        labels = {self._browse_normalise_label(v) for v in self._browse_row_labels(row)}
-        aliases = {self._browse_normalise_label(subtype)}
-        aliases.update(
-            self._browse_normalise_label(v)
-            for v in BROWSE_SUBTYPE_ALIASES.get(main_type, {}).get(subtype, ())
-        )
-        return bool(labels & aliases)
+        for path in self._cms_category_paths_by_token.get(
+            str(row["store_product_id"] or "").strip(), []
+        ):
+            path_main, path_subtype = cms_category_levels(path)
+            if (path_main.casefold() == str(main_type or "").casefold()
+                    and path_subtype.casefold() == subtype.casefold()):
+                return True
+        return False
 
     def refresh_browse_subtypes(self, rows=None):
-        """Show only subtypes belonging to the selected curated main type."""
+        """Populate direct-child subtypes from DAZ CMS paths for the chosen main type."""
         selected_main = self.ui.categoryCombo.currentText()
         selected_subtype = self.ui.browseSubtypeCombo.currentText()
-        subtypes = []
-        if selected_main in BROWSE_TAXONOMY:
-            main_labels = {
-                self._browse_normalise_label(selected_main),
-                *(self._browse_normalise_label(value)
-                  for value in BROWSE_MAIN_TYPE_ALIASES.get(selected_main, ())),
-            }
-            subtypes = [
-                subtype for subtype in BROWSE_TAXONOMY[selected_main]
-                if self._browse_normalise_label(subtype) not in main_labels
-            ]
+        subtypes = set()
+        if selected_main and selected_main != "All main types":
+            for paths in self._cms_category_paths_by_token.values():
+                for path in paths:
+                    path_main, path_subtype = cms_category_levels(path)
+                    if path_main.casefold() == selected_main.casefold() and path_subtype:
+                        subtypes.add(path_subtype)
         self.ui.browseSubtypeCombo.blockSignals(True)
         self.ui.browseSubtypeCombo.clear()
         self.ui.browseSubtypeCombo.addItem("All subtypes")
-        self.ui.browseSubtypeCombo.addItems(subtypes)
+        self.ui.browseSubtypeCombo.addItems(sorted(subtypes, key=str.casefold))
         if selected_subtype and self.ui.browseSubtypeCombo.findText(selected_subtype) >= 0:
             self.ui.browseSubtypeCombo.setCurrentText(selected_subtype)
-        self.ui.browseSubtypeCombo.setEnabled(selected_main in BROWSE_TAXONOMY)
+        self.ui.browseSubtypeCombo.setEnabled(bool(selected_main and selected_main != "All main types"))
         self.ui.browseSubtypeCombo.setToolTip(
-            "Choose a subtype for the selected main type."
-            if selected_main in BROWSE_TAXONOMY
-            else "Select a main type first to see its subtypes."
+            "Choose a DAZ CMS subcategory for the selected main type."
+            if selected_main and selected_main != "All main types"
+            else "Select a main type first to see its DAZ CMS subcategories."
         )
         self.ui.browseSubtypeCombo.blockSignals(False)
 
@@ -2785,6 +2842,20 @@ class MainWindow:
                     metadata_count = len(cms_metadata_by_token)
                 finally:
                     metadata_store.close()
+                # Derive each product's main type from DAZ's real category hierarchy.
+                # When a product has multiple top-level categories, choose the most
+                # frequently represented main category, with alphabetical tie-breaking.
+                cms_main_type_by_token = {}
+                for cms_token, source_metadata in cms_metadata_by_token.items():
+                    counts = {}
+                    for category_path in source_metadata.get("category_paths", []):
+                        main_type, _subtype = cms_category_levels(category_path)
+                        if main_type:
+                            counts[main_type] = counts.get(main_type, 0) + 1
+                    if counts:
+                        cms_main_type_by_token[str(cms_token)] = sorted(
+                            counts, key=lambda value: (-counts[value], value.casefold())
+                        )[0]
             except Exception as metadata_exc:
                 # Clear any failed PostgreSQL statement so the existing catalogue
                 # import can continue. The connection remains configured read-only.
@@ -2842,22 +2913,26 @@ class MainWindow:
                 # the sole automatic source of product artwork; unmatched products stay blank.
                 resolved_thumb = ""
                 status = "Awaiting installer image match"
-                # Use the base directory as the primary category source. Match on token
-                # and normalized name; only use name-only matching if the token is absent.
-                product_category = base_categories.get((str(token or "").strip(), name.casefold().strip()))
-                if product_category is None and not str(token or "").strip():
-                    candidates = [value for (candidate_token, candidate_name), value in base_categories.items()
-                                  if candidate_name == name.casefold().strip()]
-                    if len(candidates) == 1:
-                        product_category = candidates[0]
-                category = product_category["primary"] if product_category else ""
-                if product_category and len(product_category["all"]) > 1:
-                    multi_root_products += 1
+                # DAZ CMS category hierarchy is the primary Type source. Directory
+                # names such as TEMP are only a fallback when CMS has no category.
+                cms_token_text = str(token or "").strip()
+                category = cms_main_type_by_token.get(cms_token_text, "")
+                product_category = None
                 if not category:
-                    support_matches = support_lookup.get(name.casefold().strip(), [])
-                    support_categories = {m.get("category", "").strip() for m in support_matches
-                                          if m.get("category", "").strip()}
-                    category = next(iter(support_categories)) if len(support_categories) == 1 else ""
+                    product_category = base_categories.get((cms_token_text, name.casefold().strip()))
+                    if product_category is None and not cms_token_text:
+                        candidates = [value for (candidate_token, candidate_name), value in base_categories.items()
+                                      if candidate_name == name.casefold().strip()]
+                        if len(candidates) == 1:
+                            product_category = candidates[0]
+                    category = product_category["primary"] if product_category else ""
+                    if product_category and len(product_category["all"]) > 1:
+                        multi_root_products += 1
+                    if not category:
+                        support_matches_for_type = support_lookup.get(name.casefold().strip(), [])
+                        support_categories = {m.get("category", "").strip() for m in support_matches_for_type
+                                              if m.get("category", "").strip()}
+                        category = next(iter(support_categories)) if len(support_categories) == 1 else ""
                 cms_tags = cms_tags_by_product.get(str(cms_product_id), "")
                 # Prefer the configured store spelling and prefix when the CMS store name
                 # matches one of the user's entries (case/punctuation insensitive).
@@ -2936,9 +3011,13 @@ class MainWindow:
                     current = self.db.rows("SELECT category,store,store_prefix,tags FROM products WHERE id=?", (existing[0]["id"],))
                     if current:
                         updates = {}
-                        if category and not str(current[0]["category"] or "").strip():
-                            updates["category"] = category
-                            categories_inferred += 1
+                        if category and (
+                            str(token or "").strip() in cms_main_type_by_token
+                            or not str(current[0]["category"] or "").strip()
+                        ):
+                            if str(current[0]["category"] or "").strip() != category:
+                                updates["category"] = category
+                                categories_inferred += 1
                         if store_name and not str(current[0]["store"] or "").strip():
                             updates["store"] = store_name
                             stores_assigned += 1
@@ -2979,7 +3058,7 @@ class MainWindow:
                 f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
                 f"DAZ CMS connection remained read-only. "
-                + (f"Note: {base_category_note}. " if base_category_note else "Categories primarily use DAZ CMS base directories. ")
+                + (f"Note: {base_category_note}. Directory categories are fallback only. " if base_category_note else "Main Types use DAZ CMS categories; directory categories are fallback only. ")
                 + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
                 + "Runtime/Support artwork is not assigned; run Installer Matching to locate suitable product images."
             )
