@@ -626,6 +626,81 @@ def thumbnail_cache_directory():
     return catalogue_folder / "cache" / "thumbnails"
 
 
+def classify_default_load_type(content_type):
+    """Map a DAZ Default Load content type to a readable catalogue main type and subtype."""
+    parts = [part.strip() for part in str(content_type or "").split("/") if part.strip()]
+    if not parts:
+        return "", ""
+    root = parts[0].casefold()
+    leaf = parts[-1]
+    if root == "actor":
+        return "Characters", leaf if len(parts) > 2 else ""
+    if root == "follower":
+        if len(parts) > 1 and parts[1].casefold() == "wardrobe":
+            return "Clothing", leaf if len(parts) > 2 else "Clothing"
+        if len(parts) > 1 and parts[1].casefold() == "hair":
+            return "Hair", leaf if len(parts) > 2 else ""
+        if len(parts) > 1 and parts[1].casefold() in {"accessory", "attachment"}:
+            return "Accessories", leaf if len(parts) > 2 else parts[1]
+        return "Accessories", leaf if len(parts) > 1 else ""
+    if root == "prop":
+        return "Props", leaf if len(parts) > 1 else ""
+    if root == "set":
+        return "Environments", leaf if len(parts) > 1 else ""
+    if root == "scene":
+        return "Scenes", leaf if len(parts) > 1 else ""
+    if root == "light":
+        return "Lights", leaf if len(parts) > 1 else ""
+    if root == "preset" and len(parts) > 1:
+        section = parts[1].casefold()
+        mapping = {
+            "camera": ("Cameras", leaf if len(parts) > 2 else "Camera Presets"),
+            "light": ("Lights", leaf if len(parts) > 2 else "Light Presets"),
+            "render-settings": ("Render Settings", leaf if len(parts) > 2 else ""),
+            "pose": ("Poses", leaf if len(parts) > 2 else ""),
+            "material": ("Materials", leaf if len(parts) > 2 else ""),
+            "shader": ("Materials", "Shaders"),
+            "layered-image": ("Materials", "Layered-Image"),
+            "morph": ("Characters", "Morphs"),
+            "shape": ("Characters", "Shapes"),
+            "animation": ("Animations", leaf if len(parts) > 2 else ""),
+            "wearables": ("Clothing", "Wearables"),
+        }
+        return mapping.get(section, ("Presets", leaf if len(parts) > 2 else parts[1]))
+    if root in {"pose", "poses"}:
+        return "Poses", leaf if len(parts) > 1 else ""
+    if root in {"animation", "animations"}:
+        return "Animations", leaf if len(parts) > 1 else ""
+    if root in {"utility", "utilities", "script", "scripts"}:
+        return "Utilities", leaf if len(parts) > 1 else ""
+    if root in {"camera", "cameras"}:
+        return "Cameras", leaf if len(parts) > 1 else ""
+    if root in {"material", "materials", "shader", "shaders", "shader sets"}:
+        return "Materials", leaf if len(parts) > 1 else ""
+    if root in {"document", "documents"}:
+        return "", ""
+    return parts[0], leaf if len(parts) > 1 else ""
+
+
+def primary_default_load_type(content_types):
+    """Choose a repeatable primary type when a product has multiple Default Load types."""
+    classified = []
+    for content_type in content_types or ():
+        main_type, subtype = classify_default_load_type(content_type)
+        if main_type:
+            classified.append((main_type, subtype, str(content_type)))
+    if not classified:
+        return "", ""
+    priority = {
+        "Characters": 0, "Clothing": 1, "Hair": 2, "Accessories": 3,
+        "Props": 4, "Environments": 5, "Scenes": 6, "Poses": 7,
+        "Lights": 8, "Cameras": 9, "Animations": 10, "Materials": 11,
+        "Render Settings": 12, "Utilities": 13, "Presets": 14,
+    }
+    classified.sort(key=lambda item: (priority.get(item[0], 50), item[0].casefold(), item[1].casefold(), item[2].casefold()))
+    return classified[0][0], classified[0][1]
+
+
 def cms_category_levels(category_path):
     """Return the DAZ top-level category and its direct child category.
 
@@ -2163,7 +2238,7 @@ class MainWindow:
         return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
     def load_cms_category_cache(self):
-        """Load the CMS category paths cached in metadata.sqlite3 for Browse by Type."""
+        """Load DAZ Default Load types cached in metadata.sqlite3 for Browse by Type."""
         metadata_db_path = (
             Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
             if self.settings.get("backend", "SQLite") == "SQLite"
@@ -2173,44 +2248,36 @@ class MainWindow:
         paths_by_name = {}
         product_name_labels = set()
         main_type_aliases = {}
-        main_types = set()
         if metadata_db_path.is_file():
             connection = None
             try:
                 connection = sqlite3.connect(str(metadata_db_path))
                 rows = connection.execute(
-                    """SELECT pm.cms_token, pm.product_name, cp.category_path
+                    """SELECT pm.cms_token, pm.product_name, dt.content_type
                        FROM product_metadata pm
-                       JOIN cms_category_paths cp ON cp.product_key = pm.product_key
-                       WHERE cp.category_path IS NOT NULL AND trim(cp.category_path) <> ''
+                       JOIN cms_default_load_types dt ON dt.product_key = pm.product_key
+                       WHERE dt.content_type IS NOT NULL AND trim(dt.content_type) <> ''
                        ORDER BY pm.cms_token, pm.product_name COLLATE NOCASE,
-                                cp.category_path COLLATE NOCASE"""
+                                dt.content_type COLLATE NOCASE"""
                 ).fetchall()
-                for token, product_name, path in rows:
+                for token, product_name, content_type in rows:
                     token = str(token or "").strip()
                     product_name = " ".join(str(product_name or "").split())
-                    path = str(path or "").strip()
-                    if not path:
+                    main_type, subtype = classify_default_load_type(content_type)
+                    if not main_type:
                         continue
+                    # Virtual paths are for the Browse UI only; raw DAZ values remain stored.
+                    path = main_type + ((" / " + subtype) if subtype else "")
                     if token:
                         paths_by_token.setdefault(token, []).append(path)
                     if product_name:
                         paths_by_name.setdefault(product_name.casefold(), []).append(path)
                         product_name_labels.add(self._browse_normalise_label(product_name))
-                    main_type, _subtype = cms_category_levels(path)
-                    if main_type and main_type.casefold() != "documents":
-                        # Documents contains package instructions/tips and is not useful
-                        # as a product-browsing type. Exclude it from Browse by Type.
-                        norm = self._browse_normalise_label(main_type)
-                        if norm:
-                            main_type_aliases.setdefault(norm, main_type)
-                main_types = set(main_type_aliases.values())
+                    main_type_aliases.setdefault(self._browse_normalise_label(main_type), main_type)
             except sqlite3.Error:
-                # The catalogue remains usable if the optional metadata DB is absent
-                # or an older database has not yet been upgraded.
                 paths_by_token = {}
                 paths_by_name = {}
-                main_types = set()
+                main_type_aliases = {}
             finally:
                 if connection is not None:
                     connection.close()
@@ -2222,7 +2289,7 @@ class MainWindow:
         }
         self._cms_product_name_labels = product_name_labels
         self._cms_main_type_aliases = main_type_aliases
-        self._cms_main_types = sorted(main_types, key=str.casefold)
+        self._cms_main_types = sorted(set(main_type_aliases.values()), key=str.casefold)
 
     def _browse_paths_for_row(self, row):
         """Find cached CMS paths by product token, falling back to exact product name."""
@@ -3092,54 +3159,14 @@ class MainWindow:
                     metadata_count = len(cms_metadata_by_token)
                 finally:
                     metadata_store.close()
-                # Derive each product's main type from DAZ's real category hierarchy.
-                # A few DAZ products are categorised by their technical content mechanism
-                # (for example Shaping or Materials) rather than what the product is.
-                # Apply clear product-name corrections after the CMS category is read.
-                product_type_by_name = {}
+                # DAZ's Default Load content type is the primary source for product Type.
                 for cms_token, source_metadata in cms_metadata_by_token.items():
-                    counts = {}
-                    for category_path in source_metadata.get("category_paths", []):
-                        main_type, _subtype = cms_category_levels(category_path)
-                        if main_type:
-                            counts[main_type] = counts.get(main_type, 0) + 1
-                    if counts:
-                        cms_main_type_by_token[str(cms_token)] = sorted(
-                            counts, key=lambda value: (-counts[value], value.casefold())
-                        )[0]
-                    product_name = str(source_metadata.get("product_name") or "").strip()
-                    if product_name and str(cms_token) in cms_main_type_by_token:
-                        product_type_by_name[product_name.casefold()] = cms_main_type_by_token[str(cms_token)]
+                    main_type, _subtype = primary_default_load_type(
+                        source_metadata.get("default_load_types", [])
+                    )
+                    if main_type:
+                        cms_main_type_by_token[str(cms_token)] = main_type
 
-                # Product names are a useful correction when the CMS root category is
-                # misleading. Keep these rules conservative and specific.
-                for cms_token, source_metadata in cms_metadata_by_token.items():
-                    product_name = str(source_metadata.get("product_name") or "").strip()
-                    name_key = product_name.casefold()
-                    if not product_name:
-                        continue
-                    if re.search(r"\bboots?\b", name_key):
-                        cms_main_type_by_token[str(cms_token)] = "Clothing"
-                    elif re.search(r"\bhair\b", name_key) and not re.search(r"\bmaterial(s)?\b", name_key):
-                        cms_main_type_by_token[str(cms_token)] = "Hair"
-                    elif re.match(r"^arianna\s+8(?:\.1)?(?:\s|$)", name_key):
-                        cms_main_type_by_token[str(cms_token)] = "Characters"
-                # Run HD add-on inheritance after all base-product corrections, so
-                # add-ons inherit the corrected semantic type (not the raw CMS root).
-                corrected_type_by_name = {
-                    str(source_metadata.get("product_name") or "").strip().casefold(): cms_main_type_by_token[str(cms_token)]
-                    for cms_token, source_metadata in cms_metadata_by_token.items()
-                    if str(source_metadata.get("product_name") or "").strip()
-                    and str(cms_token) in cms_main_type_by_token
-                }
-                for cms_token, source_metadata in cms_metadata_by_token.items():
-                    product_name = str(source_metadata.get("product_name") or "").strip()
-                    if not re.search(r"\bhd\s+add[- ]?on\b", product_name, flags=re.IGNORECASE):
-                        continue
-                    base_name = re.sub(r"\s+hd\s+add[- ]?on\s*$", "", product_name, flags=re.IGNORECASE).strip().casefold()
-                    base_type = corrected_type_by_name.get(base_name)
-                    if base_type:
-                        cms_main_type_by_token[str(cms_token)] = base_type
             except Exception as metadata_exc:
                 # Clear any failed PostgreSQL statement so the existing catalogue
                 # import can continue. The connection remains configured read-only.
@@ -3215,8 +3242,8 @@ class MainWindow:
                 # the sole automatic source of product artwork; unmatched products stay blank.
                 resolved_thumb = ""
                 status = "Awaiting installer image match"
-                # DAZ CMS category hierarchy is the primary Type source. Directory
-                # names such as TEMP are only a fallback when CMS has no category.
+                # DAZ Default Load type is the primary Type source. Directory
+                # names such as TEMP are only a fallback when Default Load is missing.
                 cms_token_text = str(token or "").strip()
                 category = cms_main_type_by_token.get(cms_token_text, "")
                 product_category = None
@@ -3360,7 +3387,7 @@ class MainWindow:
                 f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
                 f"DAZ CMS connection remained read-only. "
-                + (f"Note: {base_category_note}. Directory categories are fallback only. " if base_category_note else "Main Types use DAZ CMS categories; directory categories are fallback only. ")
+                + (f"Note: {base_category_note}. Directory categories are fallback only. " if base_category_note else "Main Types use DAZ Default Load types; directory categories are fallback only. ")
                 + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
                 + "Runtime/Support artwork is not assigned; run Installer Matching to locate suitable product images."
             )
