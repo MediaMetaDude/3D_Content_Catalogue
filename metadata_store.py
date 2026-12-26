@@ -1,0 +1,206 @@
+"""Local metadata database for DAZ CMS metadata and user-maintained tags.
+
+This database is intentionally separate from the main catalogue database. DAZ
+category paths, technical content types and keywords are stored verbatim; the
+application does not impose a second curated taxonomy on CMS metadata.
+
+User tags are stored separately so a CMS refresh cannot overwrite them.
+"""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Iterable, Mapping, Any
+
+
+class MetadataStore:
+    """Small SQLite repository for product metadata independent of the UI."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path).expanduser()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.connection = sqlite3.connect(str(self.path))
+        self.connection.row_factory = sqlite3.Row
+        self.connection.execute("PRAGMA foreign_keys = ON")
+        self._create_schema()
+
+    def _create_schema(self) -> None:
+        with self.connection:
+            self.connection.executescript("""
+                CREATE TABLE IF NOT EXISTS product_metadata (
+                    product_key TEXT PRIMARY KEY,
+                    cms_token TEXT,
+                    product_name TEXT NOT NULL DEFAULT '',
+                    creator TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS cms_category_paths (
+                    product_key TEXT NOT NULL,
+                    category_path TEXT NOT NULL,
+                    PRIMARY KEY (product_key, category_path),
+                    FOREIGN KEY (product_key) REFERENCES product_metadata(product_key)
+                        ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS cms_content_types (
+                    product_key TEXT NOT NULL,
+                    content_type TEXT NOT NULL,
+                    PRIMARY KEY (product_key, content_type),
+                    FOREIGN KEY (product_key) REFERENCES product_metadata(product_key)
+                        ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS cms_keywords (
+                    product_key TEXT NOT NULL,
+                    keyword TEXT NOT NULL,
+                    PRIMARY KEY (product_key, keyword),
+                    FOREIGN KEY (product_key) REFERENCES product_metadata(product_key)
+                        ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS user_tags (
+                    product_key TEXT NOT NULL,
+                    tag TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (product_key, tag),
+                    FOREIGN KEY (product_key) REFERENCES product_metadata(product_key)
+                        ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_metadata_token
+                    ON product_metadata(cms_token);
+                CREATE INDEX IF NOT EXISTS idx_cms_keyword
+                    ON cms_keywords(keyword);
+                CREATE INDEX IF NOT EXISTS idx_cms_category_path
+                    ON cms_category_paths(category_path);
+                CREATE INDEX IF NOT EXISTS idx_user_tag
+                    ON user_tags(tag);
+            """)
+
+    @staticmethod
+    def daz_product_key(token: Any) -> str:
+        """Return a stable key for a DAZ CMS product token."""
+        value = str(token or "").strip()
+        if not value:
+            raise ValueError("A DAZ CMS product token is required.")
+        return "daz:" + value
+
+    @staticmethod
+    def _clean_values(values: Iterable[Any]) -> list[str]:
+        cleaned: dict[str, str] = {}
+        for value in values or ():
+            text = str(value or "").strip()
+            if text:
+                cleaned.setdefault(text.casefold(), text)
+        return sorted(cleaned.values(), key=str.casefold)
+
+    def replace_cms_metadata(
+        self,
+        product_key: str,
+        *,
+        cms_token: Any = "",
+        product_name: Any = "",
+        creator: Any = "",
+        category_paths: Iterable[Any] = (),
+        content_types: Iterable[Any] = (),
+        keywords: Iterable[Any] = (),
+    ) -> None:
+        """Replace DAZ-sourced fields only; never modify user_tags."""
+        key = str(product_key or "").strip()
+        if not key:
+            raise ValueError("A metadata product key is required.")
+        categories = self._clean_values(category_paths)
+        types = self._clean_values(content_types)
+        tags = self._clean_values(keywords)
+        with self.connection:
+            self.connection.execute("""
+                INSERT INTO product_metadata
+                    (product_key, cms_token, product_name, creator, updated_at)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(product_key) DO UPDATE SET
+                    cms_token=excluded.cms_token,
+                    product_name=excluded.product_name,
+                    creator=excluded.creator,
+                    updated_at=CURRENT_TIMESTAMP
+            """, (key, str(cms_token or "").strip(),
+                  str(product_name or "").strip(), str(creator or "").strip()))
+
+            for table, column, values in (
+                ("cms_category_paths", "category_path", categories),
+                ("cms_content_types", "content_type", types),
+                ("cms_keywords", "keyword", tags),
+            ):
+                self.connection.execute(
+                    f"DELETE FROM {table} WHERE product_key = ?", (key,)
+                )
+                self.connection.executemany(
+                    f"INSERT INTO {table} (product_key, {column}) VALUES (?, ?)",
+                    [(key, value) for value in values],
+                )
+
+    def add_user_tag(self, product_key: str, tag: str) -> bool:
+        """Add a user tag without altering CMS keywords; return whether it was added."""
+        key = str(product_key or "").strip()
+        value = str(tag or "").strip()
+        if not key or not value:
+            return False
+        with self.connection:
+            self.connection.execute(
+                "INSERT OR IGNORE INTO product_metadata (product_key) VALUES (?)",
+                (key,),
+            )
+            cursor = self.connection.execute(
+                "INSERT OR IGNORE INTO user_tags (product_key, tag) VALUES (?, ?)",
+                (key, value),
+            )
+        return cursor.rowcount > 0
+
+    def remove_user_tag(self, product_key: str, tag: str) -> bool:
+        with self.connection:
+            cursor = self.connection.execute(
+                "DELETE FROM user_tags WHERE product_key = ? AND tag = ?",
+                (str(product_key or "").strip(), str(tag or "").strip()),
+            )
+        return cursor.rowcount > 0
+
+    def get_product_metadata(self, product_key: str) -> dict[str, Any]:
+        key = str(product_key or "").strip()
+        row = self.connection.execute(
+            "SELECT * FROM product_metadata WHERE product_key = ?", (key,)
+        ).fetchone()
+        if row is None:
+            return {
+                "product_key": key, "cms_token": "", "product_name": "", "creator": "",
+                "category_paths": [], "content_types": [], "cms_keywords": [], "user_tags": [],
+            }
+
+        def values(table: str, column: str) -> list[str]:
+            rows = self.connection.execute(
+                f"SELECT {column} FROM {table} WHERE product_key = ? ORDER BY {column} COLLATE NOCASE",
+                (key,),
+            ).fetchall()
+            return [str(item[0]) for item in rows]
+
+        return {
+            "product_key": key,
+            "cms_token": row["cms_token"] or "",
+            "product_name": row["product_name"] or "",
+            "creator": row["creator"] or "",
+            "category_paths": values("cms_category_paths", "category_path"),
+            "content_types": values("cms_content_types", "content_type"),
+            "cms_keywords": values("cms_keywords", "keyword"),
+            "user_tags": values("user_tags", "tag"),
+        }
+
+    def search_keyword(self, keyword: str) -> list[str]:
+        """Return metadata product keys with an exact case-insensitive CMS keyword."""
+        rows = self.connection.execute(
+            "SELECT DISTINCT product_key FROM cms_keywords WHERE keyword = ? COLLATE NOCASE "
+            "ORDER BY product_key",
+            (str(keyword or "").strip(),),
+        ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def close(self) -> None:
+        self.connection.close()
