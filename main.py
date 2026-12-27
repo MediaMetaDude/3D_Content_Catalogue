@@ -2187,9 +2187,25 @@ class MainWindow:
         ]
         where, params = [], []
         for col, value in fields:
-            if value.strip():
+            if not value.strip():
+                continue
+            like = f"%{value.strip()}%"
+            if col == "tags":
+                metadata_keys = self._metadata_search_keys(value.strip())
+                metadata_ids = [
+                    int(row["id"]) for row in self.all_products()
+                    if self._row_matches_metadata_keys(row, metadata_keys)
+                ] if metadata_keys else []
+                if metadata_ids:
+                    placeholders = ",".join("?" for _ in metadata_ids)
+                    where.append(f"(p.tags LIKE ? OR p.id IN ({placeholders}))")
+                    params.extend([like, *metadata_ids])
+                else:
+                    where.append("p.tags LIKE ?")
+                    params.append(like)
+            else:
                 where.append(f"p.{col} LIKE ?")
-                params.append(f"%{value.strip()}%")
+                params.append(like)
         archive = self.ui.advArchiveEdit.text().strip()
         if archive:
             where.append("EXISTS (SELECT 1 FROM archives a WHERE a.product_id=p.id AND a.path LIKE ?)")
