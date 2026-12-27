@@ -112,20 +112,27 @@ class MetadataStore:
                 """DELETE FROM tag_vocabulary
                    WHERE lower(trim(tag)) LIKE '%.duf'
                       OR lower(trim(tag)) LIKE '%.dsa'
+                      OR lower(trim(tag)) = 'artist'
                       OR lower(trim(tag)) IN (
                           SELECT lower(trim(product_name)) FROM product_metadata
                           WHERE trim(product_name) <> ''
+                      )
+                      OR lower(trim(tag)) IN (
+                          SELECT lower(trim(creator)) FROM product_metadata
+                          WHERE trim(creator) <> ''
                       )"""
             )
             self.connection.execute(
                 """DELETE FROM cms_keywords
                    WHERE lower(trim(keyword)) LIKE '%.duf'
                       OR lower(trim(keyword)) LIKE '%.dsa'
+                      OR lower(trim(keyword)) = 'artist'
                       OR EXISTS (
                           SELECT 1 FROM product_metadata p
                           WHERE p.product_key = cms_keywords.product_key
-                            AND trim(p.product_name) <> ''
-                            AND lower(trim(cms_keywords.keyword)) = lower(trim(p.product_name))
+                            AND lower(trim(cms_keywords.keyword)) IN (
+                                lower(trim(p.product_name)), lower(trim(p.creator))
+                            )
                       )"""
             )
 
