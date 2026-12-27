@@ -101,6 +101,12 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 - [ ] Run a focused performance/regression pass after Browse by Type changes, including text and thumbnail modes.
 - [ ] Keep changes scoped and avoid broad cleanup while the current features are being tested.
 
+## Catalogue source modes
+- [x] Add a first-run and Settings choice between “Installer files + DAZ CMS” and “Installer files only”; persist the selection in settings.
+- [x] In “Installer files only” mode, prevent DAZ CMS product import so CMS classifications are not silently applied.
+- [ ] Complete installer-only mode: derive Type/subtype from the configured installer folder hierarchy, adapt Browse by Type to use those folder-derived classifications, and ensure search filters only expose available data.
+- [ ] Verify mode switching is non-destructive and does not overwrite manual categories or tags.
+
 ## DAZ CMS taxonomy decisions to preserve
 
 - Use CMS types/categories as evidence, not as a taxonomy to expose unchanged to users.
