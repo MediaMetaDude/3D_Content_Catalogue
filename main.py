@@ -1350,6 +1350,7 @@ class ProductDetailsDialog:
             self.name_label.text(),
             self.subtitle_label.text(),
             self.metadata.toPlainText(),
+            "Tags:\n" + self.tags.toPlainText(),
             "Description / Notes:\n" + self.description.toPlainText(),
             "Package Archives:\n" + self.archives.toPlainText(),
         ]
