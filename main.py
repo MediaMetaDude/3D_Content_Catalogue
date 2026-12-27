@@ -841,6 +841,55 @@ class ProductDialog(QDialog):
         if product_id:
             self.populate()
 
+    def _metadata_store_path(self):
+        owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
+        settings = getattr(owner, "settings", {}) if owner is not None else {}
+        if settings.get("backend", "SQLite") == "SQLite":
+            return Path(settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
+        return APP_DIR / "metadata.sqlite3"
+
+    def _merge_existing_product_tags(self, catalogue_tags, product_name, creator, token):
+        """Prepopulate Edit Product with the product's existing CMS and manual tags."""
+        from metadata import MetadataStore
+        values = []
+        seen = set()
+
+        def add(value):
+            tag = " ".join(str(value or "").split()).strip()
+            if not tag:
+                return
+            folded = tag.casefold()
+            if (folded in seen or folded in {"artist", str(creator or "").strip().casefold()}
+                    or folded == str(product_name or "").strip().casefold()
+                    or folded.endswith((".duf", ".dsa"))):
+                return
+            seen.add(folded)
+            values.append(tag)
+
+        for value in re.split(r"[,;]", str(catalogue_tags or "")):
+            add(value)
+        token = str(token or "").strip()
+        key = MetadataStore.daz_product_key(token) if token else f"catalogue:{self.product_id}"
+        store = None
+        try:
+            store = MetadataStore(self._metadata_store_path())
+            if token and not store.connection.execute(
+                "SELECT 1 FROM product_metadata WHERE product_key=?", (key,)
+            ).fetchone():
+                key = f"catalogue:{self.product_id}"
+            metadata = store.get_product_metadata(key)
+            for value in metadata.get("cms_keywords", []):
+                add(value)
+            for value in metadata.get("user_tags", []):
+                add(value)
+        except (OSError, sqlite3.Error, ValueError):
+            # Editing must remain available even if the optional metadata DB is absent.
+            pass
+        finally:
+            if store is not None:
+                store.close()
+        return ", ".join(values)
+
     def setup_tag_autocomplete(self):
         """Suggest existing user tags and CMS keywords while editing a product."""
         suggestions = {}
@@ -914,6 +963,10 @@ class ProductDialog(QDialog):
                 owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
                 if owner is not None and hasattr(owner, "display_store_name"):
                     value = owner.display_store_name(value)
+            elif key == "tags" and self.product_id:
+                value = self._merge_existing_product_tags(
+                    value, get("name"), get("creator"), get("store_product_id")
+                )
             widget.setText(str(value))
         self.ui.descriptionEdit.setPlainText(str(get("description")))
         self.ui.editStoreUrlEdit.setText(str(get("store_url")))
@@ -3210,12 +3263,22 @@ class MainWindow:
                 finally:
                     metadata_store.close()
                 # DAZ's Default Load content type is the primary source for product Type.
+                # Keep an exact product-name fallback as well as the CMS token: older
+                # catalogue rows can have missing or mismatched token values.
+                cms_main_type_by_name = {}
                 for cms_token, source_metadata in cms_metadata_by_token.items():
                     main_type, _subtype = primary_default_load_type(
                         source_metadata.get("default_load_types", [])
                     )
                     if main_type:
                         cms_main_type_by_token[str(cms_token)] = main_type
+                        names = source_metadata.get("product_names", [])
+                        if not names and source_metadata.get("product_name"):
+                            names = [source_metadata.get("product_name")]
+                        for product_name in names:
+                            normalized_name = " ".join(str(product_name or "").split()).casefold()
+                            if normalized_name:
+                                cms_main_type_by_name[normalized_name] = main_type
 
             except Exception as metadata_exc:
                 # Clear any failed PostgreSQL statement so the existing catalogue
@@ -3295,7 +3358,10 @@ class MainWindow:
                 # DAZ Default Load type is the primary Type source. Directory
                 # names such as TEMP are only a fallback when Default Load is missing.
                 cms_token_text = str(token or "").strip()
-                category = cms_main_type_by_token.get(cms_token_text, "")
+                category = (
+                    cms_main_type_by_token.get(cms_token_text, "")
+                    or cms_main_type_by_name.get(" ".join(name.split()).casefold(), "")
+                )
                 product_category = None
                 if not category:
                     product_category = base_categories.get((cms_token_text, name.casefold().strip()))
@@ -3391,7 +3457,10 @@ class MainWindow:
                     if current:
                         updates = {}
                         if category and (
-                            str(token or "").strip() in cms_main_type_by_token
+                            (
+                                str(token or "").strip() in cms_main_type_by_token
+                                or " ".join(name.split()).casefold() in cms_main_type_by_name
+                            )
                             or not str(current[0]["category"] or "").strip()
                         ):
                             if str(current[0]["category"] or "").strip() != category:
