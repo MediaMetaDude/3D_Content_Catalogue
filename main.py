@@ -891,48 +891,23 @@ class ProductDialog(QDialog):
         return ", ".join(values)
 
     def setup_tag_autocomplete(self):
-        """Suggest existing user tags and CMS keywords while editing a product."""
+        """Suggest only approved tags from data/tag_vocabulary.txt."""
+        vocabulary_path = Path(__file__).resolve().parent / "data" / "tag_vocabulary.txt"
         suggestions = {}
-        creator_names = {"artist"}
         try:
-            creator_names.update(
-                " ".join(str(row["creator"] or "").split()).casefold()
-                for row in self.db.rows("SELECT DISTINCT creator FROM products WHERE creator IS NOT NULL AND trim(creator) <> ''")
-            )
-        except (sqlite3.Error, TypeError, KeyError):
+            with vocabulary_path.open("r", encoding="utf-8-sig") as vocabulary_file:
+                for line in vocabulary_file:
+                    value = " ".join(line.split()).strip()
+                    if not value:
+                        continue
+                    # The vocabulary is the source of truth, not filenames or
+                    # values previously stored in catalogue/CMS metadata.
+                    if value.casefold().endswith((".duf", ".dsa", ".dsf", ".pz2")):
+                        continue
+                    suggestions.setdefault(value.casefold(), value)
+        except OSError:
+            # Keep the product dialog usable if the vocabulary file is unavailable.
             pass
-        try:
-            for row in self.db.rows("SELECT tags FROM products WHERE tags IS NOT NULL AND trim(tags) <> ''"):
-                for tag in normalize_user_tags(row["tags"]).split(", "):
-                    if tag and tag.casefold() not in creator_names:
-                        suggestions.setdefault(tag.casefold(), tag)
-        except (sqlite3.Error, TypeError, KeyError):
-            pass
-
-        # CMS keywords are useful suggestions, but are not automatically saved as
-        # user tags. The user chooses which terms belong on the product.
-        metadata_path = self._metadata_store_path()
-        if metadata_path.is_file():
-            connection = None
-            try:
-                connection = sqlite3.connect(str(metadata_path))
-                for (tag,) in connection.execute(
-                    "SELECT DISTINCT keyword FROM cms_keywords ORDER BY keyword COLLATE NOCASE"
-                ):
-                    value = " ".join(str(tag or "").split()).strip()
-                    if value and value.casefold() not in creator_names:
-                        suggestions.setdefault(value.casefold(), value)
-                for (tag,) in connection.execute(
-                    "SELECT DISTINCT tag FROM user_tags ORDER BY tag COLLATE NOCASE"
-                ):
-                    value = " ".join(str(tag or "").split()).strip()
-                    if value and value.casefold() not in creator_names:
-                        suggestions.setdefault(value.casefold(), value)
-            except sqlite3.Error:
-                pass
-            finally:
-                if connection is not None:
-                    connection.close()
 
         self._tag_suggestion_values = sorted(suggestions.values(), key=str.casefold)
         self._tag_suggestion_model = QStringListModel(self._tag_suggestion_values, self.ui.tagsEdit)
