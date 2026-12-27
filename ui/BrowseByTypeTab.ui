@@ -21,6 +21,16 @@
          </layout>
         </item>
         <item>
+         <widget class="QLabel" name="browseTypeDisclaimer">
+          <property name="text">
+           <string>Browse by Type uses information supplied by DAZ to suggest relevant products. This information may be incomplete or inaccurate, so some suitable products may not appear in the results. Use the search box to narrow results, and add your own tags when you need to cover missing details.</string>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+        <item>
          <layout class="QHBoxLayout" name="browseToolbar">
           <item>
            <widget class="QLabel" name="browseTypeLabel">
