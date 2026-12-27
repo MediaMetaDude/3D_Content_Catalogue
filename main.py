@@ -24,7 +24,7 @@ from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDeskt
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView, QCompleter,
-    QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
+    QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu, QInputDialog,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QProgressBar,
     QSplitter, QScrollArea, QFrame, QSizePolicy, QToolButton,
@@ -1122,6 +1122,22 @@ class ProductDetailsDialog:
         self.metadata = self.ui.productPageMetadata
         self.tags = self.ui.productPageTags
         self.description = self.ui.productPageDescription
+        self.tag_picker = QComboBox()
+        self.tag_picker.setObjectName("manualTagPicker")
+        self.tag_picker.setEditable(True)
+        self.tag_picker.setToolTip("Choose an existing tag or type a new manual tag.")
+        self.add_tag_button = QPushButton("Add Manual Tag")
+        self.remove_tag_button = QPushButton("Remove Selected Manual Tag")
+        tag_controls = QHBoxLayout()
+        tag_controls.addWidget(self.tag_picker, 1)
+        tag_controls.addWidget(self.add_tag_button)
+        tag_controls.addWidget(self.remove_tag_button)
+        found_tags = find_layout_item(self.ui.productPageScrollContent.layout(), self.tags)
+        if found_tags:
+            tag_layout, tag_index = found_tags
+            tag_layout.insertLayout(tag_index + 1, tag_controls)
+        self.add_tag_button.clicked.connect(self.add_manual_tag)
+        self.remove_tag_button.clicked.connect(self.remove_manual_tag)
         self.archives = self.ui.productPageArchives
         self.ui.storeUrlEdit.setReadOnly(True)
         self.ui.copyProductDetailsButton.clicked.connect(self.copy_all_details)
@@ -1221,13 +1237,103 @@ class ProductDetailsDialog:
             f"Archive: {archive_status}",
         ])
         self.metadata.setPlainText("\n".join(metadata_lines))
-        self.tags.setPlainText(display_value(product["tags"]))
+        manual_tags, cms_keywords, vocabulary = self._load_product_tag_data(product)
+        tag_lines = []
+        if cms_keywords:
+            tag_lines.append("DAZ CMS keywords:")
+            tag_lines.extend(f"  • {tag}" for tag in cms_keywords)
+        if manual_tags:
+            if tag_lines:
+                tag_lines.append("")
+            tag_lines.append("Your manual tags:")
+            tag_lines.extend(f"  • {tag}" for tag in manual_tags)
+        if not tag_lines:
+            tag_lines.append(display_value(product["tags"]))
+        self.tags.setPlainText("\n".join(tag_lines))
+        self.tag_picker.blockSignals(True)
+        current_tag = self.tag_picker.currentText()
+        self.tag_picker.clear()
+        self.tag_picker.addItems(vocabulary)
+        self.tag_picker.setCurrentText(current_tag)
+        self.tag_picker.blockSignals(False)
+        self.remove_tag_button.setEnabled(bool(manual_tags))
         self.description.setPlainText(str(product["description"] or "—"))
         self.archives.setPlainText(
             "\n".join(str(row["path"]) for row in archive_rows)
             if archive_rows else "No package archives recorded."
         )
 
+
+    def _metadata_store_path(self):
+        return (
+            Path(self.controller.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+            if self.controller.settings.get("backend", "SQLite") == "SQLite"
+            else APP_DIR
+        ) / "metadata.sqlite3"
+
+    def _load_product_tag_data(self, product):
+        from metadata import MetadataStore
+        store = MetadataStore(self._metadata_store_path())
+        try:
+            token = str(product["store_product_id"] or "").strip()
+            key = store.daz_product_key(token) if token else f"catalogue:{self.product_id}"
+            metadata = store.get_product_metadata(key)
+            return metadata.get("user_tags", []), metadata.get("cms_keywords", []), store.get_tag_vocabulary()
+        finally:
+            store.close()
+
+    def _selected_product_key(self):
+        from metadata import MetadataStore
+        store = MetadataStore(self._metadata_store_path())
+        try:
+            rows = self.controller.db.rows("SELECT store_product_id FROM products WHERE id=?", (self.product_id,))
+            token = str(rows[0]["store_product_id"] or "").strip() if rows else ""
+            key = store.daz_product_key(token) if token else f"catalogue:{self.product_id}"
+            if token and store.connection.execute(
+                "SELECT 1 FROM product_metadata WHERE product_key=?", (key,)
+            ).fetchone():
+                return key
+            return f"catalogue:{self.product_id}"
+        finally:
+            store.close()
+
+    def add_manual_tag(self):
+        tag = self.tag_picker.currentText().strip()
+        if not tag:
+            return
+        key = self._selected_product_key()
+        from metadata import MetadataStore
+        store = MetadataStore(self._metadata_store_path())
+        try:
+            store.add_user_tag(key, tag)
+        finally:
+            store.close()
+        self.refresh_details()
+
+    def remove_manual_tag(self):
+        key = self._selected_product_key()
+        manual = []
+        in_manual = False
+        for line in self.tags.toPlainText().splitlines():
+            if line == "Your manual tags:":
+                in_manual = True
+                continue
+            if line == "DAZ CMS keywords:":
+                in_manual = False
+            if in_manual and line.startswith("  • "):
+                manual.append(line[4:])
+        if not manual:
+            return
+        tag, ok = QInputDialog.getItem(self.ui, "Remove Manual Tag", "Choose a manual tag to remove:", manual, 0, False)
+        if not ok or not tag:
+            return
+        from metadata import MetadataStore
+        store = MetadataStore(self._metadata_store_path())
+        try:
+            store.remove_user_tag(key, tag)
+        finally:
+            store.close()
+        self.refresh_details()
 
     def copy_all_details(self):
         parts = [
@@ -2080,20 +2186,20 @@ class MainWindow:
             try:
                 connection = sqlite3.connect(str(metadata_db_path))
                 rows = connection.execute(
-                    """SELECT pm.cms_token, pm.product_name, dt.content_type
+                    """SELECT pm.cms_token, pm.product_name, cp.category_path
                        FROM product_metadata pm
-                       JOIN cms_default_load_types dt ON dt.product_key = pm.product_key
-                       WHERE dt.content_type IS NOT NULL AND trim(dt.content_type) <> ''
+                       JOIN cms_category_paths cp ON cp.product_key = pm.product_key
+                       WHERE cp.category_path IS NOT NULL AND trim(cp.category_path) <> ''
                        ORDER BY pm.cms_token, pm.product_name COLLATE NOCASE,
-                                dt.content_type COLLATE NOCASE"""
+                                cp.category_path COLLATE NOCASE"""
                 ).fetchall()
-                for token, product_name, content_type in rows:
+                for token, product_name, category_path in rows:
                     token = str(token or "").strip()
                     product_name = " ".join(str(product_name or "").split())
-                    main_type, subtype = classify_default_load_type(content_type)
+                    main_type, subtype = cms_category_levels(category_path)
                     if not main_type:
                         continue
-                    # Virtual paths are for the Browse UI only; raw DAZ values remain stored.
+                    # Use real CMS category assignments, with display-only label mapping.
                     path = main_type + ((" / " + subtype) if subtype else "")
                     if token:
                         paths_by_token.setdefault(token, []).append(path)
@@ -2192,18 +2298,14 @@ class MainWindow:
         return self._browse_normalise_label(left) == self._browse_normalise_label(right)
 
     def _browse_row_matches_main_type(self, row, main_type):
+        """Match a product against its actual DAZ CMS category assignments."""
         if not main_type or main_type == "All main types":
             return True
-        # Browse by the same single primary type used for the catalogue import.
-        # A product may have several DAZ Default Load types (for example, a scene
-        # containing props and cameras); matching any one of them makes it appear
-        # under unrelated main types. Keep secondary types in the raw metadata.
-        token = str(row["store_product_id"] or "").strip()
-        primary = self._cms_primary_type_by_token.get(token, "")
-        if not primary:
-            name = " ".join(str(row["name"] or "").split()).casefold()
-            primary = self._cms_primary_type_by_name.get(name, "")
-        return self._browse_label_matches(primary, main_type)
+        return any(
+            self._browse_label_matches(path_main, main_type)
+            for path in self._browse_paths_for_row(row)
+            for path_main, _path_subtype in [cms_category_levels(path)]
+        )
 
     def _browse_row_matches_subtype(self, row, main_type, subtype):
         if not subtype or subtype == "All subtypes":
