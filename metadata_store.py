@@ -23,6 +23,7 @@ class MetadataStore:
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys = ON")
         self._create_schema()
+        self._seed_default_tag_vocabulary()
 
     def _create_schema(self) -> None:
         with self.connection:
@@ -76,6 +77,12 @@ class MetadataStore:
                         ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS tag_vocabulary (
+                    tag TEXT PRIMARY KEY COLLATE NOCASE,
+                    source TEXT NOT NULL DEFAULT 'Suggested',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_metadata_token
                     ON product_metadata(cms_token);
                 CREATE INDEX IF NOT EXISTS idx_cms_keyword
@@ -85,6 +92,40 @@ class MetadataStore:
                 CREATE INDEX IF NOT EXISTS idx_user_tag
                     ON user_tags(tag);
             """)
+
+    def _seed_default_tag_vocabulary(self) -> None:
+        """Seed suggested terms and backfill CMS keywords already stored locally."""
+        vocabulary_file = Path(__file__).resolve().parent / "data" / "tag_vocabulary.txt"
+        try:
+            tags = vocabulary_file.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            tags = []
+        self.add_vocabulary_tags(tags, source="Suggested")
+        try:
+            rows = self.connection.execute(
+                "SELECT DISTINCT keyword FROM cms_keywords ORDER BY keyword COLLATE NOCASE"
+            ).fetchall()
+            self.add_vocabulary_tags([row[0] for row in rows], source="DAZ CMS")
+        except sqlite3.Error:
+            pass
+
+    def add_vocabulary_tags(self, tags: Iterable[Any], source: str = "Manual") -> int:
+        values = self._clean_values(tags)
+        if not values:
+            return 0
+        with self.connection:
+            before = self.connection.total_changes
+            self.connection.executemany(
+                "INSERT OR IGNORE INTO tag_vocabulary (tag, source) VALUES (?, ?)",
+                [(tag, str(source or "Manual")) for tag in values],
+            )
+            return self.connection.total_changes - before
+
+    def get_tag_vocabulary(self) -> list[str]:
+        rows = self.connection.execute(
+            "SELECT tag FROM tag_vocabulary ORDER BY tag COLLATE NOCASE"
+        ).fetchall()
+        return [str(row[0]) for row in rows]
 
     @staticmethod
     def daz_product_key(token: Any) -> str:
@@ -179,6 +220,8 @@ class MetadataStore:
 
         if not product_rows:
             return
+        # Populate choices from real CMS keywords without assigning them as user tags.
+        self.add_vocabulary_tags([keyword for _key, keyword in keyword_rows], source="DAZ CMS")
         # One transaction avoids thousands of slow per-product commits on the UI thread.
         with self.connection:
             self.connection.executemany("""
@@ -210,6 +253,7 @@ class MetadataStore:
         value = str(tag or "").strip()
         if not key or not value:
             return False
+        self.add_vocabulary_tags([value], source="Manual")
         with self.connection:
             self.connection.execute(
                 "INSERT OR IGNORE INTO product_metadata (product_key) VALUES (?)",
