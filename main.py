@@ -893,12 +893,18 @@ class ProductDialog(QDialog):
     def setup_tag_autocomplete(self):
         """Suggest existing user tags and CMS keywords while editing a product."""
         suggestions = {}
+        creator_names = {"artist"}
+        try:
+            creator_names.update(
+                " ".join(str(row["creator"] or "").split()).casefold()
+                for row in self.db.rows("SELECT DISTINCT creator FROM products WHERE creator IS NOT NULL AND trim(creator) <> ''")
+            )
+        except (sqlite3.Error, TypeError, KeyError):
+            pass
         try:
             for row in self.db.rows("SELECT tags FROM products WHERE tags IS NOT NULL AND trim(tags) <> ''"):
                 for tag in normalize_user_tags(row["tags"]).split(", "):
-                    if tag and tag.casefold() not in {
-                        "artist", str(self.ui.creatorEdit.text() or "").strip().casefold()
-                    }:
+                    if tag and tag.casefold() not in creator_names:
                         suggestions.setdefault(tag.casefold(), tag)
         except (sqlite3.Error, TypeError, KeyError):
             pass
@@ -914,13 +920,13 @@ class ProductDialog(QDialog):
                     "SELECT DISTINCT keyword FROM cms_keywords ORDER BY keyword COLLATE NOCASE"
                 ):
                     value = " ".join(str(tag or "").split()).strip()
-                    if value and value.casefold() not in {"artist", str(self.ui.creatorEdit.text() or "").strip().casefold()}:
+                    if value and value.casefold() not in creator_names:
                         suggestions.setdefault(value.casefold(), value)
                 for (tag,) in connection.execute(
                     "SELECT DISTINCT tag FROM user_tags ORDER BY tag COLLATE NOCASE"
                 ):
                     value = " ".join(str(tag or "").split()).strip()
-                    if value:
+                    if value and value.casefold() not in creator_names:
                         suggestions.setdefault(value.casefold(), value)
             except sqlite3.Error:
                 pass
