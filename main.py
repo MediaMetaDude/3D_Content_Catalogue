@@ -1242,6 +1242,12 @@ class ProductDetailsDialog:
         if cms_keywords:
             tag_lines.append("DAZ CMS keywords:")
             tag_lines.extend(f"  • {tag}" for tag in cms_keywords)
+        catalogue_tags = self.controller._split_product_tags(product["tags"])
+        if catalogue_tags:
+            if tag_lines:
+                tag_lines.append("")
+            tag_lines.append("Catalogue tags:")
+            tag_lines.extend(f"  • {tag}" for tag in catalogue_tags)
         if manual_tags:
             if tag_lines:
                 tag_lines.append("")
@@ -1277,6 +1283,10 @@ class ProductDetailsDialog:
         try:
             token = str(product["store_product_id"] or "").strip()
             key = store.daz_product_key(token) if token else f"catalogue:{self.product_id}"
+            if token and not store.connection.execute(
+                "SELECT 1 FROM product_metadata WHERE product_key=?", (key,)
+            ).fetchone():
+                key = f"catalogue:{self.product_id}"
             metadata = store.get_product_metadata(key)
             return metadata.get("user_tags", []), metadata.get("cms_keywords", []), store.get_tag_vocabulary()
         finally:
