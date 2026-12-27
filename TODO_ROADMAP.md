@@ -7,7 +7,7 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 
 ## Six agreed priorities
 
-### 1. Product classification, Browse by Type, filtering and sorting — PAUSED pending full DB/files
+### 1. Product classification, Browse by Type, filtering and sorting — IN PROGRESS / TESTING
 - [x] Initial Browse by Type UI pass: main-type selector, subtype selector, free-text search, Clear button.
 - [x] Search can match product name, creator, store, product ID, category and existing tags.
 - [x] Existing text/table and thumbnail result views remain in use.
@@ -16,13 +16,16 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 - [x] Store raw DAZ CMS category paths, content types, Default Load types and keywords in the app metadata database; keep these distinct from user tags.
 - [x] Update the classification and Browse by Type code on Testing to use DAZ CMS Default Load metadata as the main-type source, and adjust primary-type selection and dropdown/filter behaviour.
 - [x] Add HDRI path detection and remove the regex dependency from that check after a startup `NameError: re is not defined` issue.
-- [ ] **PAUSED:** Do not continue changing classification rules or rebuild metadata until the user has access to the full database, product files and thumbnails. Verify types visually against real products when available.
+- [ ] **Still paused:** Product-specific Default Load classification tuning and exception rules remain on hold until the user has the full database, product files and thumbnails. The latest Browse by Type work is limited to presenting existing CMS category assignments and should be tested against the category export.
 - [ ] Confirm HDRI appears as its own main type/subtype where appropriate, distinct from Lights.
 - [ ] Re-test mixed products and Browse by Type filtering (especially Cameras, environments, props and scenes) using actual CMS records and thumbnails before making further rule changes.
 - [ ] Fix Browse by Type subtype filtering: a product tagged `Alley` appears in a free-text search when no subtype is selected, but disappears when a subtype such as Exteriors is selected. Review how descriptive tags map to curated subtypes (e.g. Alley → Exteriors) without making matching overly broad.
 - [ ] Investigate why the Browse by Type table's Type column displays `_Daz` instead of the same product type/category wording used elsewhere; confirm the correct field and standardise the column.
 - [ ] When the full DB and product files are available, validate the subtype hierarchy against the existing DAZ CMS findings; do not repeat the CMS investigation or invent new taxonomy items.
-- [ ] Keep categories specific (e.g. Dress, Pants, Hair, HDRI, Body Morph); do not create a generic Wardrobe category.
+- [x] Browse by Type now reads the cached DAZ CMS category hierarchy (cms_category_paths) for main types and subtypes, instead of deriving the browse menu from Default Load types alone.
+- [x] Display-map the top-level DAZ category Wardrobe as Clothing while preserving the original CMS path in the metadata database; category subtypes remain intact.
+- [ ] Test Browse by Type category and subtype filtering against real products, especially Clothing/Footwear, Materials/Wardrobe, Cameras, Environments, Props and Scenes.
+- [ ] Keep product-specific classification fixes paused until real files and thumbnails are available; do not create a generic Wardrobe display category.
 - [ ] Keep renderer compatibility, Genesis generation, coverage, and use-case flags such as “Ready to Render” as attributes/tags where appropriate, not as product types.
 - [ ] Review how multi-category products should be represented and ensure counts/results behave correctly.
 
@@ -33,7 +36,13 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 - [ ] Confirm archive counts and product associations stay correct for products with multiple archives.
 
 ### 3. Searchable tags and personal notes — IN PROGRESS
-- [x] Existing tags are searchable in the main catalogue and the new Browse by Type search.
+- [x] Existing catalogue tags are searchable in the main catalogue and Browse by Type.
+- [x] Add a tag_vocabulary table to metadata.sqlite3, seeded from suggested terms in data/tag_vocabulary.txt and actual DAZ CMS keywords.
+- [x] Existing stored CMS keywords are backfilled into the vocabulary when the metadata database opens; CMS refreshes also add their keywords to the vocabulary.
+- [x] Add a product-page tag picker that allows selecting a vocabulary term or typing a new manual tag, adding it to user_tags, and removing user-assigned tags without deleting CMS keywords.
+- [x] Show DAZ CMS keywords, existing catalogue tags and manual tags as separate groups on the product page.
+- [x] Main catalogue search and Browse by Type search now also match DAZ CMS keywords, CMS category paths and manual tags from the metadata database.
+- [ ] Test vocabulary seeding and manual tag add/remove on the product page, including a product without a matching DAZ CMS record; verify tags persist after closing/reopening the app and after a CMS refresh.
 - [ ] Improve the Tags field hint: use label `Tags` and an example placeholder such as `e.g. Sky, Cloud, Ground` instead of `Tags (comma-separated)`. User may make this wording change directly in the UI file.
 - [ ] Keep tag entry forgiving: both `Sky,Cloud,Ground` and `Sky, Cloud, Ground` should parse correctly; spaces after commas should be encouraged by the placeholder, not required by the parser.
 - [ ] Decide and implement the curated tagging workflow, including how tags are added, edited, and normalised.
@@ -108,7 +117,7 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 
 ## Next session: test-first plan
 
-1. **Do not resume metadata classification yet.** User wants to wait until they have access to the full database, installed product files and thumbnails; preserve current Testing-branch work and avoid further classification changes or metadata rebuilds.
+1. Product-specific Default Load classification tuning remains paused until the full database, installed product files and thumbnails are available. The current Browse by Type change uses existing CMS category assignments and a display-only Wardrobe to Clothing mapping; test it without inventing product-specific rules.
 2. Review/test `styles/Elegant Grey.qss` on the Catalogue tab after syncing commit `fe451cbebe3587196122eb1fb9c3dd58ea2b77b6`: product details, buttons in normal/hover/pressed/disabled states, and the “No thumbnail available” message. Fix any remaining contrast issues with targeted selectors.
 3. Keep `styles/Light Grey.qss` selected-text contrast change (`57556aa2407992b6565bf61601c484ffcefbd41f`) as a separate improvement; no further changes unless testing reveals a problem.
 4. For independent UI work, tackle confirmed self-contained issues: compressed tables on non-Catalogue tabs, SQL port control sizing on the DAZ CMS Import tab, and excluding `LOCAL USER` from CMS product imports. Keep changes scoped.
@@ -125,7 +134,7 @@ Copy/paste this at the start of the next session:
 >
 > First, read TODO_ROADMAP.md on Testing and check the current branch files before changing anything. Work on Testing only; keep Main untouched until I have tested and approved changes.
 >
-> **Important current status:** pause metadata classification work until I have access to the full database, installed product files and thumbnails. Do not rebuild metadata or make more classification-rule changes in the meantime. The existing CMS investigation is already done; we need to verify the results visually against real products when I am back at the full setup.
+> **Important current status:** product-specific Default Load classification tuning remains paused until I have access to the full database, installed product files and thumbnails. Browse by Type now uses cached CMS category paths and maps the top-level Wardrobe label to Clothing for display only. Test these category/subcategory filters without inventing product-specific rules. The existing CMS investigation is already done.
 >
 > Recent metadata/classification changes on Testing moved classification logic into `metadata/classification.py`, stored DAZ CMS metadata in the app database, and adjusted Default Load-based primary classification and Browse by Type filtering. An HDRI detection check caused `NameError: re is not defined`; the regex dependency was removed and I reported that the app looked better. Once the full DB/files/thumbnails are available, check whether HDRI is offered as its own type/subtype and verify Cameras results against actual camera presets, environments, props and scenes. Do not guess or restart the CMS investigation.
 >
