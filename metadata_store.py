@@ -23,6 +23,8 @@ class MetadataStore:
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys = ON")
         self._create_schema()
+        self._allowed_categories = self._load_allowed_categories()
+        self._allowed_tags = self._load_allowed_tags()
         self._seed_default_tag_vocabulary()
 
     def _create_schema(self) -> None:
@@ -92,6 +94,64 @@ class MetadataStore:
                 CREATE INDEX IF NOT EXISTS idx_user_tag
                     ON user_tags(tag);
             """)
+
+    @staticmethod
+    def _normalise_category_path(value: Any) -> str:
+        parts = [part.strip() for part in str(value or "").replace("\\\\", "/").split("/") if part.strip()]
+        while parts and parts[0].casefold() in {"default", "content"}:
+            parts.pop(0)
+        return "/".join(parts).casefold()
+
+    def _load_allowed_categories(self) -> dict[str, str]:
+        path = Path(__file__).resolve().parent / "data" / "root_categories.txt"
+        try:
+            values = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            values = []
+        allowed = {}
+        for value in values:
+            label = "/".join(part.strip() for part in value.replace("\\\\", "/").split("/") if part.strip())
+            if label:
+                allowed.setdefault(self._normalise_category_path(label), label)
+        return allowed
+
+    def _load_allowed_tags(self) -> dict[str, str]:
+        path = Path(__file__).resolve().parent / "data" / "tag_vocabulary.txt"
+        try:
+            values = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            values = []
+        allowed = {}
+        for value in values:
+            label = str(value or "").strip()
+            if label and not label.casefold().endswith((".duf", ".dsa")):
+                allowed.setdefault(label.casefold(), label)
+        return allowed
+
+    def _filter_category_paths(self, values: Iterable[Any]) -> list[str]:
+        kept = {}
+        for value in self._clean_values(values):
+            key = self._normalise_category_path(value)
+            if key in self._allowed_categories:
+                canonical = self._allowed_categories[key]
+                kept.setdefault(canonical.casefold(), canonical)
+        return sorted(kept.values(), key=str.casefold)
+
+    def _filter_cms_keywords(
+        self, values: Iterable[Any], product_name: Any = "", creator: Any = ""
+    ) -> list[str]:
+        product_name = str(product_name or "").strip().casefold()
+        creator = str(creator or "").strip().casefold()
+        kept = {}
+        for value in self._clean_values(values):
+            key = value.casefold()
+            if key not in self._allowed_tags:
+                continue
+            if key.endswith((".duf", ".dsa")) or key in {product_name, creator, "artist"}:
+                continue
+            canonical = self._allowed_tags[key]
+            kept.setdefault(key, canonical)
+        return sorted(kept.values(), key=str.casefold)
 
     def _seed_default_tag_vocabulary(self) -> None:
         """Seed only the user's supplied tag list and remove known non-tag entries.
@@ -187,15 +247,11 @@ class MetadataStore:
         key = str(product_key or "").strip()
         if not key:
             raise ValueError("A metadata product key is required.")
-        categories = self._clean_values(category_paths)
-        types = self._clean_values(content_types)
         product_name_value = str(product_name or "").strip()
-        creator_value = str(creator or "").strip().casefold()
-        tags = [tag for tag in self._clean_values(keywords)
-                if not tag.casefold().endswith((".duf", ".dsa"))
-                and tag.casefold() != product_name_value.casefold()
-                and tag.casefold() != creator_value
-                and tag.casefold() != "artist"]
+        creator_value = str(creator or "").strip()
+        categories = self._filter_category_paths(category_paths)
+        types = self._clean_values(content_types)
+        tags = self._filter_cms_keywords(keywords, product_name_value, creator_value)
         default_types = self._clean_values(default_load_types)
         with self.connection:
             self.connection.execute("""
@@ -245,22 +301,21 @@ class MetadataStore:
                 str(names[0] if names else metadata.get("product_name", "") or "").strip(),
                 str(creators[0] if creators else metadata.get("creator", "") or "").strip(),
             ))
-            category_rows.extend((key, value) for value in self._clean_values(metadata.get("category_paths", [])))
+            category_rows.extend(
+                (key, value) for value in self._filter_category_paths(metadata.get("category_paths", []))
+            )
             type_rows.extend((key, value) for value in self._clean_values(metadata.get("content_types", [])))
             product_name_for_tags = str(
                 names[0] if names else metadata.get("product_name", "") or ""
-            ).strip().casefold()
+            ).strip()
             creator_for_tags = str(
                 creators[0] if creators else metadata.get("creator", "") or ""
-            ).strip().casefold()
-            valid_keywords = (
-                value for value in self._clean_values(metadata.get("keywords", []))
-                if not value.casefold().endswith((".duf", ".dsa"))
-                and value.casefold() != product_name_for_tags
-                and value.casefold() != creator_for_tags
-                and value.casefold() != "artist"
+            ).strip()
+            keyword_rows.extend(
+                (key, value) for value in self._filter_cms_keywords(
+                    metadata.get("keywords", []), product_name_for_tags, creator_for_tags
+                )
             )
-            keyword_rows.extend((key, value) for value in valid_keywords)
             default_type_rows.extend((key, value) for value in self._clean_values(metadata.get("default_load_types", [])))
 
         if not product_rows:
