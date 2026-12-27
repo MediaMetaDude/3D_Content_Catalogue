@@ -183,9 +183,12 @@ class MetadataStore:
         categories = self._clean_values(category_paths)
         types = self._clean_values(content_types)
         product_name_value = str(product_name or "").strip()
+        creator_value = str(creator or "").strip().casefold()
         tags = [tag for tag in self._clean_values(keywords)
                 if not tag.casefold().endswith((".duf", ".dsa"))
-                and tag.casefold() != product_name_value.casefold()]
+                and tag.casefold() != product_name_value.casefold()
+                and tag.casefold() != creator_value
+                and tag.casefold() != "artist"]
         default_types = self._clean_values(default_load_types)
         with self.connection:
             self.connection.execute("""
@@ -240,10 +243,15 @@ class MetadataStore:
             product_name_for_tags = str(
                 names[0] if names else metadata.get("product_name", "") or ""
             ).strip().casefold()
+            creator_for_tags = str(
+                creators[0] if creators else metadata.get("creator", "") or ""
+            ).strip().casefold()
             valid_keywords = (
                 value for value in self._clean_values(metadata.get("keywords", []))
                 if not value.casefold().endswith((".duf", ".dsa"))
                 and value.casefold() != product_name_for_tags
+                and value.casefold() != creator_for_tags
+                and value.casefold() != "artist"
             )
             keyword_rows.extend((key, value) for value in valid_keywords)
             default_type_rows.extend((key, value) for value in self._clean_values(metadata.get("default_load_types", [])))
