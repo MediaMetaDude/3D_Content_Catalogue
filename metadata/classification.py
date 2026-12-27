@@ -204,7 +204,4 @@ def cms_category_levels(category_path):
         parts = parts[1:]
     if not parts:
         return "", ""
-    # Display-map DAZ's generic Wardrobe root to Clothing; preserve raw metadata.
-    if parts[0].casefold() == "wardrobe":
-        parts[0] = "Clothing"
     return parts[0], parts[1] if len(parts) > 1 else ""
