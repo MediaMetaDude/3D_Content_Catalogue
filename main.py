@@ -2421,36 +2421,34 @@ class MainWindow:
         return False
 
     def refresh_browse_subtypes(self, rows=None):
-        """Populate direct-child subtypes from DAZ CMS paths for the chosen main type."""
+        """Populate subtypes from DAZ Default Load types, never product-name category links."""
         selected_main = self.ui.categoryCombo.currentText()
         selected_subtype = self.ui.browseSubtypeCombo.currentText()
         subtypes_by_norm = {}
         if selected_main and selected_main != "All main types":
-            all_paths = list(self._cms_category_paths_by_token.values())
-            all_paths.extend(self._cms_category_paths_by_name.values())
-            for paths in all_paths:
-                for path in paths:
-                    path_main, path_subtype = cms_category_levels(path)
-                    if (path_main.casefold() != "documents"
-                            and self._browse_label_matches(path_main, selected_main)
-                            and path_subtype):
+            all_content_types = list(self._cms_default_load_types_by_token.values())
+            all_content_types.extend(self._cms_default_load_types_by_name.values())
+            for content_types in all_content_types:
+                for content_type in content_types:
+                    path_main, path_subtype = classify_default_load_type(content_type)
+                    if (path_main and path_subtype
+                            and self._browse_label_matches(path_main, selected_main)):
                         norm = self._browse_normalise_label(path_subtype)
-                        # Some malformed/legacy CMS category links expose product names
-                        # as apparent child categories. Keep product names out of the UI.
+                        # A product's own display name must never appear as a subtype.
                         if norm and norm not in self._cms_product_name_labels:
                             subtypes_by_norm.setdefault(norm, path_subtype)
-        subtypes = set(subtypes_by_norm.values())
+        subtypes = sorted(subtypes_by_norm.values(), key=str.casefold)
         self.ui.browseSubtypeCombo.blockSignals(True)
         self.ui.browseSubtypeCombo.clear()
         self.ui.browseSubtypeCombo.addItem("All subtypes")
-        self.ui.browseSubtypeCombo.addItems(sorted(subtypes, key=str.casefold))
+        self.ui.browseSubtypeCombo.addItems(subtypes)
         if selected_subtype and self.ui.browseSubtypeCombo.findText(selected_subtype) >= 0:
             self.ui.browseSubtypeCombo.setCurrentText(selected_subtype)
         self.ui.browseSubtypeCombo.setEnabled(bool(selected_main and selected_main != "All main types"))
         self.ui.browseSubtypeCombo.setToolTip(
-            "Choose a DAZ CMS subcategory for the selected main type."
+            "Choose a DAZ Default Load subtype for the selected main type."
             if selected_main and selected_main != "All main types"
-            else "Select a main type first to see its DAZ CMS subcategories."
+            else "Select a main type first to see its DAZ Default Load subtypes."
         )
         self.ui.browseSubtypeCombo.blockSignals(False)
 
