@@ -1517,7 +1517,7 @@ class MainWindow:
 
     def load_settings(self):
         defaults = {"backend": "SQLite", "theme": "Mint (recommended)", "sqlite_path": str(DEFAULT_DB),
-                    "installer_root": "",
+                    "installer_root": "", "catalogue_mode": "cms_and_installers",
                     "maria_host": "localhost", "maria_port": 3306, "maria_user": "",
                     "maria_password": "", "maria_database": "3d_content_catalogue"}
         if SETTINGS_FILE.exists():
@@ -1586,6 +1586,23 @@ class MainWindow:
         installer_form.addRow("Installer folder (optional)", installer_row)
         layout.addWidget(installer_group)
 
+        mode_group = QFrame(dialog)
+        mode_form = QFormLayout(mode_group)
+        catalogue_mode = QComboBox(dialog)
+        catalogue_mode.addItem("Installer files + DAZ CMS", "cms_and_installers")
+        catalogue_mode.addItem("Installer files only", "installer_only")
+        saved_mode = str(self.settings.get("catalogue_mode", "cms_and_installers"))
+        mode_index = catalogue_mode.findData(saved_mode)
+        catalogue_mode.setCurrentIndex(mode_index if mode_index >= 0 else 0)
+        mode_help = QLabel(
+            "Choose whether the catalogue should use DAZ CMS metadata as well as installer files, "
+            "or rely on installer files and your own folder organisation. You can change this later in Settings."
+        )
+        mode_help.setWordWrap(True)
+        mode_form.addRow("Catalogue data sources", catalogue_mode)
+        mode_form.addRow(mode_help)
+        layout.addWidget(mode_group)
+
         disclaimer = QLabel(
             "The first scan of a large collection may take several minutes or longer, especially on slower drives. "
             "During a large import or scan, the application may appear temporarily unresponsive. Please allow it time to finish "
@@ -1615,6 +1632,7 @@ class MainWindow:
                 "backend": backend.currentText(),
                 "sqlite_path": sqlite_path.text().strip() or str(DEFAULT_DB),
                 "installer_root": installer_path.text().strip(),
+                "catalogue_mode": str(catalogue_mode.currentData() or "cms_and_installers"),
                 "maria_host": mariadb_host.text().strip() or "localhost",
                 "maria_port": mariadb_port.value(),
                 "maria_user": mariadb_user.text().strip(),
@@ -1631,6 +1649,10 @@ class MainWindow:
         if self.ui.themeCombo.findText(saved_theme) < 0:
             saved_theme = "Light (recommended)"
         self.ui.themeCombo.setCurrentText(saved_theme)
+        if hasattr(self.ui, "catalogueModeCombo"):
+            saved_mode = str(self.settings.get("catalogue_mode", "cms_and_installers"))
+            mode_index = self.ui.catalogueModeCombo.findData(saved_mode)
+            self.ui.catalogueModeCombo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
         self.ui.backendCombo.setCurrentText(self.settings.get("backend", "SQLite"))
         self.ui.sqlitePathEdit.setText(self.settings.get("sqlite_path", str(DEFAULT_DB)))
         self.ui.mariaHostEdit.setText(self.settings.get("maria_host", "localhost"))
@@ -1658,6 +1680,7 @@ class MainWindow:
                 "maria_port": self.maria_port_value(), "maria_user": self.ui.mariaUserEdit.text().strip(),
                 "maria_password": self.ui.mariaPasswordEdit.text(),
                 "maria_database": self.ui.mariaDatabaseEdit.text().strip() or "3d_content_catalogue",
+                "catalogue_mode": str(self.ui.catalogueModeCombo.currentData() or "cms_and_installers") if hasattr(self.ui, "catalogueModeCombo") else str(self.settings.get("catalogue_mode", "cms_and_installers")),
                 "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", "")}
 
     def apply_theme(self, *_):
@@ -3127,6 +3150,14 @@ class MainWindow:
             event_loop.quit()
 
     def import_cms_products(self, update_only=False):
+        if str(self.settings.get("catalogue_mode", "cms_and_installers")) == "installer_only":
+            QMessageBox.information(
+                self.ui, "DAZ CMS Disabled",
+                "This catalogue is set to Installer files only. DAZ CMS import is disabled in this mode. "
+                "Change Catalogue data sources in Settings to use DAZ CMS metadata."
+            )
+            return
+
         """Import all CMS products, or cheaply identify and process only new products."""
         self.save_cms_settings()
         conn = None
