@@ -896,7 +896,9 @@ class ProductDialog(QDialog):
         try:
             for row in self.db.rows("SELECT tags FROM products WHERE tags IS NOT NULL AND trim(tags) <> ''"):
                 for tag in normalize_user_tags(row["tags"]).split(", "):
-                    if tag:
+                    if tag and tag.casefold() not in {
+                        "artist", str(self.ui.creatorEdit.text() or "").strip().casefold()
+                    }:
                         suggestions.setdefault(tag.casefold(), tag)
         except (sqlite3.Error, TypeError, KeyError):
             pass
