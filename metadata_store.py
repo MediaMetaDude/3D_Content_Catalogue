@@ -107,6 +107,7 @@ class MetadataStore:
             tags = []
         self.add_vocabulary_tags(tags, source="User supplied list")
         with self.connection:
+            # Clean old polluted vocabulary and CMS-keyword rows left by earlier imports.
             self.connection.execute(
                 """DELETE FROM tag_vocabulary
                    WHERE lower(trim(tag)) LIKE '%.duf'
@@ -114,6 +115,17 @@ class MetadataStore:
                       OR lower(trim(tag)) IN (
                           SELECT lower(trim(product_name)) FROM product_metadata
                           WHERE trim(product_name) <> ''
+                      )"""
+            )
+            self.connection.execute(
+                """DELETE FROM cms_keywords
+                   WHERE lower(trim(keyword)) LIKE '%.duf'
+                      OR lower(trim(keyword)) LIKE '%.dsa'
+                      OR EXISTS (
+                          SELECT 1 FROM product_metadata p
+                          WHERE p.product_key = cms_keywords.product_key
+                            AND trim(p.product_name) <> ''
+                            AND lower(trim(cms_keywords.keyword)) = lower(trim(p.product_name))
                       )"""
             )
 
@@ -170,7 +182,10 @@ class MetadataStore:
             raise ValueError("A metadata product key is required.")
         categories = self._clean_values(category_paths)
         types = self._clean_values(content_types)
-        tags = self._clean_values(keywords)
+        product_name_value = str(product_name or "").strip()
+        tags = [tag for tag in self._clean_values(keywords)
+                if not tag.casefold().endswith((".duf", ".dsa"))
+                and tag.casefold() != product_name_value.casefold()]
         default_types = self._clean_values(default_load_types)
         with self.connection:
             self.connection.execute("""
@@ -222,7 +237,15 @@ class MetadataStore:
             ))
             category_rows.extend((key, value) for value in self._clean_values(metadata.get("category_paths", [])))
             type_rows.extend((key, value) for value in self._clean_values(metadata.get("content_types", [])))
-            keyword_rows.extend((key, value) for value in self._clean_values(metadata.get("keywords", [])))
+            product_name_for_tags = str(
+                names[0] if names else metadata.get("product_name", "") or ""
+            ).strip().casefold()
+            valid_keywords = (
+                value for value in self._clean_values(metadata.get("keywords", []))
+                if not value.casefold().endswith((".duf", ".dsa"))
+                and value.casefold() != product_name_for_tags
+            )
+            keyword_rows.extend((key, value) for value in valid_keywords)
             default_type_rows.extend((key, value) for value in self._clean_values(metadata.get("default_load_types", [])))
 
         if not product_rows:
