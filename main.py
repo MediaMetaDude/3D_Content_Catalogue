@@ -2124,6 +2124,35 @@ class MainWindow:
         self.refresh_browse_subtypes(rows)
         self.backend_changed()
 
+    def _metadata_search_keys(self, term):
+        """Return metadata product keys whose CMS categories/keywords or manual tags match."""
+        metadata_db_path = (
+            Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+            if self.settings.get("backend", "SQLite") == "SQLite" else APP_DIR
+        ) / "metadata.sqlite3"
+        if not metadata_db_path.is_file() or not term:
+            return set()
+        connection = None
+        try:
+            connection = sqlite3.connect(str(metadata_db_path))
+            like = f"%{term}%"
+            rows = connection.execute(
+                """SELECT product_key FROM cms_keywords WHERE keyword LIKE ? COLLATE NOCASE
+                   UNION SELECT product_key FROM user_tags WHERE tag LIKE ? COLLATE NOCASE
+                   UNION SELECT product_key FROM cms_category_paths WHERE category_path LIKE ? COLLATE NOCASE""",
+                (like, like, like),
+            ).fetchall()
+            return {str(row[0]) for row in rows}
+        except sqlite3.Error:
+            return set()
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def _row_matches_metadata_keys(self, row, keys):
+        token = str(row["store_product_id"] or "").strip()
+        return (bool(token) and f"daz:{token}" in keys) or f"catalogue:{int(row['id'])}" in keys
+
     def search_catalogue(self):
         term = self.ui.catalogueSearchEdit.text().strip()
         if not term:
@@ -2134,6 +2163,14 @@ class MainWindow:
             WHERE p.name LIKE ? OR p.creator LIKE ? OR p.store LIKE ? OR p.category LIKE ?
             OR p.tags LIKE ? OR p.store_product_id LIKE ? OR a.path LIKE ? ORDER BY p.name COLLATE NOCASE""",
             (like, like, like, like, like, like, like))
+        found_ids = {int(row["id"]) for row in rows}
+        metadata_keys = self._metadata_search_keys(term)
+        if metadata_keys:
+            for row in self.all_products():
+                if int(row["id"]) not in found_ids and self._row_matches_metadata_keys(row, metadata_keys):
+                    rows.append(row)
+                    found_ids.add(int(row["id"]))
+            rows.sort(key=lambda row: str(row["name"] or "").casefold())
         self.display_results("catalogue", rows)
         self.ui.recordCountLabel.setText(f"{len(rows)} matching products")
 
@@ -2386,7 +2423,11 @@ class MainWindow:
             def searchable(row):
                 return " ".join(str(row[key] or "") for key in
                                 ("name", "creator", "store", "store_product_id", "category", "tags")).casefold()
-            all_rows = [row for row in all_rows if term in searchable(row)]
+            metadata_keys = self._metadata_search_keys(term)
+            all_rows = [
+                row for row in all_rows
+                if term in searchable(row) or self._row_matches_metadata_keys(row, metadata_keys)
+            ]
         rows = sorted(all_rows, key=lambda row: str(row["name"] or "").casefold())
         self.display_results("browse", rows)
 
