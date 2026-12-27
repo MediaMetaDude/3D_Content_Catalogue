@@ -2309,7 +2309,7 @@ class MainWindow:
         root_list = Path(__file__).resolve().parent / "data" / "root_categories.txt"
         try:
             for raw_path in root_list.read_text(encoding="utf-8").splitlines():
-                parts = [part.strip() for part in raw_path.replace("\\\\", "/").split("/") if part.strip()]
+                parts = [part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip()]
                 if not parts:
                     continue
                 label = "/".join(parts)
@@ -2341,7 +2341,7 @@ class MainWindow:
                     path = str(category_path or "").strip()
                     if not path:
                         continue
-                    parts = [part.strip() for part in path.replace("\\\\", "/").split("/") if part.strip()]
+                    parts = [part.strip() for part in path.replace("\\", "/").split("/") if part.strip()]
                     while parts and parts[0].casefold() in {"default", "content"}:
                         parts.pop(0)
                     normalised_path = "/".join(parts).casefold()
