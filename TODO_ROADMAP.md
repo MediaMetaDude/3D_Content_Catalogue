@@ -132,22 +132,55 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 
 ---
 
+## Installer-only, database and release plan
+
+### Finish installer-only mode first
+- [ ] Derive installer-only Type/subtype from the user's configured installer archive folder hierarchy (for example, `Aircraft/Military` → Type `Aircraft`, subtype `Military`; top-level folders such as `Boats` and `Cars` remain useful types).
+- [ ] Keep the installer archive root distinct from the installed-content root; do not accidentally classify products using the generic install root or archive filenames.
+- [ ] Make Browse by Type and relevant search/filter controls use folder-derived classifications in installer-only mode, without requiring DAZ CMS data.
+- [ ] Ensure switching modes is non-destructive: do not erase CMS metadata, manual categories/tags, product records, or archive paths.
+- [ ] Check that no startup/background task or UI path still requires CMS when installer-only mode is selected.
+- [ ] User will test on their main machine when home; avoid asking them to test from the slow external drive before the feature is complete.
+
+### Investigate SQLite for installer-only mode
+- [ ] Inspect the database access layer and map which tables and app features currently use PostgreSQL/MariaDB versus SQLite metadata storage.
+- [ ] Determine the safest design for a main catalogue stored in SQLite in installer-only mode, while preserving existing PostgreSQL/MariaDB support for CMS users.
+- [ ] Python includes the `sqlite3` module in standard builds, so verify whether the packaged Python runtime already supplies the needed SQLite library before deciding whether a separate DLL is required.
+- [ ] Do not assume the existing `metadata.sqlite3` file means the main product catalogue already supports SQLite; verify schema, queries, transactions and migrations first.
+- [ ] Keep this as a separate implementation step after installer-only behaviour is mapped; avoid a broad database refactor unless the current architecture requires it.
+
+### Standalone Windows packaging and clean-VM testing
+- [ ] Choose and document a packaging approach that bundles Python, PySide6, app modules, UI/style files, tag/category vocabulary files and required runtime resources.
+- [ ] Produce a user-facing executable/package that does not require users to install Python or the app's Python dependencies separately.
+- [ ] Store writable database/config/cache data in appropriate user-writable locations, not in a potentially read-only application bundle.
+- [ ] Detect optional/external dependencies clearly. Do not bundle a database server by default if the app can use an existing DAZ PostgreSQL service or a user's configured MariaDB service.
+- [ ] Test installer-only mode on a fresh Windows VM with no DAZ CMS/database service; it should work with SQLite if that backend is implemented.
+- [ ] Test the CMS workflow separately on a fresh Windows VM with DAZ Studio/CMS installed; detect the existing PostgreSQL connection rather than hard-coding a version or port.
+- [ ] Test MariaDB as a separate supported configuration.
+- [ ] Verify first-run setup, settings persistence, installer scanning, thumbnails, database creation, errors and operation without development-machine files.
+- [ ] Keep the clean VM/snapshot repeatable so fixes can be retested from a clean state.
+
+### Audit and release
+- [ ] Only after installer-only mode is implemented and tested, perform the broader code audit and cleanup.
+- [ ] Then complete regression testing, README/user documentation, known limitations and release packaging.
+- [ ] Keep work on the Testing branch; merge to Main only after the user tests and approves it.
+
+---
+
 ## Session handover prompt
 
 Copy/paste this at the start of the next session:
 
-> We are continuing the **DAZ 3D Content Catalogue** project in MediaMetaDude/3D_Content_Catalogue. Work on the **Testing** branch only; keep **Main** as the stable fallback and do not merge until I have tested the changes.
+> We are continuing the **DAZ 3D Content Catalogue** project in `MediaMetaDude/3D_Content_Catalogue`. Work on the **Testing** branch only; leave **Main** untouched until I have tested and approved the changes.
 >
-> First, read TODO_ROADMAP.md on Testing and check the current branch files before changing anything. Work on Testing only; keep Main untouched until I have tested and approved changes.
+> First, read `TODO_ROADMAP.md` on Testing and inspect the current code before changing anything. Keep changes focused and report what was actually changed; do not claim tests passed unless they were run.
 >
-> **Important current status:** product-specific Default Load classification tuning remains paused until I have access to the full database, installed product files and thumbnails. Browse by Type now uses cached CMS category paths and maps the top-level Wardrobe label to Clothing for display only. Test these category/subcategory filters without inventing product-specific rules. The existing CMS investigation is already done.
+> **Immediate priority: finish Installer files only mode before the broad audit/code cleanup.** The first-run and Settings choices already exist: “Installer files + DAZ CMS” (`cms_and_installers`) and “Installer files only” (`installer_only`). CMS product import is guarded in installer-only mode, but the feature is not complete.
 >
-> Recent metadata/classification changes on Testing moved classification logic into `metadata/classification.py`, stored DAZ CMS metadata in the app database, and adjusted Default Load-based primary classification and Browse by Type filtering. An HDRI detection check caused `NameError: re is not defined`; the regex dependency was removed and I reported that the app looked better. Once the full DB/files/thumbnails are available, check whether HDRI is offered as its own type/subtype and verify Cameras results against actual camera presets, environments, props and scenes. Do not guess or restart the CMS investigation.
+> Implement installer-only classification from the configured **installer archive folder hierarchy** (e.g. `Aircraft/Military` → Type Aircraft, subtype Military; separate top-level folders such as Boats and Cars). Keep the installer root distinct from the installed-content root. Make Browse by Type and relevant search filters use folder-derived data in this mode. Switching modes must not erase or overwrite existing CMS metadata, manual categories/tags, product records or archive paths. Check for background/startup CMS dependencies too. Do not ask me to test until the feature is ready; I will test at home because the external drive is slow.
 >
-> Once I have the full DB/files/thumbnails again, use the existing DAZ CMS findings recorded in TODO_ROADMAP.md to validate and finish the curated, DAZ-informed product taxonomy and Browse by Type. Categories should describe what a product is; tags/attributes should describe details such as Genesis generation, renderer compatibility, pose action, body region or “Ready to Render”. Do not infer tags from .duf/.ds* extensions, do not import vendor_words wholesale, do not create a generic Wardrobe category, keep HDRI separate from Lights, merge Shaders/Shader Sets, treat Layered-Image as a material method, and treat Morph Apply/Remove as operations rather than categories.
+> After that, inspect the database architecture to determine whether installer-only mode can use SQLite as its main catalogue database. The existing `metadata.sqlite3` stores DAZ metadata, but do not assume the main product catalogue already supports SQLite. Python normally includes the `sqlite3` module, so verify whether an extra SQLite DLL is needed for the chosen packaged runtime. Preserve PostgreSQL support for DAZ CMS users and MariaDB support for users who configure it; do not bundle a database server unnecessarily.
 >
-> Recent QSS work: `styles/Elegant Grey.qss` was updated to improve button and QLabel contrast (commit `fe451cbebe3587196122eb1fb9c3dd58ea2b77b6`); test the Catalogue product panel, buttons and “No thumbnail available” message. `styles/Light Grey.qss` selected-text contrast was improved (commit `57556aa2407992b6565bf61601c484ffcefbd41f`). Other themes were largely left unchanged.
+> Then package the app as a self-contained Windows executable/package bundling Python, PySide6, modules, UI/styles and required resources, so end users do not need to install Python or dependencies themselves. Keep writable DB/config/cache files in suitable user-writable locations. Test in a fresh Windows VM: (1) app/installer-only with no CMS/database server, (2) DAZ Studio/CMS with its existing PostgreSQL service, and (3) MariaDB configuration. Verify first-run setup, settings persistence, archive scanning, thumbnails and that the app has no hidden dependency on the development machine.
 >
-> Other confirmed follow-up issues from the latest CMS test: tables on tabs other than Catalogue appear squashed/compressed; the DAZ CMS import must ignore the catch-all `LOCAL USER` folder/category; the Browse by Type table shows `_Daz` in its Type column instead of the Product Type/Category wording used elsewhere; and the SQL port input on the DAZ CMS Import tab needs the same graphical sizing fix already applied to the MariaDB port control in Settings. Update the Tags field hint to label `Tags` with placeholder example `e.g. Sky, Cloud, Ground`; the user may make that small UI wording change directly. Both comma-spacing styles must remain accepted by the parser.
->
-> Preserve the existing text and thumbnail views, keep changes focused, verify code and UI files together, and report exactly what changed and what still needs me to test. Also remember the remaining regression checks in the roadmap, especially archive/backup behaviour.
+> Only after installer-only mode and packaging-related architecture are settled should we do the broad audit/code cleanup and finalize the README. Preserve the existing DAZ CMS classification decisions and UI/theme fixes recorded earlier in this roadmap; do not restart the completed CMS investigation or invent product-specific taxonomy rules. Keep Main as the stable fallback.
