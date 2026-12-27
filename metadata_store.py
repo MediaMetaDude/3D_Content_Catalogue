@@ -94,20 +94,28 @@ class MetadataStore:
             """)
 
     def _seed_default_tag_vocabulary(self) -> None:
-        """Seed suggested terms and backfill CMS keywords already stored locally."""
+        """Seed only the user's supplied tag list and remove known non-tag entries.
+
+        Product names and content filenames are metadata, not tags. CMS keywords
+        remain attached to their actual products and are not bulk-added to this
+        global vocabulary, where a bad import could pollute every tag picker.
+        """
         vocabulary_file = Path(__file__).resolve().parent / "data" / "tag_vocabulary.txt"
         try:
             tags = vocabulary_file.read_text(encoding="utf-8").splitlines()
         except OSError:
             tags = []
-        self.add_vocabulary_tags(tags, source="Suggested")
-        try:
-            rows = self.connection.execute(
-                "SELECT DISTINCT keyword FROM cms_keywords ORDER BY keyword COLLATE NOCASE"
-            ).fetchall()
-            self.add_vocabulary_tags([row[0] for row in rows], source="DAZ CMS")
-        except sqlite3.Error:
-            pass
+        self.add_vocabulary_tags(tags, source="User supplied list")
+        with self.connection:
+            self.connection.execute(
+                """DELETE FROM tag_vocabulary
+                   WHERE lower(trim(tag)) LIKE '%.duf'
+                      OR lower(trim(tag)) LIKE '%.dsa'
+                      OR lower(trim(tag)) IN (
+                          SELECT lower(trim(product_name)) FROM product_metadata
+                          WHERE trim(product_name) <> ''
+                      )"""
+            )
 
     def add_vocabulary_tags(self, tags: Iterable[Any], source: str = "Manual") -> int:
         values = self._clean_values(tags)
@@ -163,7 +171,6 @@ class MetadataStore:
         categories = self._clean_values(category_paths)
         types = self._clean_values(content_types)
         tags = self._clean_values(keywords)
-        self.add_vocabulary_tags(tags, source="DAZ CMS")
         default_types = self._clean_values(default_load_types)
         with self.connection:
             self.connection.execute("""
@@ -220,8 +227,6 @@ class MetadataStore:
 
         if not product_rows:
             return
-        # Populate choices from real CMS keywords without assigning them as user tags.
-        self.add_vocabulary_tags([keyword for _key, keyword in keyword_rows], source="DAZ CMS")
         # One transaction avoids thousands of slow per-product commits on the UI thread.
         with self.connection:
             self.connection.executemany("""
