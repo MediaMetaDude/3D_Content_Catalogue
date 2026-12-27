@@ -903,7 +903,7 @@ class ProductDialog(QDialog):
 
         # CMS keywords are useful suggestions, but are not automatically saved as
         # user tags. The user chooses which terms belong on the product.
-        metadata_path = APP_DIR / "metadata.sqlite3"
+        metadata_path = self._metadata_store_path()
         if metadata_path.is_file():
             connection = None
             try:
@@ -912,7 +912,7 @@ class ProductDialog(QDialog):
                     "SELECT DISTINCT keyword FROM cms_keywords ORDER BY keyword COLLATE NOCASE"
                 ):
                     value = " ".join(str(tag or "").split()).strip()
-                    if value:
+                    if value and value.casefold() not in {"artist", str(self.ui.creatorEdit.text() or "").strip().casefold()}:
                         suggestions.setdefault(value.casefold(), value)
                 for (tag,) in connection.execute(
                     "SELECT DISTINCT tag FROM user_tags ORDER BY tag COLLATE NOCASE"
@@ -3213,6 +3213,7 @@ class MainWindow:
             metadata_count = 0
             cms_metadata_by_token = {}
             cms_main_type_by_token = {}
+            cms_main_type_by_name = {}
             metadata_db_path = (
                 Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
                 if self.settings.get("backend", "SQLite") == "SQLite"
@@ -3265,7 +3266,6 @@ class MainWindow:
                 # DAZ's Default Load content type is the primary source for product Type.
                 # Keep an exact product-name fallback as well as the CMS token: older
                 # catalogue rows can have missing or mismatched token values.
-                cms_main_type_by_name = {}
                 for cms_token, source_metadata in cms_metadata_by_token.items():
                     main_type, _subtype = primary_default_load_type(
                         source_metadata.get("default_load_types", [])
@@ -3290,6 +3290,8 @@ class MainWindow:
                 # A schema/version mismatch must not prevent the existing catalogue
                 # import from completing. Report the metadata problem clearly instead.
                 cms_metadata_by_token = {}
+                cms_main_type_by_token = {}
+                cms_main_type_by_name = {}
                 metadata_note = str(metadata_exc)
 
             # CMS keywords belong in metadata.sqlite3, not in the personal Tags field.
