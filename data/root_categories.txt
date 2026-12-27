@@ -54,6 +54,7 @@ Animations/By Region/Partial Body/Torso
 Animations/By Region/Partial Body/Waist
 Animations/By Region/Partial Body/Wings
 Animations/Props & Accessories
+
 Anatomy
 
 Anatomy/External
@@ -615,6 +616,7 @@ Shaders/Iray/Wax
 Shaders/Iray/Wood
 
 Shaping
+
 Shaping/Apply
 Shaping/Apply/Body
 Shaping/Apply/Complete
