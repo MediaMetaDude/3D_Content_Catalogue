@@ -41,7 +41,7 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 - [x] Existing stored CMS keywords are backfilled into the vocabulary when the metadata database opens; CMS refreshes also add their keywords to the vocabulary.
 - [x] Add a product-page tag picker that allows selecting a vocabulary term or typing a new manual tag, adding it to user_tags, and removing user-assigned tags without deleting CMS keywords.
 - [x] Show DAZ CMS keywords, existing catalogue tags and manual tags as separate groups on the product page.
-- [x] Main catalogue search and Browse by Type search now also match DAZ CMS keywords, CMS category paths and manual tags from the metadata database.
+- [x] Main catalogue, Advanced Search (Tags field) and Browse by Type search now also match DAZ CMS keywords, CMS category paths and manual tags from the metadata database.
 - [ ] Test vocabulary seeding and manual tag add/remove on the product page, including a product without a matching DAZ CMS record; verify tags persist after closing/reopening the app and after a CMS refresh.
 - [ ] Improve the Tags field hint: use label `Tags` and an example placeholder such as `e.g. Sky, Cloud, Ground` instead of `Tags (comma-separated)`. User may make this wording change directly in the UI file.
 - [ ] Keep tag entry forgiving: both `Sky,Cloud,Ground` and `Sky, Cloud, Ground` should parse correctly; spaces after commas should be encouraged by the placeholder, not required by the parser.
