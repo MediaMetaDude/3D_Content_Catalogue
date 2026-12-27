@@ -3334,29 +3334,13 @@ class MainWindow:
                 # the sole automatic source of product artwork; unmatched products stay blank.
                 resolved_thumb = ""
                 status = "Awaiting installer image match"
-                # DAZ Default Load type is the primary Type source. Directory
-                # names such as TEMP are only a fallback when Default Load is missing.
+                # The user's approved root-category list is the only automatic Type source.
+                # No match means leave Type blank rather than falling back to an unapproved label.
                 cms_token_text = str(token or "").strip()
                 category = (
                     cms_main_type_by_token.get(cms_token_text, "")
                     or cms_main_type_by_name.get(" ".join(name.split()).casefold(), "")
                 )
-                product_category = None
-                if not category:
-                    product_category = base_categories.get((cms_token_text, name.casefold().strip()))
-                    if product_category is None and not cms_token_text:
-                        candidates = [value for (candidate_token, candidate_name), value in base_categories.items()
-                                      if candidate_name == name.casefold().strip()]
-                        if len(candidates) == 1:
-                            product_category = candidates[0]
-                    category = product_category["primary"] if product_category else ""
-                    if product_category and len(product_category["all"]) > 1:
-                        multi_root_products += 1
-                    if not category:
-                        support_matches_for_type = support_lookup.get(name.casefold().strip(), [])
-                        support_categories = {m.get("category", "").strip() for m in support_matches_for_type
-                                              if m.get("category", "").strip()}
-                        category = next(iter(support_categories)) if len(support_categories) == 1 else ""
                 cms_tags = cms_tags_by_product.get(str(cms_product_id), "")
                 # Prefer the configured store spelling and prefix when the CMS store name
                 # matches one of the user's entries (case/punctuation insensitive).
