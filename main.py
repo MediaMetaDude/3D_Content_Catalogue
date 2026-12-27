@@ -2365,6 +2365,36 @@ class MainWindow:
         }
         self._cms_main_types = sorted(set(self._cms_main_type_aliases.values()), key=str.casefold)
 
+        # The user's root list is authoritative for the catalogue's stored Type field too.
+        # Clear legacy/imported types that are not one of the approved root categories.
+        approved_roots = {
+            path.split("/", 1)[0].strip().casefold()
+            for path in self._cms_category_paths_by_token.values()
+            for path in path
+            if str(path).strip()
+        }
+        # Include roots from the full user list, even if no current product uses one.
+        root_list = Path(__file__).resolve().parent / "data" / "root_categories.txt"
+        try:
+            for raw_path in root_list.read_text(encoding="utf-8").splitlines():
+                cleaned = "/".join(part.strip() for part in raw_path.replace("\\\\", "/").split("/") if part.strip())
+                if cleaned:
+                    approved_roots.add(cleaned.split("/", 1)[0].casefold())
+        except OSError:
+            pass
+        if approved_roots:
+            try:
+                existing_categories = self.db.rows(
+                    "SELECT id, category FROM products WHERE category IS NOT NULL AND trim(category)<>''"
+                )
+                for product in existing_categories:
+                    current_type = str(product["category"] or "").strip()
+                    if current_type and current_type.casefold() not in approved_roots:
+                        self.db.execute("UPDATE products SET category='' WHERE id=?", (product["id"],))
+            except Exception:
+                # Keep the catalogue usable if a non-SQLite backend has a different schema.
+                pass
+
     @staticmethod
     def _primary_allowed_category(category_paths):
         """Choose the most frequent allowed root category, with a stable tie-break."""
@@ -3469,7 +3499,7 @@ class MainWindow:
                 f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
                 f"DAZ CMS connection remained read-only. "
-                + (f"Note: {base_category_note}. Directory categories are fallback only. " if base_category_note else "Main Types use DAZ Default Load types; directory categories are fallback only. ")
+                + "Main Types, subtypes and CMS keywords are restricted to the user's supplied allowlists. "
                 + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
                 + "Runtime/Support artwork is not assigned; run Installer Matching to locate suitable product images."
             )
