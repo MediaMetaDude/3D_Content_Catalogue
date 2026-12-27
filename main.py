@@ -2296,69 +2296,66 @@ class MainWindow:
         return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
     def load_cms_category_cache(self):
-        """Load DAZ Default Load types and product names for Browse by Type."""
+        """Load only DAZ CMS category paths allowed by the user's root category list."""
         metadata_db_path = (
             Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
             if self.settings.get("backend", "SQLite") == "SQLite"
             else APP_DIR
         ) / "metadata.sqlite3"
-        types_by_token = {}
-        types_by_name = {}
+        paths_by_token = {}
+        paths_by_name = {}
         product_name_labels = set()
         if metadata_db_path.is_file():
             connection = None
             try:
                 connection = sqlite3.connect(str(metadata_db_path))
-                # Keep the complete product-name set separate from category labels:
-                # malformed legacy CMS links can place a product name in a subtype slot.
                 for (product_name,) in connection.execute(
                     "SELECT product_name FROM product_metadata WHERE product_name IS NOT NULL AND trim(product_name) <> ''"
                 ):
                     product_name_labels.add(self._browse_normalise_label(product_name))
                 rows = connection.execute(
-                    """SELECT pm.cms_token, pm.product_name, dt.content_type
+                    """SELECT pm.cms_token, pm.product_name, cp.category_path
                        FROM product_metadata pm
-                       JOIN cms_default_load_types dt ON dt.product_key = pm.product_key
-                       WHERE dt.content_type IS NOT NULL AND trim(dt.content_type) <> ''
+                       JOIN cms_category_paths cp ON cp.product_key = pm.product_key
+                       WHERE cp.category_path IS NOT NULL AND trim(cp.category_path) <> ''
                        ORDER BY pm.cms_token, pm.product_name COLLATE NOCASE,
-                                dt.content_type COLLATE NOCASE"""
+                                cp.category_path COLLATE NOCASE"""
                 ).fetchall()
-                for token, product_name, content_type in rows:
+                for token, product_name, category_path in rows:
                     token = str(token or "").strip()
                     name = " ".join(str(product_name or "").split())
-                    raw_type = str(content_type or "").strip()
-                    if not raw_type:
+                    path = str(category_path or "").strip()
+                    if not path:
                         continue
                     if token:
-                        types_by_token.setdefault(token, []).append(raw_type)
+                        paths_by_token.setdefault(token, []).append(path)
                     if name:
-                        types_by_name.setdefault(name.casefold(), []).append(raw_type)
+                        paths_by_name.setdefault(name.casefold(), []).append(path)
             except sqlite3.Error:
-                types_by_token = {}
-                types_by_name = {}
+                paths_by_token = {}
+                paths_by_name = {}
                 product_name_labels = set()
             finally:
                 if connection is not None:
                     connection.close()
 
-        self._cms_default_load_types_by_token = {
-            key: sorted(set(values), key=str.casefold) for key, values in types_by_token.items()
+        self._cms_category_paths_by_token = {
+            key: sorted(set(values), key=str.casefold) for key, values in paths_by_token.items()
         }
-        self._cms_default_load_types_by_name = {
-            key: sorted(set(values), key=str.casefold) for key, values in types_by_name.items()
+        self._cms_category_paths_by_name = {
+            key: sorted(set(values), key=str.casefold) for key, values in paths_by_name.items()
         }
         self._cms_product_name_labels = product_name_labels
 
-        # Main types and subtypes are both derived from the same DAZ Default Load
-        # assignments, so category-folder paths cannot reintroduce product names.
+        # Main types are the user's approved root categories, not DAZ Default Load labels.
         self._cms_primary_type_by_token = {}
         self._cms_primary_type_by_name = {}
-        for token, content_types in self._cms_default_load_types_by_token.items():
-            main_type, _ = primary_default_load_type(content_types)
+        for token, paths in self._cms_category_paths_by_token.items():
+            main_type = self._primary_allowed_category(paths)
             if main_type:
                 self._cms_primary_type_by_token[token] = main_type
-        for name, content_types in self._cms_default_load_types_by_name.items():
-            main_type, _ = primary_default_load_type(content_types)
+        for name, paths in self._cms_category_paths_by_name.items():
+            main_type = self._primary_allowed_category(paths)
             if main_type:
                 self._cms_primary_type_by_name[name] = main_type
         self._cms_main_type_aliases = {
@@ -2368,24 +2365,29 @@ class MainWindow:
         }
         self._cms_main_types = sorted(set(self._cms_main_type_aliases.values()), key=str.casefold)
 
-    def _browse_paths_for_row(self, row):
-        """Return readable main/subtype labels derived from this product's Default Load types."""
-        token = str(row["store_product_id"] or "").strip()
-        content_types = self._cms_default_load_types_by_token.get(token, [])
-        if not content_types:
-            name = " ".join(str(row["name"] or "").split()).casefold()
-            content_types = self._cms_default_load_types_by_name.get(name, [])
-        paths = []
-        for content_type in content_types:
-            main_type, subtype = classify_default_load_type(content_type)
+    @staticmethod
+    def _primary_allowed_category(category_paths):
+        """Choose the most frequent allowed root category, with a stable tie-break."""
+        counts = {}
+        for path in category_paths or ():
+            main_type, _subtype = cms_category_levels(path)
             if main_type:
-                path = main_type + ((" / " + subtype) if subtype else "")
-                if path not in paths:
-                    paths.append(path)
+                counts[main_type] = counts.get(main_type, 0) + 1
+        if not counts:
+            return ""
+        return sorted(counts, key=lambda value: (-counts[value], value.casefold()))[0]
+
+    def _browse_paths_for_row(self, row):
+        """Return approved category paths for this product only."""
+        token = str(row["store_product_id"] or "").strip()
+        paths = self._cms_category_paths_by_token.get(token, [])
+        if not paths:
+            name = " ".join(str(row["name"] or "").split()).casefold()
+            paths = self._cms_category_paths_by_name.get(name, [])
         return paths
 
     def _browse_row_labels(self, row):
-        """Return DAZ CMS category levels for this product's token/name."""
+        """Return allowed category roots and direct subcategories for this product."""
         labels = []
         for path in self._browse_paths_for_row(row):
             main_type, subtype = cms_category_levels(path)
@@ -2421,20 +2423,19 @@ class MainWindow:
         return False
 
     def refresh_browse_subtypes(self, rows=None):
-        """Populate subtypes from DAZ Default Load types, never product-name category links."""
+        """Populate subtype choices from user-approved CMS category paths only."""
         selected_main = self.ui.categoryCombo.currentText()
         selected_subtype = self.ui.browseSubtypeCombo.currentText()
         subtypes_by_norm = {}
         if selected_main and selected_main != "All main types":
-            all_content_types = list(self._cms_default_load_types_by_token.values())
-            all_content_types.extend(self._cms_default_load_types_by_name.values())
-            for content_types in all_content_types:
-                for content_type in content_types:
-                    path_main, path_subtype = classify_default_load_type(content_type)
+            all_paths = list(self._cms_category_paths_by_token.values())
+            all_paths.extend(self._cms_category_paths_by_name.values())
+            for paths in all_paths:
+                for path in paths:
+                    path_main, path_subtype = cms_category_levels(path)
                     if (path_main and path_subtype
                             and self._browse_label_matches(path_main, selected_main)):
                         norm = self._browse_normalise_label(path_subtype)
-                        # A product's own display name must never appear as a subtype.
                         if norm and norm not in self._cms_product_name_labels:
                             subtypes_by_norm.setdefault(norm, path_subtype)
         subtypes = sorted(subtypes_by_norm.values(), key=str.casefold)
@@ -2444,12 +2445,8 @@ class MainWindow:
         self.ui.browseSubtypeCombo.addItems(subtypes)
         if selected_subtype and self.ui.browseSubtypeCombo.findText(selected_subtype) >= 0:
             self.ui.browseSubtypeCombo.setCurrentText(selected_subtype)
-        self.ui.browseSubtypeCombo.setEnabled(bool(selected_main and selected_main != "All main types"))
-        self.ui.browseSubtypeCombo.setToolTip(
-            "Choose a DAZ Default Load subtype for the selected main type."
-            if selected_main and selected_main != "All main types"
-            else "Select a main type first to see its DAZ Default Load subtypes."
-        )
+        else:
+            self.ui.browseSubtypeCombo.setCurrentIndex(0)
         self.ui.browseSubtypeCombo.blockSignals(False)
 
     def _browse_main_type_changed(self, *_args):
@@ -3245,12 +3242,10 @@ class MainWindow:
                     metadata_count = len(cms_metadata_by_token)
                 finally:
                     metadata_store.close()
-                # DAZ's Default Load content type is the primary source for product Type.
-                # Keep an exact product-name fallback as well as the CMS token: older
-                # catalogue rows can have missing or mismatched token values.
+                # The user's approved category hierarchy is authoritative for product Type.
                 for cms_token, source_metadata in cms_metadata_by_token.items():
-                    main_type, _subtype = primary_default_load_type(
-                        source_metadata.get("default_load_types", [])
+                    main_type = self._primary_allowed_category(
+                        metadata_store._filter_category_paths(source_metadata.get("category_paths", []))
                     )
                     if main_type:
                         cms_main_type_by_token[str(cms_token)] = main_type
