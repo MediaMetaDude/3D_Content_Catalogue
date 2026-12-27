@@ -122,6 +122,7 @@ class MetadataStore:
         categories = self._clean_values(category_paths)
         types = self._clean_values(content_types)
         tags = self._clean_values(keywords)
+        self.add_vocabulary_tags(tags, source="DAZ CMS")
         default_types = self._clean_values(default_load_types)
         with self.connection:
             self.connection.execute("""
