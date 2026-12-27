@@ -241,6 +241,50 @@
     </layout>
    </item>
    <item>
+    <layout class="QFormLayout" name="catalogueModeForm">
+     <item row="0" column="0">
+      <widget class="QLabel" name="catalogueModeLabel">
+       <property name="text">
+        <string>Catalogue data sources</string>
+       </property>
+      </widget>
+     </item>
+     <item row="0" column="1">
+      <widget class="QComboBox" name="catalogueModeCombo">
+       <item>
+        <property name="text">
+         <string>Installer files + DAZ CMS</string>
+        </property>
+        <property name="userData">
+         <string>cms_and_installers</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>Installer files only</string>
+        </property>
+        <property name="userData">
+         <string>installer_only</string>
+        </property>
+       </item>
+       <property name="toolTip">
+        <string>Choose whether to use DAZ CMS metadata or rely on installer files and folder organisation.</string>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="0" colspan="2">
+      <widget class="QLabel" name="catalogueModeHelpLabel">
+       <property name="text">
+        <string>Installer files + DAZ CMS uses DAZ-supplied category and metadata information where available. Installer files only avoids importing DAZ CMS classifications, for users who organise their own installer folders.</string>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
     <widget class="QLabel" name="settingsNoteLabel">
      <property name="text">
       <string>Changing the database engine does not copy or migrate records. MariaDB settings are saved locally; it is advised to use a dedicated database account with limited permissions,  NOT THE ROOT ACCOUNT</string>
