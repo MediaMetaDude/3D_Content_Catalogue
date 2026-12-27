@@ -1,8 +1,9 @@
 """Local metadata database for DAZ CMS metadata and user-maintained tags.
 
 This database is intentionally separate from the main catalogue database. DAZ
-category paths, technical content types and keywords are stored verbatim; the
-application does not impose a second curated taxonomy on CMS metadata.
+DAZ category paths and keywords are filtered through the user's two supplied
+allowlists before they are exposed by the application. Technical content types
+remain stored as source metadata but do not override the user's category list.
 
 User tags are stored separately so a CMS refresh cannot overwrite them.
 """
@@ -97,7 +98,7 @@ class MetadataStore:
 
     @staticmethod
     def _normalise_category_path(value: Any) -> str:
-        parts = [part.strip() for part in str(value or "").replace("\\\\", "/").split("/") if part.strip()]
+        parts = [part.strip() for part in str(value or "").replace("\\", "/").split("/") if part.strip()]
         while parts and parts[0].casefold() in {"default", "content"}:
             parts.pop(0)
         return "/".join(parts).casefold()
@@ -110,7 +111,7 @@ class MetadataStore:
             values = []
         allowed = {}
         for value in values:
-            label = "/".join(part.strip() for part in value.replace("\\\\", "/").split("/") if part.strip())
+            label = "/".join(part.strip() for part in value.replace("\\", "/").split("/") if part.strip())
             if label:
                 allowed.setdefault(self._normalise_category_path(label), label)
         return allowed
@@ -154,46 +155,59 @@ class MetadataStore:
         return sorted(kept.values(), key=str.casefold)
 
     def _seed_default_tag_vocabulary(self) -> None:
-        """Seed only the user's supplied tag list and remove known non-tag entries.
+        """Seed the user's tag allowlist and purge legacy CMS values outside both lists."""
+        self.add_vocabulary_tags(self._allowed_tags.values(), source="User supplied list")
 
-        Product names and content filenames are metadata, not tags. CMS keywords
-        remain attached to their actual products and are not bulk-added to this
-        global vocabulary, where a bad import could pollute every tag picker.
-        """
-        vocabulary_file = Path(__file__).resolve().parent / "data" / "tag_vocabulary.txt"
-        try:
-            tags = vocabulary_file.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            tags = []
-        self.add_vocabulary_tags(tags, source="User supplied list")
         with self.connection:
-            # Clean old polluted vocabulary and CMS-keyword rows left by earlier imports.
-            self.connection.execute(
-                """DELETE FROM tag_vocabulary
-                   WHERE lower(trim(tag)) LIKE '%.duf'
-                      OR lower(trim(tag)) LIKE '%.dsa'
-                      OR lower(trim(tag)) = 'artist'
-                      OR lower(trim(tag)) IN (
-                          SELECT lower(trim(product_name)) FROM product_metadata
-                          WHERE trim(product_name) <> ''
-                      )
-                      OR lower(trim(tag)) IN (
-                          SELECT lower(trim(creator)) FROM product_metadata
-                          WHERE trim(creator) <> ''
-                      )"""
+            # Remove legacy vocabulary entries not present in the user's list.
+            vocabulary_rows = self.connection.execute(
+                "SELECT tag FROM tag_vocabulary"
+            ).fetchall()
+            for row in vocabulary_rows:
+                tag = str(row["tag"] or "").strip()
+                key = tag.casefold()
+                if (key not in self._allowed_tags
+                        or key.endswith((".duf", ".dsa"))
+                        or key == "artist"
+                        or self.connection.execute(
+                            """SELECT 1 FROM product_metadata
+                               WHERE lower(trim(product_name)) = ?
+                                  OR lower(trim(creator)) = ? LIMIT 1""",
+                            (key, key),
+                        ).fetchone()):
+                    self.connection.execute("DELETE FROM tag_vocabulary WHERE tag = ?", (tag,))
+
+            # Canonicalise and filter already-imported category paths, not just future imports.
+            category_rows = self.connection.execute(
+                "SELECT product_key, category_path FROM cms_category_paths"
+            ).fetchall()
+            kept_categories = []
+            for row in category_rows:
+                path = self._filter_category_paths([row["category_path"]])
+                if path:
+                    kept_categories.append((row["product_key"], path[0]))
+            self.connection.execute("DELETE FROM cms_category_paths")
+            self.connection.executemany(
+                "INSERT OR IGNORE INTO cms_category_paths (product_key, category_path) VALUES (?, ?)",
+                kept_categories,
             )
-            self.connection.execute(
-                """DELETE FROM cms_keywords
-                   WHERE lower(trim(keyword)) LIKE '%.duf'
-                      OR lower(trim(keyword)) LIKE '%.dsa'
-                      OR lower(trim(keyword)) = 'artist'
-                      OR EXISTS (
-                          SELECT 1 FROM product_metadata p
-                          WHERE p.product_key = cms_keywords.product_key
-                            AND lower(trim(cms_keywords.keyword)) IN (
-                                lower(trim(p.product_name)), lower(trim(p.creator))
-                            )
-                      )"""
+
+            # Canonicalise and filter existing CMS keywords against the user's tag list.
+            keyword_rows = self.connection.execute(
+                """SELECT k.product_key, k.keyword, p.product_name, p.creator
+                   FROM cms_keywords k JOIN product_metadata p ON p.product_key = k.product_key"""
+            ).fetchall()
+            kept_keywords = []
+            for row in keyword_rows:
+                values = self._filter_cms_keywords(
+                    [row["keyword"]], row["product_name"], row["creator"]
+                )
+                if values:
+                    kept_keywords.append((row["product_key"], values[0]))
+            self.connection.execute("DELETE FROM cms_keywords")
+            self.connection.executemany(
+                "INSERT OR IGNORE INTO cms_keywords (product_key, keyword) VALUES (?, ?)",
+                kept_keywords,
             )
 
     def add_vocabulary_tags(self, tags: Iterable[Any], source: str = "Manual") -> int:
