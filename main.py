@@ -2305,6 +2305,20 @@ class MainWindow:
         paths_by_token = {}
         paths_by_name = {}
         product_name_labels = set()
+        approved_paths = {}
+        root_list = Path(__file__).resolve().parent / "data" / "root_categories.txt"
+        try:
+            for raw_path in root_list.read_text(encoding="utf-8").splitlines():
+                parts = [part.strip() for part in raw_path.replace("\\\\", "/").split("/") if part.strip()]
+                if not parts:
+                    continue
+                label = "/".join(parts)
+                normalised_parts = list(parts)
+                while normalised_parts and normalised_parts[0].casefold() in {"default", "content"}:
+                    normalised_parts.pop(0)
+                approved_paths["/".join(normalised_parts).casefold()] = label
+        except OSError:
+            approved_paths = {}
         if metadata_db_path.is_file():
             connection = None
             try:
@@ -2327,6 +2341,14 @@ class MainWindow:
                     path = str(category_path or "").strip()
                     if not path:
                         continue
+                    parts = [part.strip() for part in path.replace("\\\\", "/").split("/") if part.strip()]
+                    while parts and parts[0].casefold() in {"default", "content"}:
+                        parts.pop(0)
+                    normalised_path = "/".join(parts).casefold()
+                    # Ignore any legacy or unfiltered CMS path not explicitly present in the user's list.
+                    if normalised_path not in approved_paths:
+                        continue
+                    path = approved_paths[normalised_path]
                     if token:
                         paths_by_token.setdefault(token, []).append(path)
                     if name:
