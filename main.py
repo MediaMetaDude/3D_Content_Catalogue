@@ -267,7 +267,7 @@ class SupportMetadataScanWorker(QRunnable):
     @staticmethod
     def _path_category(install_path):
         cleaned = str(install_path or "").strip().rstrip("\\\\/")
-        return Path(cleaned.replace("\\\\", "/")).name if cleaned else ""
+        return Path(cleaned.replace("\\", "/")).name if cleaned else ""
 
     def run(self):
         found = {}
@@ -2367,17 +2367,12 @@ class MainWindow:
 
         # The user's root list is authoritative for the catalogue's stored Type field too.
         # Clear legacy/imported types that are not one of the approved root categories.
-        approved_roots = {
-            path.split("/", 1)[0].strip().casefold()
-            for path in self._cms_category_paths_by_token.values()
-            for path in path
-            if str(path).strip()
-        }
+        approved_roots = set()
         # Include roots from the full user list, even if no current product uses one.
         root_list = Path(__file__).resolve().parent / "data" / "root_categories.txt"
         try:
             for raw_path in root_list.read_text(encoding="utf-8").splitlines():
-                cleaned = "/".join(part.strip() for part in raw_path.replace("\\\\", "/").split("/") if part.strip())
+                cleaned = "/".join(part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip())
                 if cleaned:
                     approved_roots.add(cleaned.split("/", 1)[0].casefold())
         except OSError:
