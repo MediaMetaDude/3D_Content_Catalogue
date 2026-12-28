@@ -118,6 +118,35 @@
       </widget>
      </item>
      <item>
+      <widget class="QLabel" name="browseThirdLevelLabel">
+       <property name="minimumSize">
+        <size>
+         <width>55</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Level 3:</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="browseThirdLevelCombo">
+       <property name="minimumSize">
+        <size>
+         <width>170</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+       <property name="toolTip">
+        <string>Choose a third-level category when available</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QPushButton" name="browseClearButton">
        <property name="minimumSize">
         <size>
