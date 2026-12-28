@@ -2177,7 +2177,7 @@ class MainWindow:
         self.load_cms_category_cache()
         self.ui.categoryCombo.blockSignals(True)
         self.ui.categoryCombo.clear()
-        self.ui.categoryCombo.addItem("All main types")
+        self.ui.categoryCombo.addItem("All Categories")
         self.ui.categoryCombo.addItems(self._cms_main_types)
         if current:
             self.ui.categoryCombo.setCurrentText(current)
@@ -2470,7 +2470,7 @@ class MainWindow:
         return self._browse_normalise_label(left) == self._browse_normalise_label(right)
 
     def _browse_row_matches_main_type(self, row, main_type):
-        if not main_type or main_type == "All main types":
+        if not main_type or main_type == "All Categories":
             return True
         return any(
             levels and self._browse_label_matches(levels[0], main_type)
@@ -2478,7 +2478,7 @@ class MainWindow:
         )
 
     def _browse_row_matches_subtype(self, row, main_type, subtype):
-        if not subtype or subtype == "All subtypes":
+        if not subtype or subtype == "All Types":
             return True
         for path in self._browse_paths_for_row(row):
             levels = self._browse_display_levels(path)
@@ -2502,7 +2502,7 @@ class MainWindow:
         selected_main = self.ui.categoryCombo.currentText()
         selected_subtype = self.ui.browseSubtypeCombo.currentText()
         subtype_labels = {}
-        if selected_main and selected_main != "All main types":
+        if selected_main and selected_main != "All Categories":
             for path in getattr(self, "_browse_approved_paths", []):
                 levels = self._browse_display_levels(path)
                 if len(levels) > 1 and self._browse_label_matches(levels[0], selected_main):
@@ -2512,7 +2512,7 @@ class MainWindow:
         combo = self.ui.browseSubtypeCombo
         combo.blockSignals(True)
         combo.clear()
-        combo.addItem("All subtypes")
+        combo.addItem("All Types")
         combo.addItems(subtypes)
         if selected_subtype and combo.findText(selected_subtype) >= 0:
             combo.setCurrentText(selected_subtype)
@@ -2527,7 +2527,7 @@ class MainWindow:
         combo = self.ui.browseThirdLevelCombo
         selected_third = combo.currentText()
         labels = {}
-        if selected_main and selected_main != "All main types" and selected_subtype and selected_subtype != "All subtypes":
+        if selected_main and selected_main != "All Categories" and selected_subtype and selected_subtype != "All Types":
             for path in getattr(self, "_browse_approved_paths", []):
                 levels = self._browse_display_levels(path)
                 if (len(levels) > 2 and self._browse_label_matches(levels[0], selected_main)
@@ -2536,7 +2536,7 @@ class MainWindow:
         values = sorted(labels.values(), key=str.casefold)
         combo.blockSignals(True)
         combo.clear()
-        combo.addItem("All subcategories")
+        combo.addItem("All Sub Types")
         combo.addItems(values)
         combo.setEnabled(bool(values))
         if values and selected_third and combo.findText(selected_third) >= 0:
@@ -2568,11 +2568,11 @@ class MainWindow:
         third_level = self.ui.browseThirdLevelCombo.currentText()
         term = self.ui.browseSearchEdit.text().strip().casefold()
         all_rows = self.all_products()
-        if cat and cat != "All main types":
+        if cat and cat != "All Categories":
             all_rows = [row for row in all_rows if self._browse_row_matches_main_type(row, cat)]
-        if subtype and subtype != "All subtypes":
+        if subtype and subtype != "All Types":
             all_rows = [row for row in all_rows if self._browse_row_matches_subtype(row, cat, subtype)]
-        if third_level and third_level != "All subcategories":
+        if third_level and third_level != "All Sub Types":
             all_rows = [row for row in all_rows if self._browse_row_matches_third_level(row, cat, subtype, third_level)]
         if term:
             def searchable(row):
