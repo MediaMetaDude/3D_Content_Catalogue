@@ -62,7 +62,7 @@
         </size>
        </property>
        <property name="text">
-        <string>Main type:</string>
+        <string>Category</string>
        </property>
       </widget>
      </item>
@@ -100,7 +100,7 @@
         </size>
        </property>
        <property name="text">
-        <string>Subtype:</string>
+        <string>Type</string>
        </property>
       </widget>
      </item>
@@ -125,21 +125,27 @@
          <height>0</height>
         </size>
        </property>
+       <property name="maximumSize">
+        <size>
+         <width>60</width>
+         <height>16777215</height>
+        </size>
+       </property>
        <property name="text">
-        <string>Level 3:</string>
+        <string>Sub Type</string>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QComboBox" name="browseThirdLevelCombo">
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
        <property name="minimumSize">
         <size>
          <width>170</width>
          <height>0</height>
         </size>
-       </property>
-       <property name="enabled">
-        <bool>false</bool>
        </property>
        <property name="toolTip">
         <string>Choose a third-level category when available</string>
