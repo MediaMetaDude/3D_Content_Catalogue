@@ -29,6 +29,8 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 - [ ] Keep renderer compatibility, Genesis generation, coverage, and use-case flags such as “Ready to Render” as attributes/tags where appropriate, not as product types.
 - [ ] Review how multi-category products should be represented and ensure counts/results behave correctly.
 
+- [ ] Test the three-level Browse by Type cascade against every entry in `data/root_categories.txt`; verify simplified Pose/Animation labels preserve the underlying source paths, and deeper descendants appear as a joined third-level label.
+
 ### 2. Archive tracking, rescanning and missing/moved files — TODO / VERIFY
 - [ ] Verify archive paths persist correctly after restart and after catalogue backup/restore.
 - [ ] Test rescanning when files are added, removed, moved or renamed.
