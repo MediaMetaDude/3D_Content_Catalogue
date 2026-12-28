@@ -218,7 +218,7 @@
    <item>
     <widget class="QLabel" name="cmsNoteLabel">
      <property name="text">
-      <string>Content directories are read automatically from the CMS database. Thumbnail paths are checked against these directories . Missing images are reported but not generated. Product type is left blank because this import does not infer it.</string>
+      <string>Content directories are read automatically from the CMS database. Thumbnail paths are checked against these directories. Missing images are reported but not generated. Product type is left blank because this import does not infer it.</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>

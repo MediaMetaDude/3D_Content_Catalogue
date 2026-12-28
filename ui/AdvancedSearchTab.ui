@@ -78,7 +78,7 @@
      <item row="4" column="1">
       <widget class="QLineEdit" name="advTagsEdit">
        <property name="placeholderText">
-        <string>e.g. HDRI, Dress, Materials - NOTE: A space after the comma is required!!!!</string>
+        <string>Separate tags with commas or semicolons (for example: HDRI, Dress, Materials).</string>
        </property>
       </widget>
      </item>

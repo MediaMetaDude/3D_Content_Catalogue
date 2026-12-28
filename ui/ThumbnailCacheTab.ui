@@ -16,14 +16,14 @@
    </item>
    <item>
     <widget class="QLabel" name="thumbnailCacheDescription">
-     <property name="text"><string>Prepare thumbnails here before switching to thumbnail view. The cache is stored in the configured catalogue folder under cache/thumbnails. Build / Update reuses valid cached images and generates only missing or changed thumbnails. Cleanup removes cached images that are no longer referenced by products in this catalogue.</string></property>
+     <property name="text"><string>Prepare thumbnails here before switching to thumbnail view. The cache is stored in the configured catalogue folder under cache/thumbnails. Build/Update reuses valid cached images and generates only missing or changed thumbnails. Cleanup removes cached images that are no longer referenced by products in this catalogue.</string></property>
      <property name="wordWrap"><bool>true</bool></property>
     </widget>
    </item>
    <item>
     <layout class="QHBoxLayout" name="thumbnailCacheActionsLayout">
      <item><widget class="QPushButton" name="thumbnailCacheUpdateButton"><property name="toolTip"><string>Prepare cached thumbnails for every product without opening thumbnail view.</string></property><property name="text"><string>Build / Update Cache</string></property></widget></item>
-     <item><widget class="QPushButton" name="thumbnailCacheCleanButton"><property name="toolTip"><string>Delete cache images that are not referenced by the current catalogue or its current source images.</string></property><property name="text"><string>Remove Obsolete Cache Images</string></property></widget></item>
+     <item><widget class="QPushButton" name="thumbnailCacheCleanButton"><property name="toolTip"><string>Delete cached images that are not referenced by the current catalogue or its current source images.</string></property><property name="text"><string>Remove Obsolete Cache Images</string></property></widget></item>
      <item><spacer name="thumbnailCacheActionsSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
     </layout>
    </item>

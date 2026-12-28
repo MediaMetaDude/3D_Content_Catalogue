@@ -287,7 +287,7 @@
    <item>
     <widget class="QLabel" name="settingsNoteLabel">
      <property name="text">
-      <string>Changing the database engine does not copy or migrate records. MariaDB settings are saved locally; it is advised to use a dedicated database account with limited permissions,  NOT THE ROOT ACCOUNT</string>
+      <string>Changing the database engine does not copy or migrate records. MariaDB settings are saved locally. Use a dedicated database account with limited permissions, not the root account.</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
