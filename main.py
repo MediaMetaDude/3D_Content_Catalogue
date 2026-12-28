@@ -2422,7 +2422,7 @@ class MainWindow:
     @staticmethod
     def _browse_path_parts(path):
         """Split a category path while tolerating whitespace and legacy container roots."""
-        parts = [part.strip() for part in str(path or "").replace("\\\\", "/").split("/") if part.strip()]
+        parts = [part.strip() for part in str(path or "").replace("\\", "/").split("/") if part.strip()]
         while parts and parts[0].casefold() in {"default", "content"}:
             parts.pop(0)
         # These are navigation headings in the DAZ taxonomy, not useful filter levels.
@@ -2542,10 +2542,12 @@ class MainWindow:
         combo.blockSignals(False)
 
     def _browse_main_type_changed(self, *_args):
+        self.ui.browseThirdLevelCombo.setCurrentIndex(0)
         self.refresh_browse_subtypes()
         self.browse_category()
 
     def _browse_subtype_changed(self, *_args):
+        self.ui.browseThirdLevelCombo.setCurrentIndex(0)
         self.refresh_browse_third_levels()
         self.browse_category()
 
