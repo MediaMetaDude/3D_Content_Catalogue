@@ -186,3 +186,15 @@ Copy/paste this at the start of the next session:
 > Then package the app as a self-contained Windows executable/package bundling Python, PySide6, modules, UI/styles and required resources, so end users do not need to install Python or dependencies themselves. Keep writable DB/config/cache files in suitable user-writable locations. Test in a fresh Windows VM: (1) app/installer-only with no CMS/database server, (2) DAZ Studio/CMS with its existing PostgreSQL service, and (3) MariaDB configuration. Verify first-run setup, settings persistence, archive scanning, thumbnails and that the app has no hidden dependency on the development machine.
 >
 > Only after installer-only mode and packaging-related architecture are settled should we do the broad audit/code cleanup and finalize the README. Preserve the existing DAZ CMS classification decisions and UI/theme fixes recorded earlier in this roadmap; do not restart the completed CMS investigation or invent product-specific taxonomy rules. Keep Main as the stable fallback.
+
+
+## Decisions added 28 December 2026
+
+See `ROADMAP_ADDENDUM.md` for the full current plan and copy/paste handover prompt. Key decisions:
+
+- Immediate next step: user tests existing sections/tabs. If they are working, do only a small, safe code cleanup; defer the broad audit until after installer-only mode is complete and tested.
+- Installer-only mode is a local installer-collection catalogue, not an installed-content tracker or proof of purchase. User's actual folders include `Clothing`, `Shaders`, and `Poses`, with nested folders such as `Clothing/A`, `Clothing/B`; recursive scanning must support these without treating arbitrary folder names as product types.
+- Agreed separate installer-only database: `Product_catalogue.sqlite3`, alongside `catalogue.db` in the same configured catalogue folder. Inspect existing DB architecture before implementation; preserve CMS/PostgreSQL and optional MariaDB workflows.
+- Later, investigate optional read-only DAZ account product-information import (no downloads/installations) only after the current catalogue work. Verify an officially supported authentication method and product-information interface first. Do not store passwords by default; if persistent credentials are necessary, use Windows-protected credential storage, not hashing a password that must be recovered for login.
+- The user's future DIM-style program is a separate project responsible for account login, downloading and installing products.
+- Keep changes on `Testing`; leave `Main` untouched until the user tests and approves.
