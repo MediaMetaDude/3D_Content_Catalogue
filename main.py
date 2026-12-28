@@ -2398,7 +2398,11 @@ class MainWindow:
             for raw_path in root_list.read_text(encoding="utf-8").splitlines():
                 cleaned = "/".join(part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip())
                 if cleaned:
-                    approved_roots.add(cleaned.split("/", 1)[0].casefold())
+                    root = cleaned.split("/", 1)[0]
+                    approved_roots.add(root.casefold())
+                    # Display aliases such as Wardrobe -> Clothing are also valid
+                    # stored types and must not be blanked during refresh.
+                    approved_roots.add(self._browse_display_main(root).casefold())
         except OSError:
             pass
         if approved_roots:
