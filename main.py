@@ -2487,7 +2487,7 @@ class MainWindow:
         return False
 
     def _browse_row_matches_third_level(self, row, main_type, subtype, third_level):
-        if not third_level or third_level == "All subcategories":
+        if not third_level or third_level == "All Sub Types":
             return True
         for path in self._browse_paths_for_row(row):
             levels = self._browse_display_levels(path)
