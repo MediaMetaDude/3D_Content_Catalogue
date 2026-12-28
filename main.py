@@ -1453,7 +1453,8 @@ class MainWindow:
         self.ui.browseClearButton.clicked.connect(self.clear_browse_filters)
         self.ui.browseSearchEdit.textChanged.connect(self.browse_category)
         self.ui.browseSearchEdit.returnPressed.connect(self.browse_category)
-        self.ui.browseSubtypeCombo.currentIndexChanged.connect(self.browse_category)
+        self.ui.browseSubtypeCombo.currentIndexChanged.connect(self._browse_subtype_changed)
+        self.ui.browseThirdLevelCombo.currentIndexChanged.connect(self.browse_category)
         self.ui.saveSettingsButton.clicked.connect(self.save_settings)
         # Backup and setup controls are defined in MainWindow.ui; Python only
         # connects them to the existing import/export operations.
@@ -2378,10 +2379,13 @@ class MainWindow:
             main_type = self._primary_allowed_category(paths)
             if main_type:
                 self._cms_primary_type_by_name[name] = main_type
+        # Browse menus come from the user's complete approved hierarchy, not only
+        # categories currently attached to products in the CMS cache.
+        self._browse_approved_paths = sorted(set(approved_paths.values()), key=str.casefold)
         self._cms_main_type_aliases = {
-            self._browse_normalise_label(value): value
-            for value in set(self._cms_primary_type_by_token.values())
-            | set(self._cms_primary_type_by_name.values())
+            self._browse_normalise_label(self._browse_display_main(path.split("/", 1)[0])):
+                self._browse_display_main(path.split("/", 1)[0])
+            for path in self._browse_approved_paths
         }
         self._cms_main_types = sorted(set(self._cms_main_type_aliases.values()), key=str.casefold)
 
@@ -2411,13 +2415,40 @@ class MainWindow:
                 pass
 
     @staticmethod
+    def _browse_display_main(value):
+        """Use a friendly label for the legacy DAZ Wardrobe root."""
+        return "Clothing" if str(value or "").strip().casefold() == "wardrobe" else str(value or "").strip()
+
+    @staticmethod
+    def _browse_path_parts(path):
+        """Split a category path while tolerating whitespace and legacy container roots."""
+        parts = [part.strip() for part in str(path or "").replace("\\\\", "/").split("/") if part.strip()]
+        while parts and parts[0].casefold() in {"default", "content"}:
+            parts.pop(0)
+        # These are navigation headings in the DAZ taxonomy, not useful filter levels.
+        parts = [part for part in parts if part.casefold() not in {"by region", "by function"}]
+        return parts
+
+    def _browse_display_levels(self, path):
+        parts = self._browse_path_parts(path)
+        if not parts:
+            return []
+        parts[0] = self._browse_display_main(parts[0])
+        # Three selectors are available. Preserve deeper source paths by joining
+        # any remaining descendants into the third visible label.
+        if len(parts) > 3:
+            parts = parts[:2] + [ " / ".join(parts[2:]) ]
+        return parts
+
+    @staticmethod
     def _primary_allowed_category(category_paths):
         """Choose the most frequent allowed root category, with a stable tie-break."""
         counts = {}
         for path in category_paths or ():
-            main_type, _subtype = cms_category_levels(path)
-            if main_type:
-                counts[main_type] = counts.get(main_type, 0) + 1
+            parts = MainWindow._browse_path_parts(path)
+            if parts:
+                root = MainWindow._browse_display_main(parts[0])
+                counts[root] = counts.get(root, 0) + 1
         if not counts:
             return ""
         return sorted(counts, key=lambda value: (-counts[value], value.casefold()))[0]
@@ -2431,88 +2462,112 @@ class MainWindow:
             paths = self._cms_category_paths_by_name.get(name, [])
         return paths
 
-    def _browse_row_labels(self, row):
-        """Return allowed category roots and direct subcategories for this product."""
-        labels = []
-        for path in self._browse_paths_for_row(row):
-            main_type, subtype = cms_category_levels(path)
-            if main_type:
-                labels.append(main_type)
-            if subtype:
-                labels.append(subtype)
-        return labels
-
     def _browse_label_matches(self, left, right):
         return self._browse_normalise_label(left) == self._browse_normalise_label(right)
 
     def _browse_row_matches_main_type(self, row, main_type):
-        """Match a product against its actual DAZ CMS category assignments."""
         if not main_type or main_type == "All main types":
             return True
         return any(
-            self._browse_label_matches(path_main, main_type)
-            for path in self._browse_paths_for_row(row)
-            for path_main, _path_subtype in [cms_category_levels(path)]
+            levels and self._browse_label_matches(levels[0], main_type)
+            for levels in (self._browse_display_levels(path) for path in self._browse_paths_for_row(row))
         )
 
     def _browse_row_matches_subtype(self, row, main_type, subtype):
         if not subtype or subtype == "All subtypes":
             return True
         for path in self._browse_paths_for_row(row):
-            path_main, path_subtype = cms_category_levels(path)
-            if path_main.casefold() == "documents":
-                continue
-            if (self._browse_label_matches(path_main, main_type)
-                    and self._browse_label_matches(path_subtype, subtype)):
+            levels = self._browse_display_levels(path)
+            if len(levels) > 1 and self._browse_label_matches(levels[0], main_type) and self._browse_label_matches(levels[1], subtype):
+                return True
+        return False
+
+    def _browse_row_matches_third_level(self, row, main_type, subtype, third_level):
+        if not third_level or third_level == "All subcategories":
+            return True
+        for path in self._browse_paths_for_row(row):
+            levels = self._browse_display_levels(path)
+            if (len(levels) > 2 and self._browse_label_matches(levels[0], main_type)
+                    and self._browse_label_matches(levels[1], subtype)
+                    and self._browse_label_matches(levels[2], third_level)):
                 return True
         return False
 
     def refresh_browse_subtypes(self, rows=None):
-        """Populate subtype choices from user-approved CMS category paths only."""
+        """Populate the second selector from every path in the approved root list."""
         selected_main = self.ui.categoryCombo.currentText()
         selected_subtype = self.ui.browseSubtypeCombo.currentText()
-        subtypes_by_norm = {}
+        subtype_labels = {}
         if selected_main and selected_main != "All main types":
-            all_paths = list(self._cms_category_paths_by_token.values())
-            all_paths.extend(self._cms_category_paths_by_name.values())
-            for paths in all_paths:
-                for path in paths:
-                    path_main, path_subtype = cms_category_levels(path)
-                    if (path_main and path_subtype
-                            and self._browse_label_matches(path_main, selected_main)):
-                        norm = self._browse_normalise_label(path_subtype)
-                        if norm and norm not in self._cms_product_name_labels:
-                            subtypes_by_norm.setdefault(norm, path_subtype)
-        subtypes = sorted(subtypes_by_norm.values(), key=str.casefold)
-        self.ui.browseSubtypeCombo.blockSignals(True)
-        self.ui.browseSubtypeCombo.clear()
-        self.ui.browseSubtypeCombo.addItem("All subtypes")
-        self.ui.browseSubtypeCombo.addItems(subtypes)
-        if selected_subtype and self.ui.browseSubtypeCombo.findText(selected_subtype) >= 0:
-            self.ui.browseSubtypeCombo.setCurrentText(selected_subtype)
+            for path in getattr(self, "_browse_approved_paths", []):
+                levels = self._browse_display_levels(path)
+                if len(levels) > 1 and self._browse_label_matches(levels[0], selected_main):
+                    label = levels[1]
+                    subtype_labels.setdefault(self._browse_normalise_label(label), label)
+        subtypes = sorted(subtype_labels.values(), key=str.casefold)
+        combo = self.ui.browseSubtypeCombo
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem("All subtypes")
+        combo.addItems(subtypes)
+        if selected_subtype and combo.findText(selected_subtype) >= 0:
+            combo.setCurrentText(selected_subtype)
         else:
-            self.ui.browseSubtypeCombo.setCurrentIndex(0)
-        self.ui.browseSubtypeCombo.blockSignals(False)
+            combo.setCurrentIndex(0)
+        combo.blockSignals(False)
+        self.refresh_browse_third_levels()
+
+    def refresh_browse_third_levels(self):
+        selected_main = self.ui.categoryCombo.currentText()
+        selected_subtype = self.ui.browseSubtypeCombo.currentText()
+        combo = self.ui.browseThirdLevelCombo
+        selected_third = combo.currentText()
+        labels = {}
+        if selected_main and selected_main != "All main types" and selected_subtype and selected_subtype != "All subtypes":
+            for path in getattr(self, "_browse_approved_paths", []):
+                levels = self._browse_display_levels(path)
+                if (len(levels) > 2 and self._browse_label_matches(levels[0], selected_main)
+                        and self._browse_label_matches(levels[1], selected_subtype)):
+                    labels.setdefault(self._browse_normalise_label(levels[2]), levels[2])
+        values = sorted(labels.values(), key=str.casefold)
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem("All subcategories")
+        combo.addItems(values)
+        combo.setEnabled(bool(values))
+        if values and selected_third and combo.findText(selected_third) >= 0:
+            combo.setCurrentText(selected_third)
+        else:
+            combo.setCurrentIndex(0)
+        combo.blockSignals(False)
 
     def _browse_main_type_changed(self, *_args):
         self.refresh_browse_subtypes()
+        self.browse_category()
+
+    def _browse_subtype_changed(self, *_args):
+        self.refresh_browse_third_levels()
         self.browse_category()
 
     def clear_browse_filters(self):
         self.ui.browseSearchEdit.clear()
         self.ui.categoryCombo.setCurrentIndex(0)
         self.ui.browseSubtypeCombo.setCurrentIndex(0)
+        self.ui.browseThirdLevelCombo.setCurrentIndex(0)
         self.browse_category()
 
     def browse_category(self, *_args):
         cat = self.ui.categoryCombo.currentText()
         subtype = self.ui.browseSubtypeCombo.currentText()
+        third_level = self.ui.browseThirdLevelCombo.currentText()
         term = self.ui.browseSearchEdit.text().strip().casefold()
         all_rows = self.all_products()
         if cat and cat != "All main types":
             all_rows = [row for row in all_rows if self._browse_row_matches_main_type(row, cat)]
         if subtype and subtype != "All subtypes":
             all_rows = [row for row in all_rows if self._browse_row_matches_subtype(row, cat, subtype)]
+        if third_level and third_level != "All subcategories":
+            all_rows = [row for row in all_rows if self._browse_row_matches_third_level(row, cat, subtype, third_level)]
         if term:
             def searchable(row):
                 return " ".join(str(row[key] or "") for key in
