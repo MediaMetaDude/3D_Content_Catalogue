@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from metadata import MetadataStore
 
 
-_INVALID_TAGS = {"default", "artist", "weblinks", "web links"}
+_INVALID_TAGS = {"default", "artist", "weblinks", "web links", "documents"}
 _EXTENSION_TAG = re.compile(r"\.[a-z0-9]{1,5}$", re.IGNORECASE)
 
 
