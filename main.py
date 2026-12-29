@@ -1200,7 +1200,7 @@ class ProductDetailsDialog:
             return
         product = rows[0]
         name = str(product["name"] or "Unnamed product")
-        store = self.controller.display_store_name(product["store"]) or "Unknown store"
+        store = self.controller.display_product_store(product) or "Unknown store"
         creator = str(product["creator"] or "").strip()
         self.ui.setWindowTitle(name + " — Product Details")
         self.name_label.setText(name)
@@ -2123,16 +2123,10 @@ class MainWindow:
         header.setSortIndicatorShown(True)
 
     def display_store_name(self, value):
-        """Return a human-readable store name when products.store contains a Stores-table ID.
-
-        Older imports may have saved the local numeric store ID in products.store.
-        Keep that value in the database; resolve it only for presentation.
-        """
+        """Resolve a legacy numeric Stores-table ID for presentation only."""
         raw = str(value or "").strip()
         if not raw:
             return ""
-        # Only numeric values are treated as local Stores-table IDs. Real store names
-        # (including names containing digits) are left alone.
         if raw.isdigit():
             try:
                 matches = self.db.rows("SELECT name FROM stores WHERE id=? LIMIT 1", (int(raw),))
@@ -2141,6 +2135,43 @@ class MainWindow:
             except Exception:
                 pass
         return raw
+
+    def _store_lookup_maps(self, rows=None):
+        """Build local-ID and prefix lookups without querying once per product."""
+        rows = rows if rows is not None else self.db.rows("SELECT id,name,prefix FROM stores")
+        by_id = {}
+        prefix_candidates = {}
+        for row in rows:
+            name = str(row["name"] or "").strip()
+            if not name:
+                continue
+            by_id[str(row["id"])] = name
+            prefix = normalise_store_text(row["prefix"])
+            if prefix:
+                prefix_candidates.setdefault(prefix, set()).add(name)
+        # A duplicated prefix is ambiguous; do not guess which store owns a product.
+        by_prefix = {
+            prefix: next(iter(names))
+            for prefix, names in prefix_candidates.items()
+            if len(names) == 1
+        }
+        return by_id, by_prefix
+
+    def display_product_store(self, product, lookup_maps=None):
+        """Resolve product store IDs using its configured store prefix when available."""
+        raw = str(product["store"] or "").strip()
+        prefix = normalise_store_text(product["store_prefix"])
+        by_id, by_prefix = lookup_maps or self._store_lookup_maps()
+
+        # A configured prefix is the strongest clue when older imports stored a
+        # numeric store ID instead of the actual store name.
+        if prefix and prefix in by_prefix and (not raw or raw.isdigit()):
+            return by_prefix[prefix]
+        if raw.isdigit():
+            return by_id.get(raw, raw)
+        if raw:
+            return raw
+        return by_prefix.get(prefix, "")
 
     def _load_catalogue_tag_cache(self):
         """Read all CMS and user tags once for fast main-table rendering."""
@@ -2252,7 +2283,8 @@ class MainWindow:
             pid = int(rowdata["id"])
             archive_count = archive_counts.get(pid, 0)
             display_tags = self._display_tags_for_product(rowdata)
-            values = [pid, rowdata["name"], rowdata["creator"], self.display_store_name(rowdata["store"]),
+            store_maps = self._store_lookup_maps()
+        values = [pid, rowdata["name"], rowdata["creator"], self.display_product_store(rowdata, store_maps),
                       rowdata["store_product_id"], rowdata["category"], display_tags,
                       f"{archive_count} file(s)"]
             for c, val in enumerate(values):
@@ -2287,6 +2319,7 @@ class MainWindow:
             self.ui.categoryCombo.setCurrentText(current)
         self.ui.categoryCombo.blockSignals(False)
         self.refresh_browse_subtypes(rows)
+        self.refresh_stores()
         self.backend_changed()
         tags_controller = getattr(self, "tags_tab_controller", None)
         if tags_controller is not None:
@@ -3818,27 +3851,33 @@ class MainWindow:
         self.refresh_stores()
 
     def refresh_stores(self):
-        if not hasattr(self, "storesTable"): return
-        rows = self.db.rows("""
-            SELECT s.id, s.name, s.prefix, COUNT(p.id) AS product_count
-            FROM stores AS s
-            LEFT JOIN products AS p
-              ON lower(trim(COALESCE(p.store, ''))) = lower(trim(s.name))
-            GROUP BY s.id, s.name, s.prefix
-            ORDER BY lower(s.name)
-        """)
+        if not hasattr(self, "storesTable"):
+            return
+        rows = self.db.rows("SELECT id,name,prefix FROM stores ORDER BY lower(name)")
+        store_maps = self._store_lookup_maps(rows)
+        products = self.db.rows("SELECT store,store_prefix FROM products")
+        product_counts = {}
+        for product in products:
+            name = self.display_product_store(product, store_maps)
+            key = normalise_store_text(name)
+            if key:
+                product_counts[key] = product_counts.get(key, 0) + 1
+
         self.storesTable.setSortingEnabled(False)
         self.storesTable.setRowCount(0)
         for record in rows:
-            r = self.storesTable.rowCount(); self.storesTable.insertRow(r)
-            for c, key in enumerate(("id", "name", "prefix", "product_count")):
-                item = SortableTableWidgetItem(str(record[key] or ""))
+            r = self.storesTable.rowCount()
+            self.storesTable.insertRow(r)
+            count = product_counts.get(normalise_store_text(record["name"]), 0)
+            values = (record["id"], record["name"], record["prefix"], count)
+            for c, value in enumerate(values):
+                item = SortableTableWidgetItem(str(value or ""))
                 if c == 0:
-                    item.setData(Qt.ItemDataRole.UserRole, int(record[key] or 0))
-                elif c == 2 and str(record[key] or "").strip().isdigit():
-                    item.setData(Qt.ItemDataRole.UserRole, int(str(record[key]).strip()))
+                    item.setData(Qt.ItemDataRole.UserRole, int(value or 0))
+                elif c == 2 and str(value or "").strip().isdigit():
+                    item.setData(Qt.ItemDataRole.UserRole, int(str(value).strip()))
                 elif c == 3:
-                    item.setData(Qt.ItemDataRole.UserRole, int(record[key] or 0))
+                    item.setData(Qt.ItemDataRole.UserRole, int(value or 0))
                 self.storesTable.setItem(r, c, item)
         self.storesTable.setSortingEnabled(True)
 
@@ -4484,26 +4523,35 @@ class MainWindow:
 
         # These optional controls live in CatalogueTab.ui so they can be moved or
         # removed in Designer without this method constructing extra widgets.
-        self.refreshInstallationStatusButton = self.ui.catalogueTab.findChild(
-            QPushButton, "refreshInstallationStatusButton"
-        )
-        if self.refreshInstallationStatusButton is not None:
-            self.refreshInstallationStatusButton.clicked.connect(self.refresh_installation_status)
-
-        self.productDetailsToggleButton = self.ui.catalogueTab.findChild(
-            QPushButton, "productDetailsToggleButton"
-        )
-        if self.productDetailsToggleButton is not None:
-            self.productDetailsToggleButton.clicked.connect(self.toggle_product_details_panel)
+        self.sortByStoreButton = self.ui.catalogueTab.findChild(QPushButton, "sortByStore")
+        self.sortByVendorButton = self.ui.catalogueTab.findChild(QPushButton, "sortByVendor")
+        if self.sortByStoreButton is not None:
+            self.sortByStoreButton.clicked.connect(lambda: self.sort_catalogue_results("store"))
+        if self.sortByVendorButton is not None:
+            self.sortByVendorButton.clicked.connect(lambda: self.sort_catalogue_results("vendor"))
 
         self.current_details_product_id = None
 
-    def toggle_product_details_panel(self):
-        panel = self.catalogueSplitter.widget(1)
-        visible = not panel.isVisible()
-        panel.setVisible(visible)
-        if getattr(self, "productDetailsToggleButton", None) is not None:
-            self.productDetailsToggleButton.setText("Hide Details" if visible else "Show Details")
+    def sort_catalogue_results(self, sort_by):
+        """Sort the current catalogue result set in both text and thumbnail views."""
+        rows = list(getattr(self, "result_rows", {}).get("catalogue", []))
+        if not rows:
+            return
+        store_maps = self._store_lookup_maps()
+        if sort_by == "store":
+            rows.sort(key=lambda row: (
+                self.display_product_store(row, store_maps).casefold(),
+                str(row["name"] or "").casefold(),
+            ))
+            description = "store"
+        else:
+            rows.sort(key=lambda row: (
+                str(row["creator"] or "").casefold(),
+                str(row["name"] or "").casefold(),
+            ))
+            description = "vendor"
+        self.display_results("catalogue", rows)
+        self.ui.statusLabel.setText(f"Catalogue sorted by {description} (A–Z).")
 
     def update_product_details_from_table(self):
         row = self.ui.productsTable.currentRow()
@@ -4530,7 +4578,7 @@ class MainWindow:
         product = rows[0]
         self.current_details_product_id = pid
         self.productDetailsTitle.setText(str(product["name"] or "Unnamed product"))
-        store = self.display_store_name(product["store"]) or "Unknown store"
+        store = self.display_product_store(product) or "Unknown store"
         creator = str(product["creator"] or "").strip()
         self.productDetailsHint.setText(store + (f"  ·  {creator}" if creator else ""))
 
@@ -4549,7 +4597,7 @@ class MainWindow:
             ("Product ID", product["store_product_id"]),
             ("Store prefix", product["store_prefix"]),
             ("Type", product["category"]),
-            ("Tags", product["tags"]),
+            ("Tags", self._display_tags_for_product(product)),
         ]
         self.productDetailsMeta.setText("\n".join(
             f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
