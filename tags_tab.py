@@ -347,8 +347,13 @@ class TagsTabController:
         self.pages.setCurrentWidget(self.ui.productListPage)
 
     def scan_all_products(self):
-        """Refresh the product list and inspect the locally stored tag metadata."""
+        """Refresh DAZ CMS keyword metadata and the local tag vocabulary on demand."""
         try:
+            self.product_status.setText("Scanning DAZ CMS keywords and product context…")
+            self.tag_status.setText("Scanning DAZ CMS keywords and product context…")
+            from PySide6.QtWidgets import QApplication
+            QApplication.processEvents()
+            scanned_metadata = self.main.refresh_cms_tag_metadata()
             store = MetadataStore(self._metadata_path())
             try:
                 vocabulary = store.get_tag_vocabulary()
@@ -366,6 +371,7 @@ class TagsTabController:
                 self._render_tag_buttons()
             message = (
                 f"Scan complete. {product_count:,} catalogue products checked; "
+                f"refreshed CMS metadata for {scanned_metadata:,} DAZ products; "
                 f"{tagged_products:,} products have saved CMS or manual tag metadata; "
                 f"{len(vocabulary):,} vocabulary tags are available."
             )
