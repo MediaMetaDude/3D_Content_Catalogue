@@ -142,6 +142,48 @@ class TagsTabController:
         visible = []
         store = MetadataStore(self._metadata_path())
         try:
+            # Bulk-load only tag rows for products in this catalogue. Calling the
+            # full metadata reader once per product also reads all content paths and
+            # keyword contexts, which is unnecessary and can be very slow.
+            existing_keys = {
+                str(row[0]) for row in store.connection.execute(
+                    "SELECT product_key FROM product_metadata"
+                ).fetchall()
+            }
+            product_keys = {}
+            for product in self._product_rows:
+                token = self._text(product, "store_product_id")
+                daz_key = f"daz:{token}" if token else ""
+                product_keys[int(product["id"])] = (
+                    daz_key if daz_key and daz_key in existing_keys
+                    else f"catalogue:{int(product['id'])}"
+                )
+            keys = list(dict.fromkeys(product_keys.values()))
+            cms_by_key = {}
+            manual_by_key = {}
+            rejected_by_key = {}
+            for start in range(0, len(keys), 800):
+                chunk = keys[start:start + 800]
+                if not chunk:
+                    continue
+                marks = ",".join("?" for _ in chunk)
+                for row in store.connection.execute(
+                    f"SELECT product_key, keyword FROM cms_keywords WHERE product_key IN ({marks})",
+                    chunk,
+                ).fetchall():
+                    cms_by_key.setdefault(str(row[0]), []).append(str(row[1]))
+                for row in store.connection.execute(
+                    f"SELECT product_key, tag FROM user_tags WHERE product_key IN ({marks})",
+                    chunk,
+                ).fetchall():
+                    manual_by_key.setdefault(str(row[0]), []).append(str(row[1]))
+                for row in store.connection.execute(
+                    f"SELECT product_key, tag FROM tag_review_decisions "
+                    f"WHERE decision='rejected' AND product_key IN ({marks})",
+                    chunk,
+                ).fetchall():
+                    rejected_by_key.setdefault(str(row[0]), set()).add(str(row[1]).casefold())
+
             for product in self._product_rows:
                 searchable = " ".join(
                     self._text(product, key)
@@ -149,21 +191,15 @@ class TagsTabController:
                 ).casefold()
                 if query and query not in searchable:
                     continue
-                key, metadata = self._metadata_for(store, product)
-                rejected = {
-                    str(row[0]).casefold()
-                    for row in store.connection.execute(
-                        "SELECT tag FROM tag_review_decisions WHERE product_key=? AND decision='rejected'",
-                        (key,),
-                    ).fetchall()
-                }
+                key = product_keys[int(product["id"])]
+                rejected = rejected_by_key.get(key, set())
                 tags = self._split_tags(self._text(product, "tags"))
                 seen = {tag.casefold() for tag in tags}
-                for tag in metadata.get("cms_keywords", []):
+                for tag in self._split_tags(cms_by_key.get(key, [])):
                     if tag.casefold() not in rejected and tag.casefold() not in seen:
                         tags.append(tag)
                         seen.add(tag.casefold())
-                for tag in metadata.get("user_tags", []):
+                for tag in self._split_tags(manual_by_key.get(key, [])):
                     if tag.casefold() not in seen:
                         tags.append(tag)
                         seen.add(tag.casefold())
@@ -217,7 +253,7 @@ class TagsTabController:
         store = None
         try:
             store = MetadataStore(self._metadata_path())
-            key, metadata = self._metadata_for(store, product)
+            key = self._product_key(store, product)
             self.current_product_key = key
             rejected = {
                 str(row[0]).casefold()
@@ -226,12 +262,21 @@ class TagsTabController:
                     (key,),
                 ).fetchall()
             }
+            cms_tags = [
+                str(row[0]) for row in store.connection.execute(
+                    "SELECT keyword FROM cms_keywords WHERE product_key=? ORDER BY keyword COLLATE NOCASE",
+                    (key,),
+                ).fetchall()
+            ]
+            manual_tags = [
+                str(row[0]) for row in store.connection.execute(
+                    "SELECT tag FROM user_tags WHERE product_key=? ORDER BY tag COLLATE NOCASE",
+                    (key,),
+                ).fetchall()
+            ]
             selected = self._split_tags(self._text(product, "tags"))
-            selected.extend(
-                tag for tag in metadata.get("cms_keywords", [])
-                if tag.casefold() not in rejected
-            )
-            selected.extend(metadata.get("user_tags", []))
+            selected.extend(tag for tag in cms_tags if tag.casefold() not in rejected)
+            selected.extend(manual_tags)
             self.selected_tags = {tag.casefold() for tag in selected if tag}
             self._vocabulary = store.get_tag_vocabulary()
         except Exception as exc:
@@ -339,10 +384,17 @@ class TagsTabController:
         try:
             store = MetadataStore(self._metadata_path())
             key = self.current_product_key
-            metadata = store.get_product_metadata(key)
             selected = set(self.selected_tags)
-            cms_tags = self._split_tags(metadata.get("cms_keywords", []))
-            existing_manual = self._split_tags(metadata.get("user_tags", []))
+            cms_tags = self._split_tags([
+                row[0] for row in store.connection.execute(
+                    "SELECT keyword FROM cms_keywords WHERE product_key=?", (key,)
+                ).fetchall()
+            ])
+            existing_manual = self._split_tags([
+                row[0] for row in store.connection.execute(
+                    "SELECT tag FROM user_tags WHERE product_key=?", (key,)
+                ).fetchall()
+            ])
             vocabulary = {tag.casefold(): tag for tag in store.get_tag_vocabulary()}
             selected_labels = []
             for tag in self._vocabulary:
