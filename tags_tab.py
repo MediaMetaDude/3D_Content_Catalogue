@@ -11,7 +11,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QObject, Qt, QRunnable, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -23,8 +23,68 @@ from PySide6.QtWidgets import (
 from metadata import MetadataStore
 
 
-_INVALID_TAGS = {"default", "artist", "weblinks"}
+_INVALID_TAGS = {"default", "artist", "weblinks", "web links"}
 _EXTENSION_TAG = re.compile(r"\.[a-z0-9]{1,5}$", re.IGNORECASE)
+
+
+class TagMetadataScanSignals(QObject):
+    finished = Signal(object, str)
+
+
+class TagMetadataScanWorker(QRunnable):
+    """Scan and store DAZ CMS keywords away from the UI thread on explicit request."""
+    def __init__(self, connection_values, schema, metadata_path):
+        super().__init__()
+        self.connection_values = dict(connection_values)
+        self.schema = schema
+        self.metadata_path = str(metadata_path)
+        self.signals = TagMetadataScanSignals()
+
+    def run(self):
+        conn = None
+        store = None
+        try:
+            import psycopg2
+            conn = psycopg2.connect(**self.connection_values)
+            conn.set_session(readonly=True, autocommit=False)
+            with conn.cursor() as cur:
+                cur.execute("SHOW default_transaction_read_only")
+                if str(cur.fetchone()[0]).casefold() not in ("on", "true", "1"):
+                    raise RuntimeError("PostgreSQL did not confirm read-only mode for tag scanning.")
+            from metadata import read_product_metadata
+            records = read_product_metadata(conn, self.schema, include_keywords=True)
+            store = MetadataStore(self.metadata_path)
+            payload = {
+                MetadataStore.daz_product_key(token): {**values, "cms_token": token}
+                for token, values in records.items()
+            }
+            store.replace_many_cms_metadata(payload, include_keywords=True)
+            vocabulary = store.get_tag_vocabulary()
+            tagged_products = int(store.connection.execute(
+                "SELECT COUNT(DISTINCT product_key) FROM cms_keywords"
+            ).fetchone()[0])
+            self.signals.finished.emit({
+                "product_count": len(records),
+                "tagged_products": tagged_products,
+                "vocabulary": vocabulary,
+            }, "")
+        except Exception as exc:
+            self.signals.finished.emit(None, str(exc))
+        finally:
+            if store is not None:
+                try:
+                    store.close()
+                except Exception:
+                    pass
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
 
 class TagsTabController:
@@ -347,12 +407,59 @@ class TagsTabController:
         self.pages.setCurrentWidget(self.ui.productListPage)
 
     def scan_all_products(self):
-        """Refresh the product list and inspect the locally stored tag metadata."""
+        """Explicitly scan CMS keywords in the background, then refresh tag controls."""
+        if self._busy:
+            return
+        if str(self.main.settings.get("catalogue_mode", "cms_and_installers")) == "installer_only":
+            self._finish_local_tag_refresh()
+            return
+        try:
+            schema = self.main.cmsSchemaEdit.text().strip() or "dzcontent"
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema):
+                raise RuntimeError("Schema must contain only letters, numbers and underscores.")
+            worker = TagMetadataScanWorker(
+                self.main.cms_connection_values(), schema, self._metadata_path()
+            )
+            self._active_scan_worker = worker
+            self._busy = True
+            self.ui.scanAllProductsButton.setEnabled(False)
+            self.product_status.setText("Scanning DAZ CMS keywords in the background…")
+            self.tag_status.setText("Scanning DAZ CMS keywords in the background…")
+            worker.signals.finished.connect(self._on_scan_finished)
+            QThreadPool.globalInstance().start(worker)
+        except Exception as exc:
+            self._busy = False
+            self.ui.scanAllProductsButton.setEnabled(True)
+            QMessageBox.warning(self.widget, "Scan All Products", f"Could not start the tag scan: {exc}")
+
+    def _on_scan_finished(self, result, error):
+        self._busy = False
+        self._active_scan_worker = None
+        self.ui.scanAllProductsButton.setEnabled(True)
+        if error:
+            QMessageBox.warning(self.widget, "Scan All Products", f"Could not scan DAZ CMS tags: {error}")
+            self.product_status.setText("Tag scan failed. Existing tag data has been left in place where possible.")
+            self.tag_status.setText(self.product_status.text())
+            return
+        self._vocabulary = result.get("vocabulary", [])
+        self._product_rows = self._products()
+        self._populate_product_table()
+        if self.pages.currentWidget() is self.ui.tagEditorPage:
+            self._render_tag_buttons()
+        catalogue_count = int(self.main.db.rows("SELECT COUNT(*) AS count FROM products")[0]["count"])
+        message = (
+            f"Scan complete. {catalogue_count:,} catalogue products; "
+            f"{result.get('tagged_products', 0):,} products have CMS keywords; "
+            f"{len(self._vocabulary):,} vocabulary tags are available."
+        )
+        self.product_status.setText(message)
+        self.tag_status.setText(message)
+
+    def _finish_local_tag_refresh(self):
         try:
             store = MetadataStore(self._metadata_path())
             try:
                 vocabulary = store.get_tag_vocabulary()
-                product_count = int(self.main.db.rows("SELECT COUNT(*) AS count FROM products")[0]["count"])
                 tagged_products = int(store.connection.execute(
                     "SELECT COUNT(DISTINCT product_key) FROM ("
                     "SELECT product_key FROM cms_keywords UNION SELECT product_key FROM user_tags)"
@@ -364,15 +471,16 @@ class TagsTabController:
             self._populate_product_table()
             if self.pages.currentWidget() is self.ui.tagEditorPage:
                 self._render_tag_buttons()
+            catalogue_count = int(self.main.db.rows("SELECT COUNT(*) AS count FROM products")[0]["count"])
             message = (
-                f"Scan complete. {product_count:,} catalogue products checked; "
-                f"{tagged_products:,} products have saved CMS or manual tag metadata; "
-                f"{len(vocabulary):,} vocabulary tags are available."
+                f"Local tag refresh complete. {catalogue_count:,} catalogue products checked; "
+                f"{tagged_products:,} products have saved CMS or manual tags; "
+                f"{len(self._vocabulary):,} vocabulary tags are available."
             )
             self.product_status.setText(message)
             self.tag_status.setText(message)
         except Exception as exc:
-            QMessageBox.warning(self.widget, "Scan All Products", f"Could not scan local product/tag data: {exc}")
+            QMessageBox.warning(self.widget, "Scan All Products", f"Could not refresh local tag data: {exc}")
 
     def save_tags(self):
         if not self.current_product or not self.current_product_key:
