@@ -1412,6 +1412,8 @@ class MainWindow:
         self._cms_installation_cache_loading = False
         self._cms_installation_cache_worker = None
         self._product_details_dialogs = []
+        # Bulk-loaded tag display cache; never open/scan metadata.sqlite3 per row.
+        self._catalogue_tag_cache = None
         self._cms_category_paths_by_token = {}
         self._cms_main_types = []
         APP_DIR.mkdir(parents=True, exist_ok=True)
@@ -2130,6 +2132,63 @@ class MainWindow:
                 pass
         return raw
 
+    def _load_catalogue_tag_cache(self):
+        """Read all CMS and user tags once for fast main-table rendering."""
+        if self._catalogue_tag_cache is not None:
+            return self._catalogue_tag_cache
+
+        metadata_db_path = (
+            Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+            if self.settings.get("backend", "SQLite") == "SQLite" else APP_DIR
+        ) / "metadata.sqlite3"
+        cache = {}
+        if metadata_db_path.is_file():
+            connection = None
+            try:
+                connection = sqlite3.connect(str(metadata_db_path))
+                rows = connection.execute(
+                    """SELECT product_key, tag FROM (
+                           SELECT product_key, keyword AS tag FROM cms_keywords
+                           UNION
+                           SELECT product_key, tag FROM user_tags
+                       )
+                       ORDER BY product_key, tag COLLATE NOCASE"""
+                ).fetchall()
+                for product_key, tag in rows:
+                    key = str(product_key or "").strip()
+                    value = " ".join(str(tag or "").split()).strip()
+                    if key and value:
+                        cache.setdefault(key, []).append(value)
+            except sqlite3.Error:
+                # The main catalogue remains usable if optional metadata is unavailable.
+                cache = {}
+            finally:
+                if connection is not None:
+                    connection.close()
+        self._catalogue_tag_cache = cache
+        return cache
+
+    def _display_tags_for_product(self, rowdata):
+        """Combine catalogue, CMS and user tags for display without rewriting stored fields."""
+        values = []
+        seen = set()
+
+        def add(value):
+            tag = " ".join(str(value or "").split()).strip()
+            if tag and tag.casefold() not in seen:
+                seen.add(tag.casefold())
+                values.append(tag)
+
+        for tag in self._split_product_tags(rowdata["tags"]):
+            add(tag)
+        cache = self._load_catalogue_tag_cache()
+        token = str(rowdata["store_product_id"] or "").strip()
+        keys = ([f"daz:{token}"] if token else []) + [f"catalogue:{int(rowdata['id'])}"]
+        for key in keys:
+            for tag in cache.get(key, []):
+                add(tag)
+        return ", ".join(values)
+
     def fill_table(self, table, rows):
         # Disable sorting while rows/cells are populated so columns cannot become
         # temporarily misaligned as Qt reorders partially-filled rows.
@@ -2152,11 +2211,14 @@ class MainWindow:
             table.insertRow(r)
             pid = int(rowdata["id"])
             archive_count = archive_counts.get(pid, 0)
+            display_tags = self._display_tags_for_product(rowdata)
             values = [pid, rowdata["name"], rowdata["creator"], self.display_store_name(rowdata["store"]),
-                      rowdata["store_product_id"], rowdata["category"], rowdata["tags"],
+                      rowdata["store_product_id"], rowdata["category"], display_tags,
                       f"{archive_count} file(s)"]
             for c, val in enumerate(values):
                 item = SortableTableWidgetItem("" if val is None else str(val))
+                if c == 6:
+                    item.setToolTip(display_tags)
                 if c == 0:
                     item.setData(Qt.ItemDataRole.UserRole, pid)
                 elif c == 7:
@@ -2169,6 +2231,8 @@ class MainWindow:
         return self.db.rows("SELECT * FROM products ORDER BY name COLLATE NOCASE")
 
     def refresh_all(self):
+        # A refresh may follow CMS import or tag edits; reload the sidecar metadata once.
+        self._catalogue_tag_cache = None
         rows = self.all_products()
         self.fill_table(self.ui.productsTable, rows)
         self.display_results("catalogue", rows)
