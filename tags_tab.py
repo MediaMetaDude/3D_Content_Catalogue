@@ -11,7 +11,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QObject, Qt, QRunnable, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -29,6 +29,17 @@ _EXTENSION_TAG = re.compile(r"\.[a-z0-9]{1,5}$", re.IGNORECASE)
 
 class TagMetadataScanSignals(QObject):
     finished = Signal(object, str)
+
+
+class TagMetadataScanReceiver(QObject):
+    """Deliver worker completion to the UI thread before touching widgets."""
+    def __init__(self, controller, parent=None):
+        super().__init__(parent)
+        self.controller = controller
+
+    @Slot(object, str)
+    def handle_finished(self, result, error):
+        self.controller._on_scan_finished(result, error)
 
 
 class TagMetadataScanWorker(QRunnable):
@@ -421,11 +432,12 @@ class TagsTabController:
                 self.main.cms_connection_values(), schema, self._metadata_path()
             )
             self._active_scan_worker = worker
+            self._scan_receiver = TagMetadataScanReceiver(self, self.widget)
             self._busy = True
             self.ui.scanAllProductsButton.setEnabled(False)
             self.product_status.setText("Scanning DAZ CMS keywords in the background…")
             self.tag_status.setText("Scanning DAZ CMS keywords in the background…")
-            worker.signals.finished.connect(self._on_scan_finished)
+            worker.signals.finished.connect(self._scan_receiver.handle_finished)
             QThreadPool.globalInstance().start(worker)
         except Exception as exc:
             self._busy = False
