@@ -12,6 +12,7 @@ import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QRunnable, QThreadPool, Signal, Slot
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -147,6 +148,7 @@ class TagsTabController:
         self.product_search.textChanged.connect(self._filter_products)
         self.product_table.cellClicked.connect(self._open_clicked_product)
         self.product_table.cellDoubleClicked.connect(self._open_clicked_product)
+        self.ui.copyTagProductRowButton.clicked.connect(self.copy_selected_row)
         self.ui.tagEditorBackButton.clicked.connect(self.show_product_list)
         self.tag_search.textChanged.connect(self._render_tag_buttons)
         self.ui.scanAllProductsButton.clicked.connect(self.scan_all_products)
@@ -297,6 +299,23 @@ class TagsTabController:
                 item.setData(Qt.ItemDataRole.UserRole, int(product["id"]))
                 self.product_table.setItem(row_index, column, item)
         self.product_table.setSortingEnabled(True)
+
+    def copy_selected_row(self):
+        """Copy the selected visible product row as tab-separated text."""
+        row = self.product_table.currentRow()
+        if row < 0:
+            QMessageBox.information(
+                self.widget, "Copy Row", "Select a product row first."
+            )
+            return
+        values = []
+        for column in range(self.product_table.columnCount()):
+            item = self.product_table.item(row, column)
+            values.append(item.text() if item is not None else "")
+        QGuiApplication.clipboard().setText("\\t".join(values))
+        self.product_status.setText(
+            f"Copied row for {values[0] or 'selected product'} to the clipboard."
+        )
 
     def _filter_products(self, *_args):
         if not self._busy:
