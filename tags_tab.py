@@ -524,6 +524,7 @@ class TagsTabController:
                     "SELECT tag FROM user_tags WHERE product_key=?", (key,)
                 ).fetchall()
             ])
+            legacy_tags = self._split_tags(self._text(self.current_product, "tags"))
             vocabulary = {tag.casefold(): tag for tag in store.get_tag_vocabulary()}
             selected_labels = []
             for tag in self._vocabulary:
@@ -543,7 +544,15 @@ class TagsTabController:
                     (key, self._text(self.current_product, "name"), self._text(self.current_product, "creator")),
                 )
                 cms_folded = {tag.casefold() for tag in cms_tags}
-                for tag in cms_tags:
+                existing_manual_folded = {tag.casefold() for tag in existing_manual}
+                # Preserve rejections for deselected DAZ suggestions, including
+                # stale copies in products.tags from earlier catalogue scans.
+                # Explicitly selecting a tag again clears its rejection marker.
+                rejection_candidates = {tag.casefold(): tag for tag in cms_tags}
+                for tag in legacy_tags:
+                    if tag.casefold() not in existing_manual_folded:
+                        rejection_candidates.setdefault(tag.casefold(), tag)
+                for tag in rejection_candidates.values():
                     if tag.casefold() in selected:
                         store.connection.execute(
                             "DELETE FROM tag_review_decisions WHERE product_key=? AND tag=? COLLATE NOCASE",
@@ -563,7 +572,6 @@ class TagsTabController:
                             "DELETE FROM user_tags WHERE product_key=? AND tag=? COLLATE NOCASE",
                             (key, tag),
                         )
-                existing_manual_folded = {tag.casefold() for tag in existing_manual}
                 for tag in selected_labels:
                     if tag.casefold() not in cms_folded and tag.casefold() not in existing_manual_folded:
                         store.connection.execute(
