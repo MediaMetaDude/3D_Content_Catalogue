@@ -434,8 +434,9 @@ class TagsTabController:
                             "DELETE FROM user_tags WHERE product_key=? AND tag=? COLLATE NOCASE",
                             (key, tag),
                         )
+                existing_manual_folded = {tag.casefold() for tag in existing_manual}
                 for tag in selected_labels:
-                    if tag.casefold() not in cms_folded:
+                    if tag.casefold() not in cms_folded and tag.casefold() not in existing_manual_folded:
                         store.connection.execute(
                             "INSERT OR IGNORE INTO user_tags (product_key, tag) VALUES (?, ?)",
                             (key, tag),
