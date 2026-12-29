@@ -250,7 +250,7 @@ class TagsTabController:
                     rejected_by_key.setdefault(str(row[0]), set()).add(str(row[1]).casefold())
 
             for product in self._product_rows:
-                display_store = self.main.display_store_name(self._text(product, "store"))
+                display_store = self.main.display_product_store(product)
                 searchable = " ".join((
                     self._text(product, "name"),
                     self._text(product, "creator"),
@@ -289,7 +289,7 @@ class TagsTabController:
             values = (
                 self._text(product, "name"),
                 self._text(product, "creator"),
-                self.main.display_store_name(self._text(product, "store")),
+                self.main.display_product_store(product),
                 tags,
             )
             for column, value in enumerate(values):
@@ -370,7 +370,7 @@ class TagsTabController:
         details = " · ".join(
             value for value in (
                 self._text(product, "creator"),
-                self._text(product, "store"),
+                self.main.display_product_store(product),
                 self._text(product, "store_product_id"),
             ) if value
         )
