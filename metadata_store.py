@@ -9,6 +9,7 @@ User tags are stored separately so a CMS refresh cannot overwrite them.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 from typing import Iterable, Mapping, Any
@@ -145,8 +146,13 @@ class MetadataStore:
         allowed = {}
         for value in values:
             label = str(value or "").strip()
-            if label and not label.casefold().endswith((".duf", ".dsa")):
-                allowed.setdefault(label.casefold(), label)
+            if not label or label.startswith("#"):
+                continue
+            # Never treat filenames/extensions as tags. DAZ supplies many file
+            # extensions, so recognise extension-shaped suffixes generically.
+            if re.search(r"\.[A-Za-z0-9]{1,5}$", label):
+                continue
+            allowed.setdefault(label.casefold(), label)
         return allowed
 
     def _filter_category_paths(self, values: Iterable[Any]) -> list[str]:
@@ -168,7 +174,10 @@ class MetadataStore:
             key = value.casefold()
             if key not in self._allowed_tags:
                 continue
-            if key.endswith((".duf", ".dsa")) or key in {product_name, creator, "artist"}:
+            # "Default" is a CMS placeholder, not a useful catalogue tag.
+            # External is deliberately retained; category/path filters provide context.
+            if (re.search(r"\.[a-z0-9]{1,5}$", key)
+                    or key in {"default", product_name, creator, "artist"}):
                 continue
             canonical = self._allowed_tags[key]
             kept.setdefault(key, canonical)
@@ -187,8 +196,8 @@ class MetadataStore:
                 tag = str(row["tag"] or "").strip()
                 key = tag.casefold()
                 if (key not in self._allowed_tags
-                        or key.endswith((".duf", ".dsa"))
-                        or key == "artist"
+                        or re.search(r"\.[a-z0-9]{1,5}$", key)
+                        or key in {"default", "artist"}
                         or self.connection.execute(
                             """SELECT 1 FROM product_metadata
                                WHERE lower(trim(product_name)) = ?
