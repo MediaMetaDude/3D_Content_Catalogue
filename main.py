@@ -1524,7 +1524,12 @@ class MainWindow:
 
     def load_settings(self):
         defaults = {"backend": "SQLite", "theme": "Mint (recommended)", "sqlite_path": str(DEFAULT_DB),
-                    "installer_root": "", "catalogue_mode": "cms_and_installers", "installer_type_mappings": {},
+                    "installer_root": "", "catalogue_mode": "cms_and_installers",
+                    "installer_type_mappings": {
+                        "Characters": {"type": "Figures", "subtype": ""},
+                        "Inside Scenes": {"type": "Environments", "subtype": "Interior"},
+                        "Outside Scenes": {"type": "Environments", "subtype": "Exterior"}
+                    },
                     "maria_host": "localhost", "maria_port": 3306, "maria_user": "",
                     "maria_password": "", "maria_database": "3d_content_catalogue"}
         if SETTINGS_FILE.exists():
