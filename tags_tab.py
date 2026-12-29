@@ -488,6 +488,12 @@ class TagsTabController:
         self._populate_product_table()
         if self.pages.currentWidget() is self.ui.tagEditorPage:
             self._render_tag_buttons()
+
+        # The catalogue caches tag metadata separately. Refresh it after a successful
+        # scan so newly discovered CMS keywords appear immediately, without restarting.
+        self.main._catalogue_tag_cache = None
+        self.main.refresh_all()
+
         catalogue_count = int(self.main.db.rows("SELECT COUNT(*) AS count FROM products")[0]["count"])
         message = (
             f"Scan complete. {catalogue_count:,} catalogue products; "
