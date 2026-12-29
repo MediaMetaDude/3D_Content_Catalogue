@@ -30,15 +30,12 @@ def _available_tables(conn, schema: str) -> set[str]:
         return {str(row[0]) for row in cur.fetchall()}
 
 
-def read_product_metadata(
-    conn, schema: str = "dzcontent", *, include_keywords: bool = True
-) -> dict[str, dict[str, Any]]:
+def read_product_metadata(conn, schema: str = "dzcontent") -> dict[str, dict[str, Any]]:
     """Read CMS metadata by product token using SELECT-only queries.
 
     The connection should already be opened in read-only mode by the caller.
-    Category paths and content types are always read. Keyword, content-path,
-    and per-file keyword-context data are read only when include_keywords=True,
-    allowing catalogue import to infer product Type without doing the tag scan.
+    Category paths retain their hierarchy. Multiple categories/types/keywords
+    per product are retained instead of selecting an arbitrary 'primary' one.
     """
     schema = _schema_name(schema)
     required = {
@@ -143,56 +140,55 @@ def read_product_metadata(
                 if default_load is True or str(default_load).strip().casefold() in {"t", "true", "1", "yes"}:
                     item["default_load_types"].add(clean_type)
 
-    if include_keywords:
-        # Keep the original CMS path and filename with each content item so
-        # keyword meaning can be evaluated in context rather than as a flat list.
-        with conn.cursor(name="cms_metadata_content_paths") as cur:
-            cur.itersize = 4000
-            cur.execute(f"""
-                SELECT p."fldToken", c."fldOriginalPath"::text,
-                       c."fldOriginalFilename"::text
-                FROM "{schema}"."tblProduct" p
-                JOIN "{schema}"."tblProductContent" pc ON pc."fldProduct" = p."RecID"
-                JOIN "{schema}"."tblContent" c ON c."RecID" = pc."fldContent"
-                WHERE p."fldToken" IS NOT NULL
-            """)
-            for token, original_path, filename in cur:
-                item = record(token)
-                if item is None:
-                    continue
-                path_value = str(original_path or "").strip()
-                filename_value = str(filename or "").strip()
-                if path_value or filename_value:
-                    item["content_paths"].add((path_value, filename_value))
-    
-        # tblContentKeyword maps a content row to a keyword row:
-        # fldContent -> tblContent.RecID; fldAssociation -> tblKeyword.RecID.
-        # RecID identifies the association itself; fldIsVendor is a boolean flag.
-        with conn.cursor(name="cms_metadata_keywords") as cur:
-            cur.itersize = 4000
-            cur.execute(f"""
-                SELECT p."fldToken", c."fldOriginalPath"::text,
-                       c."fldOriginalFilename"::text, k."fldKeyword"::text,
-                       ck."fldIsVendor"
-                FROM "{schema}"."tblProduct" p
-                JOIN "{schema}"."tblProductContent" pc ON pc."fldProduct" = p."RecID"
-                JOIN "{schema}"."tblContent" c ON c."RecID" = pc."fldContent"
-                JOIN "{schema}"."tblContentKeyword" ck ON ck."fldContent" = c."RecID"
-                JOIN "{schema}"."tblKeyword" k ON k."RecID" = ck."fldAssociation"
-                WHERE p."fldToken" IS NOT NULL AND k."fldKeyword" IS NOT NULL
-            """)
-            for token, original_path, filename, keyword, is_vendor in cur:
-                item = record(token)
-                if item is None or not keyword or not str(keyword).strip():
-                    continue
-                keyword_value = str(keyword).strip()
-                path_value = str(original_path or "").strip()
-                filename_value = str(filename or "").strip()
-                vendor_value = is_vendor is True or str(is_vendor).strip().casefold() in {"t", "true", "1", "yes"}
-                item["keywords"].add(keyword_value)
-                item["keyword_contexts"].add((path_value, filename_value, keyword_value, vendor_value))
-    
-        # Return ordinary JSON-friendly lists in deterministic order.
+    # Keep the original CMS path and filename with each content item so
+    # keyword meaning can be evaluated in context rather than as a flat list.
+    with conn.cursor(name="cms_metadata_content_paths") as cur:
+        cur.itersize = 4000
+        cur.execute(f"""
+            SELECT p."fldToken", c."fldOriginalPath"::text,
+                   c."fldOriginalFilename"::text
+            FROM "{schema}"."tblProduct" p
+            JOIN "{schema}"."tblProductContent" pc ON pc."fldProduct" = p."RecID"
+            JOIN "{schema}"."tblContent" c ON c."RecID" = pc."fldContent"
+            WHERE p."fldToken" IS NOT NULL
+        """)
+        for token, original_path, filename in cur:
+            item = record(token)
+            if item is None:
+                continue
+            path_value = str(original_path or "").strip()
+            filename_value = str(filename or "").strip()
+            if path_value or filename_value:
+                item["content_paths"].add((path_value, filename_value))
+
+    # tblContentKeyword maps a content row to a keyword row:
+    # fldContent -> tblContent.RecID; fldAssociation -> tblKeyword.RecID.
+    # RecID identifies the association itself; fldIsVendor is a boolean flag.
+    with conn.cursor(name="cms_metadata_keywords") as cur:
+        cur.itersize = 4000
+        cur.execute(f"""
+            SELECT p."fldToken", c."fldOriginalPath"::text,
+                   c."fldOriginalFilename"::text, k."fldKeyword"::text,
+                   ck."fldIsVendor"
+            FROM "{schema}"."tblProduct" p
+            JOIN "{schema}"."tblProductContent" pc ON pc."fldProduct" = p."RecID"
+            JOIN "{schema}"."tblContent" c ON c."RecID" = pc."fldContent"
+            JOIN "{schema}"."tblContentKeyword" ck ON ck."fldContent" = c."RecID"
+            JOIN "{schema}"."tblKeyword" k ON k."RecID" = ck."fldAssociation"
+            WHERE p."fldToken" IS NOT NULL AND k."fldKeyword" IS NOT NULL
+        """)
+        for token, original_path, filename, keyword, is_vendor in cur:
+            item = record(token)
+            if item is None or not keyword or not str(keyword).strip():
+                continue
+            keyword_value = str(keyword).strip()
+            path_value = str(original_path or "").strip()
+            filename_value = str(filename or "").strip()
+            vendor_value = is_vendor is True or str(is_vendor).strip().casefold() in {"t", "true", "1", "yes"}
+            item["keywords"].add(keyword_value)
+            item["keyword_contexts"].add((path_value, filename_value, keyword_value, vendor_value))
+
+    # Return ordinary JSON-friendly lists in deterministic order.
     for item in result.values():
         for field in ("product_names", "creators", "category_paths", "content_types", "default_load_types", "keywords"):
             item[field] = sorted(item[field], key=str.casefold)
