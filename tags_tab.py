@@ -262,7 +262,13 @@ class TagsTabController:
                     continue
                 key = product_keys[int(product["id"])]
                 rejected = rejected_by_key.get(key, set())
-                tags = self._split_tags(self._text(product, "tags"))
+                # The legacy products.tags field may still contain a tag that
+                # was saved before its rejection marker existed (or before the
+                # current metadata refresh). A recorded user rejection always wins.
+                tags = [
+                    tag for tag in self._split_tags(self._text(product, "tags"))
+                    if tag.casefold() not in rejected
+                ]
                 seen = {tag.casefold() for tag in tags}
                 for tag in self._split_tags(cms_by_key.get(key, [])):
                     if tag.casefold() not in rejected and tag.casefold() not in seen:
@@ -343,7 +349,12 @@ class TagsTabController:
                     (key,),
                 ).fetchall()
             ]
-            selected = self._split_tags(self._text(product, "tags"))
+            # Do not resurrect rejected CMS suggestions from the legacy
+            # products.tags field; it may contain stale copies from older scans.
+            selected = [
+                tag for tag in self._split_tags(self._text(product, "tags"))
+                if tag.casefold() not in rejected
+            ]
             selected.extend(tag for tag in cms_tags if tag.casefold() not in rejected)
             selected.extend(manual_tags)
             self.selected_tags = {tag.casefold() for tag in selected if tag}
