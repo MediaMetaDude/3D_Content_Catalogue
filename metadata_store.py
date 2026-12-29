@@ -247,6 +247,16 @@ class MetadataStore:
         """Seed the user's tag allowlist and purge legacy CMS values outside both lists."""
         self.add_vocabulary_tags(self._allowed_tags.values(), source="User supplied list")
 
+        # Opening MetadataStore is a common UI operation (product details,
+        # tag edits, search). Once the vocabulary is already canonical, do not
+        # scan and rewrite every imported category and keyword on every open.
+        vocabulary_rows = self.connection.execute(
+            "SELECT tag FROM tag_vocabulary"
+        ).fetchall()
+        vocabulary_keys = {str(row["tag"] or "").strip().casefold() for row in vocabulary_rows}
+        if vocabulary_keys == set(self._allowed_tags):
+            return
+
         with self.connection:
             # Remove legacy vocabulary entries not present in the user's list.
             vocabulary_rows = self.connection.execute(
