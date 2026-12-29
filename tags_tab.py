@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from metadata import MetadataStore
 
 
-_INVALID_TAGS = {"default", "artist"}
+_INVALID_TAGS = {"default", "artist", "weblinks"}
 _EXTENSION_TAG = re.compile(r"\.[a-z0-9]{1,5}$", re.IGNORECASE)
 
 
@@ -65,10 +65,13 @@ class TagsTabController:
         self.product_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.product_table.verticalHeader().setVisible(False)
         header = self.product_table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        # Match the main catalogue: all columns can be resized by dragging their
+        # header separators, with useful initial widths and no forced stretch.
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(70)
+        for column, width in {0: 340, 1: 145, 2: 130, 3: 320}.items():
+            self.product_table.setColumnWidth(column, width)
 
         self.product_search.textChanged.connect(self._filter_products)
         self.product_table.cellClicked.connect(self._open_clicked_product)
@@ -176,10 +179,14 @@ class TagsTabController:
                     rejected_by_key.setdefault(str(row[0]), set()).add(str(row[1]).casefold())
 
             for product in self._product_rows:
-                searchable = " ".join(
-                    self._text(product, key)
-                    for key in ("name", "creator", "store", "store_product_id", "category")
-                ).casefold()
+                display_store = self.main.display_store_name(self._text(product, "store"))
+                searchable = " ".join((
+                    self._text(product, "name"),
+                    self._text(product, "creator"),
+                    display_store,
+                    self._text(product, "store_product_id"),
+                    self._text(product, "category"),
+                )).casefold()
                 if query and query not in searchable:
                     continue
                 key = product_keys[int(product["id"])]
@@ -205,7 +212,7 @@ class TagsTabController:
             values = (
                 self._text(product, "name"),
                 self._text(product, "creator"),
-                self._text(product, "store"),
+                self.main.display_store_name(self._text(product, "store")),
                 tags,
             )
             for column, value in enumerate(values):
