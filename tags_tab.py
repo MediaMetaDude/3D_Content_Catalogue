@@ -114,12 +114,9 @@ class TagsTabController:
 
     def _product_key(self, store, product) -> str:
         token = self._text(product, "store_product_id")
-        key = store.daz_product_key(token) if token else ""
-        if key and store.connection.execute(
-            "SELECT 1 FROM product_metadata WHERE product_key = ?", (key,)
-        ).fetchone():
-            return key
-        return f"catalogue:{int(product['id'])}"
+        # Keep manual tags on the stable DAZ token key even before CMS metadata has
+        # been imported. A later CMS scan can then enrich the same record.
+        return store.daz_product_key(token) if token else f"catalogue:{int(product['id'])}"
 
     def _metadata_for(self, store, product):
         key = self._product_key(store, product)
@@ -145,18 +142,12 @@ class TagsTabController:
             # Bulk-load only tag rows for products in this catalogue. Calling the
             # full metadata reader once per product also reads all content paths and
             # keyword contexts, which is unnecessary and can be very slow.
-            existing_keys = {
-                str(row[0]) for row in store.connection.execute(
-                    "SELECT product_key FROM product_metadata"
-                ).fetchall()
-            }
             product_keys = {}
             for product in self._product_rows:
                 token = self._text(product, "store_product_id")
                 daz_key = f"daz:{token}" if token else ""
                 product_keys[int(product["id"])] = (
-                    daz_key if daz_key and daz_key in existing_keys
-                    else f"catalogue:{int(product['id'])}"
+                    daz_key if daz_key else f"catalogue:{int(product['id'])}"
                 )
             keys = list(dict.fromkeys(product_keys.values()))
             cms_by_key = {}
