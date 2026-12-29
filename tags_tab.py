@@ -76,7 +76,7 @@ class TagsTabController:
     def _metadata_path(self) -> Path:
         settings = self.main.settings
         if settings.get("backend", "SQLite") == "SQLite":
-            root = Path(settings.get("sqlite_path") or self.main.DEFAULT_DB).expanduser().parent
+            root = Path(settings.get("sqlite_path") or (Path.home() / "3D_Content_Catalogue" / "catalogue.sqlite3")).expanduser().parent
         else:
             root = Path(self.main.APP_DIR)
         return root / "metadata.sqlite3"
@@ -95,8 +95,9 @@ class TagsTabController:
     @staticmethod
     def _split_tags(value) -> list[str]:
         values = {}
-        for tag in re.split(r"[,;]", str(value or "")):
-            tag = " ".join(tag.split()).strip()
+        source = value if isinstance(value, (list, tuple, set)) else re.split(r"[,;]", str(value or ""))
+        for tag in source:
+            tag = " ".join(str(tag or "").split()).strip()
             if not tag:
                 continue
             key = tag.casefold()
@@ -192,10 +193,16 @@ class TagsTabController:
                 return
 
     def _open_clicked_product(self, row, _column=0):
-        if row < 0 or row >= len(self._visible_products):
+        item = self.product_table.item(row, 0) if row >= 0 else None
+        if item is None:
             return
-        product = self._visible_products[row]
-        self.open_product(product)
+        product_id = item.data(Qt.ItemDataRole.UserRole)
+        product = next(
+            (item for item in self._product_rows if str(item.get("id")) == str(product_id)),
+            None,
+        )
+        if product is not None:
+            self.open_product(product)
 
     def open_product(self, product):
         self.current_product = dict(product)
@@ -306,6 +313,8 @@ class TagsTabController:
             self._vocabulary = vocabulary
             self._product_rows = self._products()
             self._populate_product_table()
+            if self.pages.currentWidget() is self.ui.tagEditorPage:
+                self._render_tag_buttons()
             message = (
                 f"Scan complete. {product_count:,} catalogue products checked; "
                 f"{tagged_products:,} products have saved CMS or manual tag metadata; "
