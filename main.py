@@ -691,6 +691,7 @@ class Database:
         migrations = [
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
+            ("category_subtype", "TEXT"),
             ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
         ]
         # Inspect the schema once, then add only genuinely missing columns.
@@ -1523,7 +1524,7 @@ class MainWindow:
 
     def load_settings(self):
         defaults = {"backend": "SQLite", "theme": "Mint (recommended)", "sqlite_path": str(DEFAULT_DB),
-                    "installer_root": "", "catalogue_mode": "cms_and_installers",
+                    "installer_root": "", "catalogue_mode": "cms_and_installers", "installer_type_mappings": {},
                     "maria_host": "localhost", "maria_port": 3306, "maria_user": "",
                     "maria_password": "", "maria_database": "3d_content_catalogue"}
         if SETTINGS_FILE.exists():
@@ -3622,12 +3623,19 @@ class MainWindow:
                     existing = self.db.rows("SELECT id FROM products WHERE lower(name)=lower(?) AND store_product_id=? LIMIT 1", (name, str(token)))
                 if existing:
                     skipped += 1
-                    # Re-running the CMS import enriches missing metadata, but does not
-                    # overwrite categories, store names, or prefixes already entered by hand.
-                    current = self.db.rows("SELECT category,store,store_prefix,tags FROM products WHERE id=?", (existing[0]["id"],))
+                    # Installer-folder Type is authoritative whenever a matched archive exists.
+                    installer_type = self._installer_type_for_product(existing[0]["id"])
+                    if installer_type:
+                        category, subtype = installer_type
+                        self.db.execute(
+                            "UPDATE products SET category=?, category_subtype=? WHERE id=?",
+                            (category, subtype, existing[0]["id"])
+                        )
+                    # CMS may enrich metadata but must not overwrite installer-folder Types.
+                    current = self.db.rows("SELECT category,category_subtype,store,store_prefix,tags FROM products WHERE id=?", (existing[0]["id"],))
                     if current:
                         updates = {}
-                        if category and (
+                        if category and not installer_type and (
                             (
                                 str(token or "").strip() in cms_main_type_by_token
                                 or " ".join(name.split()).casefold() in cms_main_type_by_name
@@ -3649,10 +3657,10 @@ class MainWindow:
                 else:
                     # Import only into the catalogue DB. No SQL writes are sent to the DAZ CMS.
                     self.db.execute("""INSERT INTO products
-                        (name, creator, store, store_product_id, store_prefix, category, tags,
+                        (name, creator, store, store_product_id, store_prefix, category, category_subtype, tags,
                          thumbnail_path, description, cms_guid, cms_store_id, cms_thumbnail_path, thumbnail_status)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (name, str(artists or ""), store_name, str(token or ""), store_prefix, category, "",
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (name, str(artists or ""), store_name, str(token or ""), store_prefix, category, "", "",
                          resolved_thumb, str(description or ""), str(guid or ""), str(store_id or ""),
                          str(thumb_path or ""), status))
                     imported += 1
@@ -3885,6 +3893,10 @@ class MainWindow:
         self.installerSummary = widget(QLabel, "installerSummary")
         self.installerReport = widget(QTableWidget, "installerReport")
         browse = widget(QPushButton, "browseInstallerRootButton")
+        mapping_button = QPushButton("Manage Type Mappings…", self.installerTab)
+        mapping_button.setToolTip("Map installer-folder names to catalogue Types and optional subtypes.")
+        self.installerTab.findChild(QHBoxLayout, "installerActionsLayout").addWidget(mapping_button)
+        mapping_button.clicked.connect(self.manage_installer_type_mappings)
         copy_selected_button = widget(QPushButton, "copySelectedInstallerRowsButton")
         copy_all_button = widget(QPushButton, "copyAllInstallerRowsButton")
 
@@ -3958,6 +3970,136 @@ class MainWindow:
         path = QFileDialog.getExistingDirectory(self.ui, "Choose installer folder", self.installerRootEdit.text().strip())
         if path:
             self.installerRootEdit.setText(path)
+
+    def manage_installer_type_mappings(self):
+        """Edit persistent mappings from installer folder names to catalogue Types."""
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QDialogButtonBox, QHeaderView
+
+        dialog = QDialog(self.ui)
+        dialog.setWindowTitle("Installer Folder Type Mappings")
+        dialog.resize(760, 420)
+        layout = QVBoxLayout(dialog)
+        help_label = QLabel(
+            "The first folder below the configured installer root determines the Type. "
+            "Unmapped folders use their own folder name. Add a mapping to rename a Type "
+            "or assign a subtype; DAZ CMS categories never override installer-folder Types."
+        )
+        help_label.setWordWrap(True)
+        layout.addWidget(help_label)
+        table = QTableWidget(dialog)
+        table.setColumnCount(3)
+        table.setHorizontalHeaderLabels(["Installer folder name", "Catalogue Type", "Subtype (optional)"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setRowCount(0)
+        mappings = self.settings.get("installer_type_mappings", {})
+        if not isinstance(mappings, dict):
+            mappings = {}
+        for folder, mapping in sorted(mappings.items(), key=lambda item: str(item[0]).casefold()):
+            if not isinstance(mapping, dict):
+                mapping = {"type": str(mapping or ""), "subtype": ""}
+            row = table.rowCount()
+            table.insertRow(row)
+            for col, value in enumerate((folder, mapping.get("type", ""), mapping.get("subtype", ""))):
+                table.setItem(row, col, QTableWidgetItem(str(value or "")))
+        layout.addWidget(table)
+        actions = QHBoxLayout()
+        add_button = QPushButton("Add Mapping", dialog)
+        remove_button = QPushButton("Remove Selected", dialog)
+        actions.addWidget(add_button)
+        actions.addWidget(remove_button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+        add_button.clicked.connect(lambda: table.insertRow(table.rowCount()))
+        remove_button.clicked.connect(lambda: [table.removeRow(index) for index in sorted(
+            {item.row() for item in table.selectedItems()}, reverse=True
+        )])
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        updated = {}
+        for row in range(table.rowCount()):
+            folder = table.item(row, 0).text().strip() if table.item(row, 0) else ""
+            mapped_type = table.item(row, 1).text().strip() if table.item(row, 1) else ""
+            subtype = table.item(row, 2).text().strip() if table.item(row, 2) else ""
+            if folder and mapped_type:
+                updated[folder] = {"type": mapped_type, "subtype": subtype}
+        self.settings["installer_type_mappings"] = updated
+        try:
+            SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Could not save Type mappings", str(exc))
+            return
+        changed = self.reapply_installer_types()
+        self.refresh_all()
+        QMessageBox.information(
+            self.ui, "Type mappings saved",
+            f"Saved {len(updated):,} folder mapping(s). Updated Types for {changed:,} product(s). "
+            "Products without a matched installer archive are unchanged."
+        )
+
+    def _installer_type_for_product(self, product_id):
+        """Resolve Type from saved installer paths; CMS metadata is deliberately ignored."""
+        root_text = str(self.settings.get("installer_root", "") or "").strip()
+        if not root_text:
+            return None
+        root = Path(root_text).expanduser()
+        if not root.is_dir():
+            return None
+        rows = self.db.rows("SELECT path FROM archives WHERE product_id=? ORDER BY path", (product_id,))
+        mapping_values = self.settings.get("installer_type_mappings", {})
+        mappings = {
+            str(folder).strip().casefold(): value
+            for folder, value in mapping_values.items()
+            if str(folder).strip()
+        } if isinstance(mapping_values, dict) else {}
+        for row in rows:
+            try:
+                archive = Path(str(row["path"] or "")).expanduser()
+                relative = archive.resolve().relative_to(root.resolve())
+                folder = relative.parts[0] if len(relative.parts) > 1 else root.name
+            except (OSError, ValueError):
+                continue
+            mapping = mappings.get(folder.casefold())
+            if isinstance(mapping, dict):
+                mapped_type = str(mapping.get("type") or "").strip()
+                subtype = str(mapping.get("subtype") or "").strip()
+                if mapped_type:
+                    return mapped_type, subtype
+            elif mapping:
+                return str(mapping).strip(), ""
+            return folder, ""
+        return None
+
+    def reapply_installer_types(self):
+        """Reapply folder-derived Types to every product with a saved installer match."""
+        product_ids = self.db.rows("SELECT DISTINCT product_id FROM archives")
+        updated = 0
+        for item in product_ids:
+            resolved = self._installer_type_for_product(item["product_id"])
+            if not resolved:
+                continue
+            mapped_type, subtype = resolved
+            current = self.db.rows(
+                "SELECT category, category_subtype FROM products WHERE id=? LIMIT 1",
+                (item["product_id"],)
+            )
+            if not current:
+                continue
+            if (str(current[0]["category"] or "") != mapped_type
+                    or str(current[0]["category_subtype"] or "") != subtype):
+                self.db.execute(
+                    "UPDATE products SET category=?, category_subtype=? WHERE id=?",
+                    (mapped_type, subtype, item["product_id"])
+                )
+                updated += 1
+        return updated
 
     def save_installer_root(self):
         root = self.installerRootEdit.text().strip()
@@ -4151,6 +4293,14 @@ class MainWindow:
             existing = self.db.rows("SELECT id FROM archives WHERE product_id=? AND path=? LIMIT 1", (product["id"], str(archive)))
             if not existing:
                 self.db.execute("INSERT INTO archives(product_id,path) VALUES (?,?)", (product["id"], str(archive)))
+            # Installer-folder classification has priority over CMS, including combined mode.
+            resolved_type = self._installer_type_for_product(product["id"])
+            if resolved_type:
+                mapped_type, subtype = resolved_type
+                self.db.execute(
+                    "UPDATE products SET category=?, category_subtype=? WHERE id=?",
+                    (mapped_type, subtype, product["id"])
+                )
             if image_path and (
                 str(product["detail_image_path"] or "").strip() != image_path
                 or str(product["thumbnail_path"] or "").strip() != image_path
@@ -4185,7 +4335,10 @@ class MainWindow:
             summary_parts.append("Existing archive artwork paths refreshed.")
         summary_parts.append("Matching archive paths were saved to product records.")
         self.installerSummary.setText(" ".join(summary_parts))
+        type_updates = self.reapply_installer_types()
         self.refresh_all()
+        if type_updates:
+            self.installerSummary.setText(self.installerSummary.text() + f" Folder-derived Types updated: {type_updates:,}.")
         QMessageBox.information(self.ui, operation, self.installerSummary.text())
 
     def setup_product_details_panel(self):
