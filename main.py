@@ -2164,7 +2164,9 @@ class MainWindow:
                 for product_key, tag in rows:
                     key = str(product_key or "").strip()
                     value = " ".join(str(tag or "").split()).strip()
-                    if key and value:
+                    # Keep technical CMS labels out of the main catalogue's Tags column.
+                    # The same exclusions are applied to tags stored directly on products.
+                    if key and value and value.casefold() not in {"default", "artist", "weblinks"} and not re.search(r"\.(duf|dsa|dbe|ds|pz2)$", value.casefold()):
                         cache.setdefault(key, []).append(value)
             except sqlite3.Error:
                 # The main catalogue remains usable if optional metadata is unavailable.
@@ -2360,8 +2362,15 @@ class MainWindow:
 
     @staticmethod
     def _split_product_tags(value):
-        """Split the catalogue's simple comma/semicolon-separated tag field."""
-        return [part.strip() for part in re.split(r"[,;]", str(value or "")) if part.strip()]
+        """Split catalogue tags and omit technical/noise labels from display."""
+        invalid = {"default", "artist", "weblinks"}
+        return [
+            part.strip()
+            for part in re.split(r"[,;]", str(value or ""))
+            if part.strip()
+            and part.strip().casefold() not in invalid
+            and not re.search(r"\.(duf|dsa|dbe|ds|pz2)$", part.strip().casefold())
+        ]
 
     @staticmethod
     def _browse_normalise_label(value):
