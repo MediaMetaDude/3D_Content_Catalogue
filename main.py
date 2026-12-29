@@ -2165,7 +2165,6 @@ class MainWindow:
                 user_tag_rows = connection.execute(
                     "SELECT product_key, tag FROM user_tags ORDER BY product_key, tag COLLATE NOCASE"
                 ).fetchall()
-                user_tags = {}
                 for product_key, tag in user_tag_rows:
                     user_tags.setdefault(str(product_key), set()).add(str(tag).casefold())
                 rows = connection.execute(
