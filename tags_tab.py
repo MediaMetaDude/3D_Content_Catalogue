@@ -1,0 +1,395 @@
+"""Product-first tag editor for the DAZ Content Catalogue.
+
+The Designer layout lives in ui/TagsTab.ui; this module owns its behaviour.
+CMS keywords remain source metadata. Product-specific decisions and manually
+selected tags are saved in metadata.sqlite3, with the legacy products.tags
+field kept in sync for compatibility with the existing Edit Product form.
+"""
+from __future__ import annotations
+
+import re
+import sqlite3
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHeaderView,
+    QMessageBox,
+    QPushButton,
+    QTableWidgetItem,
+)
+
+from metadata import MetadataStore
+
+
+_INVALID_TAGS = {"default", "artist"}
+_EXTENSION_TAG = re.compile(r"\.[a-z0-9]{1,5}$", re.IGNORECASE)
+
+
+class TagsTabController:
+    """Controller for the separately-designed Tags tab."""
+
+    def __init__(self, main_window, load_ui):
+        self.main = main_window
+        self.widget = load_ui("TagsTab.ui")
+        self.ui = self.widget
+        self.current_product = None
+        self.current_product_key = ""
+        self.selected_tags: set[str] = set()
+        self._vocabulary: list[str] = []
+        self._product_rows: list[dict] = []
+        self._tag_buttons: dict[str, QPushButton] = {}
+        self._busy = False
+
+        self.pages = self.ui.tagsPages
+        self.product_table = self.ui.tagsProductTable
+        self.product_search = self.ui.productSearchEdit
+        self.product_status = self.ui.productListStatus
+        self.product_name = self.ui.tagEditorProductName
+        self.product_details = self.ui.tagEditorProductDetails
+        self.tag_search = self.ui.tagSearchEdit
+        self.tag_grid = self.ui.tagButtonsGrid
+        self.tag_status = self.ui.tagEditorStatus
+
+        self.product_table.setColumnCount(4)
+        self.product_table.setHorizontalHeaderLabels(["Product", "Creator", "Store", "Tags"])
+        self.product_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.product_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.product_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.product_table.verticalHeader().setVisible(False)
+        header = self.product_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+
+        self.product_search.textChanged.connect(self._filter_products)
+        self.product_table.cellClicked.connect(self._open_clicked_product)
+        self.product_table.cellDoubleClicked.connect(self._open_clicked_product)
+        self.ui.tagEditorBackButton.clicked.connect(self.show_product_list)
+        self.tag_search.textChanged.connect(self._render_tag_buttons)
+        self.ui.scanAllProductsButton.clicked.connect(self.scan_all_products)
+        self.ui.saveTagsButton.clicked.connect(self.save_tags)
+        self.refresh_products()
+
+    def _metadata_path(self) -> Path:
+        settings = self.main.settings
+        if settings.get("backend", "SQLite") == "SQLite":
+            root = Path(settings.get("sqlite_path") or self.main.DEFAULT_DB).expanduser().parent
+        else:
+            root = Path(self.main.APP_DIR)
+        return root / "metadata.sqlite3"
+
+    def _products(self) -> list[dict]:
+        rows = self.main.all_products()
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def _text(row, key) -> str:
+        try:
+            return str(row[key] or "").strip()
+        except (KeyError, TypeError, IndexError):
+            return ""
+
+    @staticmethod
+    def _split_tags(value) -> list[str]:
+        values = {}
+        for tag in re.split(r"[,;]", str(value or "")):
+            tag = " ".join(tag.split()).strip()
+            if not tag:
+                continue
+            key = tag.casefold()
+            if key in _INVALID_TAGS or _EXTENSION_TAG.search(key):
+                continue
+            values.setdefault(key, tag)
+        return list(values.values())
+
+    def _product_key(self, store, product) -> str:
+        token = self._text(product, "store_product_id")
+        key = store.daz_product_key(token) if token else ""
+        if key and store.connection.execute(
+            "SELECT 1 FROM product_metadata WHERE product_key = ?", (key,)
+        ).fetchone():
+            return key
+        return f"catalogue:{int(product['id'])}"
+
+    def _metadata_for(self, store, product):
+        key = self._product_key(store, product)
+        return key, store.get_product_metadata(key)
+
+    def refresh_products(self, *_args):
+        """Reload catalogue rows while retaining the current editor if possible."""
+        current_id = self._text(self.current_product or {}, "id")
+        try:
+            self._product_rows = self._products()
+            self.product_status.setText(f"{len(self._product_rows):,} products in the local catalogue.")
+            self._populate_product_table()
+            if current_id:
+                self._select_product_row(current_id)
+        except Exception as exc:
+            self.product_status.setText(f"Could not load products: {exc}")
+
+    def _populate_product_table(self):
+        query = self.product_search.text().strip().casefold()
+        visible = []
+        store = MetadataStore(self._metadata_path())
+        try:
+            for product in self._product_rows:
+                searchable = " ".join(
+                    self._text(product, key)
+                    for key in ("name", "creator", "store", "store_product_id", "category")
+                ).casefold()
+                if query and query not in searchable:
+                    continue
+                key, metadata = self._metadata_for(store, product)
+                rejected = {
+                    str(row[0]).casefold()
+                    for row in store.connection.execute(
+                        "SELECT tag FROM tag_review_decisions WHERE product_key=? AND decision='rejected'",
+                        (key,),
+                    ).fetchall()
+                }
+                tags = self._split_tags(self._text(product, "tags"))
+                seen = {tag.casefold() for tag in tags}
+                for tag in metadata.get("cms_keywords", []):
+                    if tag.casefold() not in rejected and tag.casefold() not in seen:
+                        tags.append(tag)
+                        seen.add(tag.casefold())
+                for tag in metadata.get("user_tags", []):
+                    if tag.casefold() not in seen:
+                        tags.append(tag)
+                        seen.add(tag.casefold())
+                visible.append((product, ", ".join(tags)))
+        finally:
+            store.close()
+
+        self._visible_products = [item[0] for item in visible]
+        self.product_table.setSortingEnabled(False)
+        self.product_table.setRowCount(len(visible))
+        for row_index, (product, tags) in enumerate(visible):
+            values = (
+                self._text(product, "name"),
+                self._text(product, "creator"),
+                self._text(product, "store"),
+                tags,
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setData(Qt.ItemDataRole.UserRole, int(product["id"]))
+                self.product_table.setItem(row_index, column, item)
+        self.product_table.setSortingEnabled(True)
+
+    def _filter_products(self, *_args):
+        if not self._busy:
+            self._populate_product_table()
+
+    def _select_product_row(self, product_id):
+        for row in range(self.product_table.rowCount()):
+            item = self.product_table.item(row, 0)
+            if item and str(item.data(Qt.ItemDataRole.UserRole)) == str(product_id):
+                self.product_table.selectRow(row)
+                return
+
+    def _open_clicked_product(self, row, _column=0):
+        if row < 0 or row >= len(self._visible_products):
+            return
+        product = self._visible_products[row]
+        self.open_product(product)
+
+    def open_product(self, product):
+        self.current_product = dict(product)
+        self.current_product_key = ""
+        self.selected_tags = set()
+        store = None
+        try:
+            store = MetadataStore(self._metadata_path())
+            key, metadata = self._metadata_for(store, product)
+            self.current_product_key = key
+            rejected = {
+                str(row[0]).casefold()
+                for row in store.connection.execute(
+                    "SELECT tag FROM tag_review_decisions WHERE product_key=? AND decision='rejected'",
+                    (key,),
+                ).fetchall()
+            }
+            selected = self._split_tags(self._text(product, "tags"))
+            selected.extend(
+                tag for tag in metadata.get("cms_keywords", [])
+                if tag.casefold() not in rejected
+            )
+            selected.extend(metadata.get("user_tags", []))
+            self.selected_tags = {tag.casefold() for tag in selected if tag}
+            self._vocabulary = store.get_tag_vocabulary()
+        except Exception as exc:
+            QMessageBox.warning(self.widget, "Tags", f"Could not load this product's tags: {exc}")
+            return
+        finally:
+            if store is not None:
+                store.close()
+
+        self.product_name.setText(self._text(product, "name") or "(Unnamed product)")
+        details = " · ".join(
+            value for value in (
+                self._text(product, "creator"),
+                self._text(product, "store"),
+                self._text(product, "store_product_id"),
+            ) if value
+        )
+        self.product_details.setText(details or "No additional product details.")
+        self.tag_search.clear()
+        self._render_tag_buttons()
+        self.tag_status.setText(
+            f"{len(self.selected_tags)} tags selected. Changes are not saved until you click Save Tags."
+        )
+        self.pages.setCurrentWidget(self.ui.tagEditorPage)
+
+    def _render_tag_buttons(self, *_args):
+        while self.tag_grid.count():
+            item = self.tag_grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._tag_buttons.clear()
+        query = self.tag_search.text().strip().casefold()
+        tags = [
+            tag for tag in self._vocabulary
+            if (not query or query in tag.casefold())
+            and tag.casefold() not in _INVALID_TAGS
+            and not _EXTENSION_TAG.search(tag.casefold())
+        ]
+        columns = 4
+        for index, tag in enumerate(tags):
+            button = QPushButton(tag)
+            button.setCheckable(True)
+            button.setChecked(tag.casefold() in self.selected_tags)
+            button.setToolTip("Selected" if button.isChecked() else "Not selected")
+            button.toggled.connect(lambda checked, value=tag: self._tag_toggled(value, checked))
+            button.setMinimumHeight(30)
+            button.setStyleSheet(
+                "QPushButton { text-align: left; padding: 5px 8px; }"
+                "QPushButton:checked { font-weight: 600; border: 2px solid palette(highlight); }"
+            )
+            self.tag_grid.addWidget(button, index // columns, index % columns)
+            self._tag_buttons[tag.casefold()] = button
+        if not tags:
+            self.tag_status.setText("No vocabulary tags match this search.")
+
+    def _tag_toggled(self, tag, checked):
+        if checked:
+            self.selected_tags.add(tag.casefold())
+        else:
+            self.selected_tags.discard(tag.casefold())
+        button = self._tag_buttons.get(tag.casefold())
+        if button is not None:
+            button.setToolTip("Selected" if checked else "Not selected")
+        self.tag_status.setText(
+            f"{len(self.selected_tags)} tags selected. Changes are not saved until you click Save Tags."
+        )
+
+    def show_product_list(self):
+        self.pages.setCurrentWidget(self.ui.productListPage)
+
+    def scan_all_products(self):
+        """Refresh the product list and inspect the locally stored tag metadata."""
+        try:
+            store = MetadataStore(self._metadata_path())
+            try:
+                vocabulary = store.get_tag_vocabulary()
+                product_count = int(self.main.db.rows("SELECT COUNT(*) AS count FROM products")[0]["count"])
+                tagged_products = int(store.connection.execute(
+                    "SELECT COUNT(DISTINCT product_key) FROM ("
+                    "SELECT product_key FROM cms_keywords UNION SELECT product_key FROM user_tags)"
+                ).fetchone()[0])
+            finally:
+                store.close()
+            self._vocabulary = vocabulary
+            self._product_rows = self._products()
+            self._populate_product_table()
+            message = (
+                f"Scan complete. {product_count:,} catalogue products checked; "
+                f"{tagged_products:,} products have saved CMS or manual tag metadata; "
+                f"{len(vocabulary):,} vocabulary tags are available."
+            )
+            self.product_status.setText(message)
+            self.tag_status.setText(message)
+        except Exception as exc:
+            QMessageBox.warning(self.widget, "Scan All Products", f"Could not scan local product/tag data: {exc}")
+
+    def save_tags(self):
+        if not self.current_product or not self.current_product_key:
+            QMessageBox.information(self.widget, "Save Tags", "Select a product first, then choose its tags.")
+            return
+        store = None
+        try:
+            store = MetadataStore(self._metadata_path())
+            key = self.current_product_key
+            metadata = store.get_product_metadata(key)
+            selected = set(self.selected_tags)
+            cms_tags = self._split_tags(metadata.get("cms_keywords", []))
+            existing_manual = self._split_tags(metadata.get("user_tags", []))
+            vocabulary = {tag.casefold(): tag for tag in store.get_tag_vocabulary()}
+            selected_labels = []
+            for tag in self._vocabulary:
+                if tag.casefold() in selected:
+                    selected_labels.append(vocabulary.get(tag.casefold(), tag))
+            # Preserve a selected existing tag if a legacy/manual entry is no longer
+            # present in the vocabulary, while still filtering invalid technical tokens.
+            known = {tag.casefold() for tag in selected_labels}
+            for tag in self._split_tags(self._text(self.current_product, "tags") + "," + ",".join(existing_manual)):
+                if tag.casefold() in selected and tag.casefold() not in known:
+                    selected_labels.append(tag)
+                    known.add(tag.casefold())
+
+            with store.connection:
+                store.connection.execute(
+                    "INSERT OR IGNORE INTO product_metadata (product_key, product_name, creator) VALUES (?, ?, ?)",
+                    (key, self._text(self.current_product, "name"), self._text(self.current_product, "creator")),
+                )
+                cms_folded = {tag.casefold() for tag in cms_tags}
+                for tag in cms_tags:
+                    if tag.casefold() in selected:
+                        store.connection.execute(
+                            "DELETE FROM tag_review_decisions WHERE product_key=? AND tag=? COLLATE NOCASE",
+                            (key, tag),
+                        )
+                    else:
+                        store.connection.execute(
+                            """INSERT INTO tag_review_decisions (product_key, tag, decision)
+                               VALUES (?, ?, 'rejected')
+                               ON CONFLICT(product_key, tag) DO UPDATE SET
+                                 decision='rejected', updated_at=CURRENT_TIMESTAMP""",
+                            (key, tag),
+                        )
+                for tag in existing_manual:
+                    if tag.casefold() not in selected:
+                        store.connection.execute(
+                            "DELETE FROM user_tags WHERE product_key=? AND tag=? COLLATE NOCASE",
+                            (key, tag),
+                        )
+                for tag in selected_labels:
+                    if tag.casefold() not in cms_folded:
+                        store.connection.execute(
+                            "INSERT OR IGNORE INTO user_tags (product_key, tag) VALUES (?, ?)",
+                            (key, tag),
+                        )
+            # Keep the existing Edit Product form and text search consistent with this editor.
+            tags_text = ", ".join(selected_labels)
+            self.main.db.execute(
+                "UPDATE products SET tags=? WHERE id=?",
+                (tags_text, int(self.current_product["id"])),
+            )
+            connection = getattr(self.main.db, "conn", None)
+            if connection is not None and hasattr(connection, "commit"):
+                connection.commit()
+            self.current_product["tags"] = tags_text
+            self.main._catalogue_tag_cache = None
+            self.main.refresh_all()
+            self.tag_status.setText(f"Saved {len(selected_labels)} tags for {self._text(self.current_product, 'name')}.")
+            self.product_status.setText(self.tag_status.text())
+            QMessageBox.information(self.widget, "Tags Saved", self.tag_status.text())
+        except Exception as exc:
+            QMessageBox.warning(self.widget, "Save Tags", f"Could not save tags: {exc}")
+        finally:
+            if store is not None:
+                store.close()
