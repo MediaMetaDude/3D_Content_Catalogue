@@ -1,0 +1,722 @@
+# DAZ catalogue tag vocabulary: one approved tag per line.
+# Lines beginning with # are explanatory comments, not tags.
+# Context-sensitive tag: External is valid, but must be interpreted with the product's
+# category and content path. Environments > Buildings > External must not return figures
+# merely because their Anatomy content also carries the External keyword.
+3delight
+Abberation
+Accessories
+Accessory
+Action
+Action Packed Poses
+Actor
+Adjust Coverage
+Adjust Weight
+Air
+Alphas & Style
+Alphas & Styles
+Ambient
+Anatomy
+Ancient
+Animal
+Animals
+Animations
+Anime
+Anime Materials
+Apply
+Architecture
+Arm
+Armor
+Arms
+Asphalt
+Atmosphere
+Auburn
+Automobile
+Back
+Backdrop Textures
+Backdrops
+Bald
+Bangs
+Barefoot Dancer
+Base
+Base Color
+Base Colors
+Base Figure
+Base Makeup
+Basic Foundations
+Beard
+Belt
+Bench
+Benches
+Bicep
+Biohazard
+Biomechanical
+Birdbath
+Birthstone
+Black
+Blades
+Blaster
+Blend Colors
+Blend Masks
+Blending Tints
+Blonde
+Bludgeons
+Blue
+Blush
+Bob
+Body
+Body Details
+Bone
+Bottoms
+Bowl
+Bowl Cut
+Boys
+Branch
+Brass
+Breast
+Brick
+Bronze
+Brown
+Brunette
+Buckles
+Building
+Bump
+Bunnies
+By Function
+By Region
+Camera
+Cameras
+Camoflauge
+Car Paint
+Cars
+Catsuit
+Celtic
+Ceramic
+Character
+Characters
+Charcoal
+Cheeks
+Chest
+Chrome
+Cityscape
+Clean Shaven
+Climbing
+Clothing
+Cloud
+Coat
+Color
+Color Galería
+Colorgaleria
+Colors
+Combat
+Complete
+Concrete
+Containers
+Contemporary
+Copper
+Cornea
+Countess
+Courtyard
+Crawling
+Creatures
+Creme
+Crouching
+Crystal
+Cuffs
+Dancing
+Dangle
+Dangling
+Dark
+Dark Blue
+Dark Brown
+Debris
+Decor
+Denim
+Detail
+Dforce
+Diffuse
+Dinosaurs
+Dirty Blonde
+Displacement
+Documents
+Dome
+Dreamcatcher
+Dress
+Dresses
+Ears
+Effect
+Effects
+Electrical
+Electrolaser
+Emission
+Emissive
+Emissive Light Accessories
+Emissive Lights
+Emissives
+Environment
+Environments
+Eternal Force
+Exercise
+Explosives
+Expression
+Expressions
+Exterior
+# Keep External; use category/product/path context when matching it.
+External
+Eye Colors
+Eye Makeup
+Eye Moisture
+Eye Shadow
+Eye Socket
+Eyebrow
+Eyebrows
+Eyelashes
+Eyelid Detail
+Eyeliner
+Eyes
+Eyeshadow
+Eyeslashes
+Fabric
+Fabric Settings
+Face
+Face Details
+Facial Decor
+Facial Hair
+Facial Multi Colored
+Fairy
+Falling
+Fantasy
+Fantasy Scifi
+Fantasy-Scifi
+Farmer
+Favorites
+Feet
+Female
+Female Character
+Femenine
+Feminine
+Figures
+Filament
+Filatoon
+Fins
+Fire
+Firearm
+Fits
+Flesh
+Flirtatious
+Floating
+Floating Iris
+Floor
+Flower
+Flowers
+Fluids
+Flying
+Fog
+Food
+Footwear
+Foundation
+Fountain
+Fractal
+Frosted
+Fstop
+Full Body
+Full Face
+Full-Body
+Fur
+Furnishings
+Furniture
+Fuschia
+Garden
+Gem
+Gemstone
+Jewelry
+Genetalia
+Genital
+Genitalia
+Geoshell
+Gestures
+Gia
+Girls
+Glass
+Glossiness
+Gloves
+Glow
+Goatee
+Gold
+Goth Chick
+Gothic
+Granite
+Grasp
+Gray
+Green
+Grey
+Ground
+Grunge
+Gun
+Guns
+Hair
+Hair Colors
+Hairless
+Handheld
+Hands
+Hazel
+Head
+Head Band
+Headway
+Headwear
+Heeled
+Hi Resolution
+Hierarchical
+High
+High Res
+High Resolution
+Highlights
+Hongyu
+Image
+Industrial
+Inject
+Injection
+Ink
+Inner Mouth
+Instructing
+Interacting Figures
+Interior
+Internal
+Iray
+Iris
+Irises
+Ivy
+Jet
+July Swimsuit
+Jumping
+Kicking
+Kitchenware
+Knee High
+Kneeling
+Knit
+Land
+Landscape
+Laser
+Lashes
+Latex
+Lattice
+Lavender
+Layer Distance
+Layered
+Laying
+Leaf
+Leahter
+Leaning
+Leather
+Leaves
+Left
+Legs
+Light
+Light Accessories
+Light Brown
+Light Primitives
+Light Sets
+Light Settings
+Lightblue
+Lighting
+Lights
+Lights Color Temps
+Linen
+Lip Color
+Lip Stick
+Lips
+Lipstick
+Liquid
+Liquids
+Long
+Long Sleeved
+Low
+Lower
+Lower Body
+Lower Face
+Machinery
+Make Up
+Make-Up
+Makeup
+Male
+Male Character
+Marble
+Maroon
+Mascara
+Masculine
+Materials
+Mechanical
+Medical
+Medieval
+Messy
+Metal
+Metallic Coat
+Metallic Flakes
+Metallicity
+Modern
+Morphs
+Moustache
+Mouth
+Multi Toned
+Multicolor
+Musical
+Mythical
+Nails
+Navel
+Neck
+Nemirc
+Nipples
+Noise
+Normal Maps
+Normals
+Nose
+Noses
+Office
+Old
+Omnisurface
+One Piece
+Opacitiy
+Opacity
+Orange
+Ornate
+Other
+Outer
+Outerwear
+Outfits
+Outside
+Paint
+Pale Shadows
+Panel
+Panels
+Pants
+Paper
+Partial Body
+Partial Head
+Particles
+Pattern
+People
+Personal
+Pig Tails
+Pillar
+Pin Up
+Pink
+Pistol
+Plaid
+Plant
+Planter
+Plants
+Plaster
+Plastic
+Platinum
+Pond
+Pool
+Portrait
+Pose
+Poses
+Positions
+Preset
+Preset Styles
+Presets
+Priap
+Princess
+Projectiles
+Props
+Props & Accessories
+Props And Accessories
+Pubic
+Punkish
+Purple
+Rabbit
+Ready To Render
+Real World
+Reclining
+Red
+Reflections
+Reflectivity
+Refraction
+Removal
+Remove
+Render
+Render-Settings
+Reptile
+Reset
+Resin
+Riding
+Right
+Rock
+Rocks
+Roof
+Rubber
+Ruff
+Running
+Samples
+Sand
+Sarsa
+Satin
+Saved Files
+Scales
+Scarification
+Scene
+Scene Builder
+Scene Position
+Scene Selection
+Scenes
+Science Fiction
+Sclera
+Screen
+Scripts
+Sea
+Secret
+Settings
+Shaded
+Shader Sets
+Shaders
+Shadow Plane
+Shaggy
+Shaping
+Shaved
+Shaven
+Shields
+Shirts
+Shoes
+Short
+Shorts
+Silk
+Silver
+Simulation
+Simulation Settings
+Simulation-Settings
+Sitting
+Skin
+Skin Color
+Skin Maps
+Skin Tones
+Skirts
+Sky
+Skydome
+Small
+Smay
+Smoke
+Smooth
+Snow
+Socks
+Soul Patch
+Space
+Sparkles
+Specular
+Sports
+Sprite
+Sss
+Staffs
+Standing
+Static
+Stockings
+Stone
+Straight
+Strands
+Strapless
+Strong
+Stucco
+Style
+Stylized
+Sub Surface Scattering
+Suede
+Suit & Mask
+Swimming
+Swimsuit
+Swimsuits
+Swimwear
+Sword
+Syfy
+Tail
+Tan
+Tanktop
+Tartan
+Tattoos
+Taupe
+Teal
+Tear
+Tear Line
+Tears
+Teeth
+Templates
+Tentman
+Texture Options
+Thin Walled
+Thorne
+Tights
+Tile
+Tiling
+Tone Mapping
+Tones
+Tools
+Toon
+Top
+Top Coat
+Tops
+Torso
+Toys
+Traditional
+Translucency
+Transmission
+Transportation
+T-Shirt
+Turtle Neck
+Two Toned
+Uber
+Underwear
+Updo
+Upper
+Upper Arm
+Upper Body
+Upper Ear
+Upper Face
+Utilities
+Utilities All Layers
+Utility
+Vascularity
+Vase
+Vegetation
+Vehicle
+Vehicles
+Veins
+Velvet
+Vicious
+Vine
+Violet
+Visibility
+Waist
+Walking
+Wallpaper
+Wardrobe
+Water
+Wavy
+Wax
+Weapons
+Wearable
+Wearables
+Web Link
+Web Links
+Wet
+Wet Look Suit
+Wet Maps
+Wet Skin
+White
+Wings
+Wood
+Woodcutter
+Workspace
+Wounds
+Wrist
+Wsmonkeyking
+Xenaith
+Xtrart-3d
+Xtrart-3d 
+Yellow
+Yuke
+Zig Zag
+
+HDRI
+HDRIs
+Panoramic
+Panorama
+Terrain
+Scenery
+Nature
+Outdoor
+Indoor
+Underwater
+Urban
+Rural
+Forest
+Jungle
+Desert
+Mountain
+Ocean
+Space Environment
+Lighting Environment
+Camera Presets
+Camera Views
+Camera Rig
+Depth of Field
+DOF
+Focal Length
+Lens
+Perspective
+Render Presets
+Render Preset
+Lighting Presets
+Exposure
+White Balance
+Composition
+Genesis
+Figure
+Human
+Humanoid
+Creature
+Head Morphs
+Body Morphs
+Shape
+Shaping Preset
+Character Preset
+Skin Materials
+Eyes Materials
+Facial Expressions
+Hand Poses
+Foot Poses
+Boots
+Sandals
+Heels
+Sneakers
+Jackets
+Coats
+Robes
+Tunics
+Leggings
+Bodysuit
+Lingerie
+Corset
+Armour
+Helmet
+Hairstyle
+Hair Materials
+Mustache
+Wigs
+Material Presets
+Shader Presets
+Surface Presets
+Textures
+Texture Maps
+Albedo
+Roughness
+Metallic
+Bump Maps
+Displacement Maps
+Transparency
+Subsurface Scattering
+Walk
+Run
+Jump
+Dance
+Idle
+Motion
+Loop
+Animation Presets
+Pose Presets
+Partial Poses
+Couple Poses
+Group Poses
+dForce Clothing
+dForce Hair
+Simulation Presets
+Buildings
+Foliage
+Particle Effects
+VFX
+Decals
+Wearable Props
+Scene Presets
+Scene Subsets
+Plugins
+Tutorials
+Documentation

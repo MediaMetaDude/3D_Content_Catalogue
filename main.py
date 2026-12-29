@@ -3,6 +3,7 @@ import hashlib
 import sqlite3
 import sys
 import re
+import traceback
 import difflib
 import os
 import shlex
@@ -13,12 +14,17 @@ from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PySide6.QtCore import QFile, Qt, QSize, QTimer, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl
+from metadata.classification import (
+    BROWSE_TAXONOMY, BROWSE_MAIN_TYPE_ALIASES, BROWSE_SUBTYPE_ALIASES,
+    classify_default_load_type, primary_default_load_type, cms_category_levels,
+)
+
+from PySide6.QtCore import QFile, Qt, QSize, QTimer, QEventLoop, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl, QStringListModel
 from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices, QIntValidator
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
-    QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView,
-    QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
+    QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView, QCompleter,
+    QMessageBox, QProgressDialog, QTableWidgetItem, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QMenu, QInputDialog,
     QPushButton, QLineEdit, QTableWidget, QListWidget, QStackedWidget,
     QComboBox, QListWidgetItem, QProgressBar,
     QSplitter, QScrollArea, QFrame, QSizePolicy, QToolButton,
@@ -237,6 +243,106 @@ class CMSInstallationCacheWorker(QRunnable):
             raise
 
 
+class SupportMetadataScanSignals(QObject):
+    finished = Signal(object, str)
+
+
+class SupportMetadataScanWorker(QRunnable):
+    """Scan Runtime/Support DSX files away from the UI thread."""
+    def __init__(self, roots):
+        super().__init__()
+        self.roots = [str(root) for root in roots]
+        self.signals = SupportMetadataScanSignals()
+
+    @staticmethod
+    def _xml_values(root):
+        result = {}
+        for node in root.iter():
+            tag = node.tag.rsplit("}", 1)[-1].casefold() if isinstance(node.tag, str) else ""
+            value = node.attrib.get("VALUE", node.attrib.get("Value", ""))
+            if value and tag and tag not in result:
+                result[tag] = value.strip()
+        return result
+
+    @staticmethod
+    def _path_category(install_path):
+        cleaned = str(install_path or "").strip().rstrip("\\\\/")
+        return Path(cleaned.replace("\\", "/")).name if cleaned else ""
+
+    def run(self):
+        found = {}
+        seen = set()
+        try:
+            for root_path in self.roots:
+                support = Path(root_path.strip().strip('"')) / "Runtime" / "Support"
+                if not support.is_dir():
+                    continue
+                for path in support.rglob("*.dsx"):
+                    key = str(path).casefold()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    try:
+                        values = self._xml_values(ET.parse(path).getroot())
+                    except (ET.ParseError, OSError):
+                        continue
+                    product_name = values.get("productname", "").strip() or path.stem
+                    install_path = values.get("userinstallpath", "").strip()
+                    entry = {
+                        "name": product_name,
+                        "store_id": values.get("storeid", "").strip(),
+                        "vendor": values.get("vendor", "").strip(),
+                        "product_token": values.get("producttoken", "").strip(),
+                        "category": self._path_category(install_path),
+                        "path": str(path),
+                        "support_stem": path.stem,
+                    }
+                    found.setdefault(product_name.casefold().strip(), []).append(entry)
+            self.signals.finished.emit(found, "")
+        except Exception as exc:
+            self.signals.finished.emit(None, str(exc))
+
+
+class CMSMetadataReadSignals(QObject):
+    finished = Signal(object, str)
+
+
+class CMSMetadataReadWorker(QRunnable):
+    """Read the legacy DAZ CMS metadata on a worker thread using its own read-only connection."""
+    def __init__(self, connection_values, schema, include_keywords=False):
+        super().__init__()
+        self.connection_values = dict(connection_values)
+        self.schema = schema
+        self.include_keywords = include_keywords
+        self.signals = CMSMetadataReadSignals()
+
+    def run(self):
+        conn = None
+        try:
+            import psycopg2
+            conn = psycopg2.connect(**self.connection_values)
+            conn.set_session(readonly=True, autocommit=False)
+            with conn.cursor() as cur:
+                cur.execute("SHOW default_transaction_read_only")
+                if str(cur.fetchone()[0]).casefold() not in ("on", "true", "1"):
+                    raise RuntimeError("PostgreSQL did not confirm read-only mode for metadata scanning.")
+            from metadata import read_product_metadata
+            metadata = read_product_metadata(conn, self.schema, include_keywords=self.include_keywords)
+            self.signals.finished.emit(metadata, "")
+        except Exception as exc:
+            self.signals.finished.emit(None, str(exc))
+        finally:
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+
 class ThumbnailCacheWorkerSignals(QObject):
     progress = Signal(str, int, int, str)
     finished = Signal(str, int, int, str)
@@ -422,95 +528,6 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 
 # Fixed user-facing taxonomy for Browse by Type. This is deliberately curated:
 # dropdown choices never come from product names, filenames, or arbitrary CMS keywords.
-BROWSE_TAXONOMY = {
-    "Characters & Figures": {
-        "Characters": (), "Figures": (), "Shapes": (), "Body Morphs": (),
-        "Head Morphs": (), "Expressions": (), "Anatomy": (), "Skin": (),
-        "Eyes": (), "Makeup": (), "Tattoos": (),
-    },
-    "Clothing": {
-        "Dress": ("Dresses",), "Pants": ("Trousers", "Jeans", "Leggings"),
-        "Top": ("Tops",), "Shirt": ("Shirts", "Blouse", "Blouses", "T-Shirt", "T-Shirts"),
-        "Skirt": ("Skirts",), "Shorts": (), "Jacket": ("Jackets",), "Coat": ("Coats",),
-        "Vest": ("Vests",), "Sweater": ("Sweaters", "Jumper", "Jumpers", "Cardigan", "Cardigans"),
-        "Hoodie": ("Hoodies",), "Bodysuit": ("Bodysuits",), "Tunic": ("Tunics",),
-        "Underwear": ("Lingerie",), "Bra": ("Bras",), "Panties": ("Briefs",),
-        "Swimwear": ("Swimsuit", "Swimsuits", "Bikini", "Bikinis"),
-        "Footwear": (), "Boots": (), "Shoes": (), "Sandals": (), "Heels": ("High Heels",),
-        "Slippers": (), "Socks": (), "Tights": ("Pantyhose",), "Gloves": (),
-        "Headwear": ("Hats", "Caps"), "Armour": ("Armor",), "Belts": ("Belt",),
-        "Scarves": ("Scarf",), "Ties": ("Tie",), "Capes & Cloaks": ("Cape", "Cloak", "Cloaks"),
-        "Clothing Accessories": ("Clothing Accessory", "Clothing Accessories"),
-    },
-    "Poses & Expressions": {
-        "Body Poses": (), "Hand Poses": (), "Facial Expressions": ("Expressions",),
-        "Multi-Figure Poses": (), "Pose Sets": (),
-    },
-    "Hair": {
-        "Hairstyles": ("Hair",), "Hair Materials": (), "Hair Accessories": (),
-        "Beards": ("Facial Hair",),
-    },
-    "Props & Furniture": {
-        "Furniture": (), "Decor": ("Decoration",), "Architecture": (),
-        "Vehicles": (), "Tools": (), "Weapons": (), "Food": (), "Plants": (),
-        "Household Items": (), "Containers": (), "Electrical": (), "Effects": (),
-        "Industrial": (), "Kitchenware": (), "Machinery": (), "Medical": (),
-        "Musical Instruments": ("Musical",), "Office": (), "Sports": (),
-        "Toys": (), "Other Props": ("Props", "Prop"),
-    },
-    "Environments & Scenes": {
-        "Interiors": ("Interior", "Rooms", "Room"), "Exteriors": ("Exterior",),
-        "Buildings": ("Building",), "Landscapes": ("Landscape",),
-        "Complete Scenes": ("Scene", "Set", "Scenes"), "Environment Assets": ("Environments",),
-    },
-    "Lighting & HDRI": {
-        "Lights": ("Light",), "Light Sets": (), "HDRI Maps": ("HDRI", "Environment Maps"),
-        "Lighting Presets": (),
-    },
-    "Materials & Shaders": {
-        "Skin Materials": (), "Eye Materials": (), "Hair Materials": (),
-        "Clothing Materials": (), "Shaders": ("Shader Sets", "Shader"),
-        "Layered-Image Materials": ("Layered-Image", "LIE"),
-        "Fabric": (), "Metal": (), "Wood": (), "Glass": (),
-    },
-    "Animation": {
-        "Animations": ("Animation",), "Motion Assets": ("Motion",),
-    },
-    "Cameras & Rendering": {
-        "Cameras": ("Camera",), "Camera Presets": (), "Render Settings": (),
-        "Render Tools": (),
-    },
-    "Scripts & Utilities": {
-        "Scripts": ("Script",), "Utilities": ("Utility",), "Documentation": ("Documents", "Readme"),
-        "Helper Tools": ("Tools",),
-    },
-    "Simulation & Modifiers": {
-        "Simulation Settings": ("Simulation",), "Smoothing": ("Smooth",),
-        "Modifiers": ("Modifier",), "Visibility": (), "Reset Utilities": ("Reset",),
-    },
-}
-
-BROWSE_MAIN_TYPE_ALIASES = {
-    "Characters & Figures": ("Figures", "Figure", "Characters", "Character", "Shaping", "Anatomy"),
-    "Clothing": ("Clothes", "Clothing", "Wardrobe", "Wearables", "Preset/Wearables", "Garments"),
-    "Poses & Expressions": ("Poses", "Pose", "Expressions", "Expression"),
-    "Hair": ("Hair", "Hair Products"),
-    "Props & Furniture": ("Props", "Prop", "Accessories", "Furniture"),
-    "Environments & Scenes": ("Environments", "Environment", "Scenes", "Scene", "Set"),
-    "Lighting & HDRI": ("Lighting", "Lights", "HDRI"),
-    "Materials & Shaders": ("Materials", "Material", "Shaders", "Shader Sets", "Layered-Image"),
-    "Animation": ("Animations", "Motion"),
-    "Cameras & Rendering": ("Cameras", "Camera", "Rendering", "Render Settings"),
-    "Scripts & Utilities": ("Scripts", "Utilities", "Documents", "Documentation"),
-    "Simulation & Modifiers": ("Simulation", "Modifiers", "Visibility", "Reset"),
-}
-
-BROWSE_SUBTYPE_ALIASES = {
-    main_type: {subtype: aliases for subtype, aliases in subtype_map.items() if aliases}
-    for main_type, subtype_map in BROWSE_TAXONOMY.items()
-}
-
-
 @lru_cache(maxsize=1)
 def thumbnail_cache_directory():
     """Return the persistent thumbnail cache under the configured catalogue folder."""
@@ -675,6 +692,7 @@ class Database:
         migrations = [
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
+            ("category_subtype", "TEXT"),
             ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
         ]
         # Inspect the schema once, then add only genuinely missing columns.
@@ -702,6 +720,17 @@ class Database:
     def close(self):
         if self.conn:
             self.conn.close()
+
+
+def normalize_user_tags(value):
+    """Parse comma-separated user tags, trim whitespace, deduplicate and format consistently."""
+    values = value.split(",") if isinstance(value, str) else (value or [])
+    cleaned = {}
+    for item in values:
+        tag = " ".join(str(item or "").split()).strip()
+        if tag:
+            cleaned.setdefault(tag.casefold(), tag)
+    return ", ".join(sorted(cleaned.values(), key=str.casefold))
 
 
 class DropLineEdit(QLineEdit):
@@ -793,6 +822,7 @@ class ProductDialog(QDialog):
         self.ui.browseThumbnailButton.clicked.connect(self.browse_thumbnail)
         self.ui.addArchiveButton.clicked.connect(self.add_archives)
         self.ui.storeProductIdEdit.textChanged.connect(self.auto_fill_store_fields)
+        self.setup_tag_autocomplete()
         self.ui.storePrefixEdit.setMaxLength(64)
         for url_widget in (
             self.ui.editStoreUrlHeading,
@@ -812,6 +842,90 @@ class ProductDialog(QDialog):
         self.ui.saveProductButton.clicked.connect(self.save)
         if product_id:
             self.populate()
+
+    def _metadata_store_path(self):
+        owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
+        settings = getattr(owner, "settings", {}) if owner is not None else {}
+        if settings.get("backend", "SQLite") == "SQLite":
+            return Path(settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
+        return APP_DIR / "metadata.sqlite3"
+
+    def _merge_existing_product_tags(self, catalogue_tags, product_name, creator, token):
+        """Prepopulate Edit Product with the product's existing CMS and manual tags."""
+        from metadata import MetadataStore
+        values = []
+        seen = set()
+
+        def add(value):
+            tag = " ".join(str(value or "").split()).strip()
+            if not tag:
+                return
+            folded = tag.casefold()
+            if (folded in seen or folded in {"default", "artist", str(creator or "").strip().casefold()}
+                    or folded == str(product_name or "").strip().casefold()
+                    or re.search(r"\.[a-z0-9]{1,5}$", folded)):
+                return
+            seen.add(folded)
+            values.append(tag)
+
+        for value in re.split(r"[,;]", str(catalogue_tags or "")):
+            add(value)
+        token = str(token or "").strip()
+        key = MetadataStore.daz_product_key(token) if token else f"catalogue:{self.product_id}"
+        store = None
+        try:
+            store = MetadataStore(self._metadata_store_path())
+            if token and not store.connection.execute(
+                "SELECT 1 FROM product_metadata WHERE product_key=?", (key,)
+            ).fetchone():
+                key = f"catalogue:{self.product_id}"
+            metadata = store.get_product_metadata(key)
+            for value in metadata.get("cms_keywords", []):
+                add(value)
+            for value in metadata.get("user_tags", []):
+                add(value)
+        except (OSError, sqlite3.Error, ValueError):
+            # Editing must remain available even if the optional metadata DB is absent.
+            pass
+        finally:
+            if store is not None:
+                store.close()
+        return ", ".join(values)
+
+    def setup_tag_autocomplete(self):
+        """Suggest only approved tags from data/tag_vocabulary.txt."""
+        vocabulary_path = Path(__file__).resolve().parent / "data" / "tag_vocabulary.txt"
+        suggestions = {}
+        try:
+            with vocabulary_path.open("r", encoding="utf-8-sig") as vocabulary_file:
+                for line in vocabulary_file:
+                    value = " ".join(line.split()).strip()
+                    if not value or value.startswith("#"):
+                        continue
+                    # The vocabulary is the source of truth, not filenames or
+                    # values previously stored in catalogue/CMS metadata.
+                    if re.search(r"\.[a-z0-9]{1,5}$", value.casefold()):
+                        continue
+                    suggestions.setdefault(value.casefold(), value)
+        except OSError:
+            # Keep the product dialog usable if the vocabulary file is unavailable.
+            pass
+
+        self._tag_suggestion_values = sorted(suggestions.values(), key=str.casefold)
+        self._tag_suggestion_model = QStringListModel(self._tag_suggestion_values, self.ui.tagsEdit)
+        self._tag_completer = QCompleter(self._tag_suggestion_model, self.ui.tagsEdit)
+        self._tag_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self._tag_completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self._tag_completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.ui.tagsEdit.setCompleter(self._tag_completer)
+        self._tag_completer.activated.connect(self._apply_tag_completion)
+
+    def _apply_tag_completion(self, completion):
+        """Replace only the tag currently being typed, preserving earlier tags."""
+        current = self.ui.tagsEdit.text()
+        prefix = current.rsplit(",", 1)[0] if "," in current else ""
+        prefix = prefix.rstrip()
+        self.ui.tagsEdit.setText(f"{prefix}, {completion}" if prefix else str(completion))
 
     def populate(self):
         rows = self.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
@@ -834,6 +948,10 @@ class ProductDialog(QDialog):
                 owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
                 if owner is not None and hasattr(owner, "display_store_name"):
                     value = owner.display_store_name(value)
+            elif key == "tags" and self.product_id:
+                value = self._merge_existing_product_tags(
+                    value, get("name"), get("creator"), get("store_product_id")
+                )
             widget.setText(str(value))
         self.ui.descriptionEdit.setPlainText(str(get("description")))
         self.ui.editStoreUrlEdit.setText(str(get("store_url")))
@@ -955,7 +1073,7 @@ class ProductDialog(QDialog):
         values = (
             name, self.ui.creatorEdit.text().strip(), self.ui.storeEdit.text().strip(),
             self.ui.storeProductIdEdit.text().strip(), self.ui.storePrefixEdit.text().strip().upper(),
-            self.ui.categoryEdit.text().strip(), self.ui.tagsEdit.text().strip(),
+            self.ui.categoryEdit.text().strip(), normalize_user_tags(self.ui.tagsEdit.text()),
             self.ui.thumbnailPathEdit.text().strip(), self.ui.descriptionEdit.toPlainText().strip()
         )
         if self.product_id:
@@ -1042,6 +1160,22 @@ class ProductDetailsDialog:
         self.metadata = self.ui.productPageMetadata
         self.tags = self.ui.productPageTags
         self.description = self.ui.productPageDescription
+        self.tag_picker = QComboBox()
+        self.tag_picker.setObjectName("manualTagPicker")
+        self.tag_picker.setEditable(True)
+        self.tag_picker.setToolTip("Choose an existing tag or type a new manual tag.")
+        self.add_tag_button = QPushButton("Add Manual Tag")
+        self.remove_tag_button = QPushButton("Remove Selected Manual Tag")
+        tag_controls = QHBoxLayout()
+        tag_controls.addWidget(self.tag_picker, 1)
+        tag_controls.addWidget(self.add_tag_button)
+        tag_controls.addWidget(self.remove_tag_button)
+        found_tags = find_layout_item(self.ui.productPageScrollContent.layout(), self.tags)
+        if found_tags:
+            tag_layout, tag_index = found_tags
+            tag_layout.insertLayout(tag_index + 1, tag_controls)
+        self.add_tag_button.clicked.connect(self.add_manual_tag)
+        self.remove_tag_button.clicked.connect(self.remove_manual_tag)
         self.archives = self.ui.productPageArchives
         self.ui.storeUrlEdit.setReadOnly(True)
         self.ui.copyProductDetailsButton.clicked.connect(self.copy_all_details)
@@ -1141,7 +1275,32 @@ class ProductDetailsDialog:
             f"Archive: {archive_status}",
         ])
         self.metadata.setPlainText("\n".join(metadata_lines))
-        self.tags.setPlainText(display_value(product["tags"]))
+        manual_tags, cms_keywords, vocabulary = self._load_product_tag_data(product)
+        tag_lines = []
+        if cms_keywords:
+            tag_lines.append("DAZ CMS keywords:")
+            tag_lines.extend(f"  • {tag}" for tag in cms_keywords)
+        catalogue_tags = self.controller._split_product_tags(product["tags"])
+        if catalogue_tags:
+            if tag_lines:
+                tag_lines.append("")
+            tag_lines.append("Catalogue tags:")
+            tag_lines.extend(f"  • {tag}" for tag in catalogue_tags)
+        if manual_tags:
+            if tag_lines:
+                tag_lines.append("")
+            tag_lines.append("Your manual tags:")
+            tag_lines.extend(f"  • {tag}" for tag in manual_tags)
+        if not tag_lines:
+            tag_lines.append(display_value(product["tags"]))
+        self.tags.setPlainText("\n".join(tag_lines))
+        self.tag_picker.blockSignals(True)
+        current_tag = self.tag_picker.currentText()
+        self.tag_picker.clear()
+        self.tag_picker.addItems(vocabulary)
+        self.tag_picker.setCurrentText(current_tag)
+        self.tag_picker.blockSignals(False)
+        self.remove_tag_button.setEnabled(bool(manual_tags))
         self.description.setPlainText(str(product["description"] or "—"))
         self.archives.setPlainText(
             "\n".join(str(row["path"]) for row in archive_rows)
@@ -1149,11 +1308,89 @@ class ProductDetailsDialog:
         )
 
 
+    def _metadata_store_path(self):
+        return (
+            Path(self.controller.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+            if self.controller.settings.get("backend", "SQLite") == "SQLite"
+            else APP_DIR
+        ) / "metadata.sqlite3"
+
+    def _load_product_tag_data(self, product):
+        from metadata import MetadataStore
+        store = MetadataStore(self._metadata_store_path())
+        try:
+            token = str(product["store_product_id"] or "").strip()
+            key = store.daz_product_key(token) if token else f"catalogue:{self.product_id}"
+            if token and not store.connection.execute(
+                "SELECT 1 FROM product_metadata WHERE product_key=?", (key,)
+            ).fetchone():
+                key = f"catalogue:{self.product_id}"
+            metadata = store.get_product_metadata(key)
+            return metadata.get("user_tags", []), metadata.get("cms_keywords", []), store.get_tag_vocabulary()
+        finally:
+            store.close()
+
+    def _selected_product_key(self):
+        from metadata import MetadataStore
+        store = MetadataStore(self._metadata_store_path())
+        try:
+            rows = self.controller.db.rows("SELECT store_product_id FROM products WHERE id=?", (self.product_id,))
+            token = str(rows[0]["store_product_id"] or "").strip() if rows else ""
+            key = store.daz_product_key(token) if token else f"catalogue:{self.product_id}"
+            if token and store.connection.execute(
+                "SELECT 1 FROM product_metadata WHERE product_key=?", (key,)
+            ).fetchone():
+                return key
+            return f"catalogue:{self.product_id}"
+        finally:
+            store.close()
+
+    def add_manual_tag(self):
+        tag = self.tag_picker.currentText().strip()
+        if not tag:
+            return
+        key = self._selected_product_key()
+        from metadata import MetadataStore
+        store = MetadataStore(self._metadata_store_path())
+        try:
+            store.add_user_tag(key, tag)
+        finally:
+            store.close()
+        self.controller._catalogue_tag_cache = None
+        self.refresh_details()
+
+    def remove_manual_tag(self):
+        key = self._selected_product_key()
+        manual = []
+        in_manual = False
+        for line in self.tags.toPlainText().splitlines():
+            if line == "Your manual tags:":
+                in_manual = True
+                continue
+            if line == "DAZ CMS keywords:":
+                in_manual = False
+            if in_manual and line.startswith("  • "):
+                manual.append(line[4:])
+        if not manual:
+            return
+        tag, ok = QInputDialog.getItem(self.ui, "Remove Manual Tag", "Choose a manual tag to remove:", manual, 0, False)
+        if not ok or not tag:
+            return
+        from metadata import MetadataStore
+        store = MetadataStore(self._metadata_store_path())
+        try:
+            store.remove_user_tag(key, tag)
+        finally:
+            store.close()
+        self.controller._catalogue_tag_cache = None
+        self.refresh_details()
+
     def copy_all_details(self):
         parts = [
             self.name_label.text(),
             self.subtitle_label.text(),
             self.metadata.toPlainText(),
+            "Tags:\n" + self.tags.toPlainText(),
             "Description / Notes:\n" + self.description.toPlainText(),
             "Package Archives:\n" + self.archives.toPlainText(),
         ]
@@ -1179,6 +1416,10 @@ class MainWindow:
         self._cms_installation_cache_loading = False
         self._cms_installation_cache_worker = None
         self._product_details_dialogs = []
+        # Bulk-loaded tag display cache; never open/scan metadata.sqlite3 per row.
+        self._catalogue_tag_cache = None
+        self._cms_category_paths_by_token = {}
+        self._cms_main_types = []
         APP_DIR.mkdir(parents=True, exist_ok=True)
         first_run = not SETTINGS_FILE.exists()
         self.settings = self.load_settings()
@@ -1191,6 +1432,7 @@ class MainWindow:
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
         self.load_designer_tabs()
+        self.populate_theme_combo()
         # Let the window manager choose the available screen size; main() opens maximised.
         self.apply_theme()
         self.ui.catalogueSearchButton.clicked.connect(self.search_catalogue)
@@ -1217,7 +1459,8 @@ class MainWindow:
         self.ui.browseClearButton.clicked.connect(self.clear_browse_filters)
         self.ui.browseSearchEdit.textChanged.connect(self.browse_category)
         self.ui.browseSearchEdit.returnPressed.connect(self.browse_category)
-        self.ui.browseSubtypeCombo.currentIndexChanged.connect(self.browse_category)
+        self.ui.browseSubtypeCombo.currentIndexChanged.connect(self._browse_subtype_changed)
+        self.ui.browseThirdLevelCombo.currentIndexChanged.connect(self.browse_category)
         self.ui.saveSettingsButton.clicked.connect(self.save_settings)
         # Backup and setup controls are defined in MainWindow.ui; Python only
         # connects them to the existing import/export operations.
@@ -1232,6 +1475,7 @@ class MainWindow:
         self.add_store_tab()
         self.add_installer_tab()
         self.add_thumbnail_cache_tab()
+        self.add_tags_tab()
         self.setup_product_details_panel()
         self.add_view_switches()
         self.ui.productsTable.itemSelectionChanged.connect(self.update_product_details_from_table)
@@ -1251,9 +1495,42 @@ class MainWindow:
         # It runs on the thread pool so a slow/unavailable CMS cannot delay startup.
         QTimer.singleShot(0, self.preload_cms_installation_cache)
 
+    def populate_theme_combo(self):
+        """Offer built-in themes plus every compatible local QSS file in styles/."""
+        combo = getattr(self.ui, "themeCombo", None)
+        if combo is None:
+            return
+
+        styles_dir = Path(__file__).resolve().parent / "styles"
+        self._theme_paths = {
+            "Mint (recommended)": styles_dir / "Mint.qss",
+            "Dark Mint": styles_dir / "Dark Mint.qss",
+        }
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            combo.addItems(["Mint (recommended)", "Dark Mint"])
+            reserved_labels = {name.casefold() for name in self._theme_paths}
+            for theme_path in sorted(styles_dir.glob("*.qss"), key=lambda path: path.name.casefold()):
+                # The two built-in choices keep their friendly labels above.
+                if theme_path.stem.casefold() in {"Mint", "Dark Mint"}:
+                    continue
+                label = theme_path.stem
+                if label.casefold() in reserved_labels or combo.findText(label) >= 0:
+                    continue
+                combo.addItem(label)
+                self._theme_paths[label] = theme_path
+        finally:
+            combo.blockSignals(False)
+
     def load_settings(self):
-        defaults = {"backend": "SQLite", "theme": "Light (recommended)", "sqlite_path": str(DEFAULT_DB),
-                    "installer_root": "",
+        defaults = {"backend": "SQLite", "theme": "Mint (recommended)", "sqlite_path": str(DEFAULT_DB),
+                    "installer_root": "", "catalogue_mode": "cms_and_installers",
+                    "installer_type_mappings": {
+                        "Characters": {"type": "Figures", "subtype": ""},
+                        "Inside Scenes": {"type": "Environments", "subtype": "Interior"},
+                        "Outside Scenes": {"type": "Environments", "subtype": "Exterior"}
+                    },
                     "maria_host": "localhost", "maria_port": 3306, "maria_user": "",
                     "maria_password": "", "maria_database": "3d_content_catalogue"}
         if SETTINGS_FILE.exists():
@@ -1322,6 +1599,23 @@ class MainWindow:
         installer_form.addRow("Installer folder (optional)", installer_row)
         layout.addWidget(installer_group)
 
+        mode_group = QFrame(dialog)
+        mode_form = QFormLayout(mode_group)
+        catalogue_mode = QComboBox(dialog)
+        catalogue_mode.addItem("Installer files + DAZ CMS", "cms_and_installers")
+        catalogue_mode.addItem("Installer files only", "installer_only")
+        saved_mode = str(self.settings.get("catalogue_mode", "cms_and_installers"))
+        mode_index = catalogue_mode.findData(saved_mode)
+        catalogue_mode.setCurrentIndex(mode_index if mode_index >= 0 else 0)
+        mode_help = QLabel(
+            "Choose whether the catalogue should use DAZ CMS metadata as well as installer files, "
+            "or rely on installer files and your own folder organisation. You can change this later in Settings."
+        )
+        mode_help.setWordWrap(True)
+        mode_form.addRow("Catalogue data sources", catalogue_mode)
+        mode_form.addRow(mode_help)
+        layout.addWidget(mode_group)
+
         disclaimer = QLabel(
             "The first scan of a large collection may take several minutes or longer, especially on slower drives. "
             "During a large import or scan, the application may appear temporarily unresponsive. Please allow it time to finish "
@@ -1351,6 +1645,7 @@ class MainWindow:
                 "backend": backend.currentText(),
                 "sqlite_path": sqlite_path.text().strip() or str(DEFAULT_DB),
                 "installer_root": installer_path.text().strip(),
+                "catalogue_mode": str(catalogue_mode.currentData() or "cms_and_installers"),
                 "maria_host": mariadb_host.text().strip() or "localhost",
                 "maria_port": mariadb_port.value(),
                 "maria_user": mariadb_user.text().strip(),
@@ -1363,7 +1658,14 @@ class MainWindow:
             pass
 
     def fill_settings(self):
-        self.ui.themeCombo.setCurrentText(self.settings.get("theme", "Light (recommended)"))
+        saved_theme = str(self.settings.get("theme", "Light (recommended)"))
+        if self.ui.themeCombo.findText(saved_theme) < 0:
+            saved_theme = "Light (recommended)"
+        self.ui.themeCombo.setCurrentText(saved_theme)
+        if hasattr(self.ui, "catalogueModeCombo"):
+            saved_mode = str(self.settings.get("catalogue_mode", "cms_and_installers"))
+            mode_index = self.ui.catalogueModeCombo.findData(saved_mode)
+            self.ui.catalogueModeCombo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
         self.ui.backendCombo.setCurrentText(self.settings.get("backend", "SQLite"))
         self.ui.sqlitePathEdit.setText(self.settings.get("sqlite_path", str(DEFAULT_DB)))
         self.ui.mariaHostEdit.setText(self.settings.get("maria_host", "localhost"))
@@ -1391,41 +1693,56 @@ class MainWindow:
                 "maria_port": self.maria_port_value(), "maria_user": self.ui.mariaUserEdit.text().strip(),
                 "maria_password": self.ui.mariaPasswordEdit.text(),
                 "maria_database": self.ui.mariaDatabaseEdit.text().strip() or "3d_content_catalogue",
+                "catalogue_mode": str(self.ui.catalogueModeCombo.currentData() or "cms_and_installers") if hasattr(self.ui, "catalogueModeCombo") else str(self.settings.get("catalogue_mode", "cms_and_installers")),
                 "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", "")}
 
     def apply_theme(self, *_):
-        """Load the selected external QSS theme, with a safe fallback."""
+        """Apply the selected QSS theme, falling back safely if it cannot be read."""
         if not hasattr(self, "ui"):
             return
 
-        theme_name = "dark.qss" if self.ui.themeCombo.currentText() == "Dark" else "light.qss"
-        theme_path = Path(__file__).resolve().parent / "styles" / theme_name
+        selected_theme = self.ui.themeCombo.currentText() or "Light (recommended)"
+        theme_paths = getattr(self, "_theme_paths", {})
+        theme_path = theme_paths.get(selected_theme)
+        if theme_path is None:
+            theme_path = Path(__file__).resolve().parent / "styles" / "light.qss"
+
+        warning = ""
         try:
-            stylesheet = theme_path.read_text(encoding="utf-8")
-        except OSError:
-            stylesheet = """
-                QWidget { background: #f7f8f6; color: #30383a; }
-                QLineEdit, QPlainTextEdit, QTableWidget, QSpinBox, QComboBox {
-                    background: white; color: #30383a;
-                    border: 1px solid #cbd4d2; padding: 5px 8px; border-radius: 7px;
-                }
-                QPushButton { background: #dcebe8; color: #244646;
-                    padding: 7px 12px; border: 1px solid #b9d1cc; border-radius: 8px; }
-                QPushButton:hover { background: #c9e0dc; }
-                QTabBar::tab { padding: 8px 12px; }
-            """
+            stylesheet = theme_path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as exc:
+            warning = f"Theme '{selected_theme}' could not be loaded ({exc}); using the Light theme instead."
+            fallback_path = Path(__file__).resolve().parent / "styles" / "light.qss"
+            try:
+                stylesheet = fallback_path.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeError):
+                stylesheet = """
+                    QWidget { background: #f7f8f6; color: #30383a; }
+                    QLineEdit, QPlainTextEdit, QTableWidget, QSpinBox, QComboBox {
+                        background: white; color: #30383a;
+                        border: 1px solid #cbd4d2; padding: 5px 8px; border-radius: 7px;
+                    }
+                    QPushButton { background: #dcebe8; color: #244646;
+                        padding: 7px 12px; border: 1px solid #b9d1cc; border-radius: 8px; }
+                    QPushButton:hover { background: #c9e0dc; }
+                    QTabBar::tab { padding: 8px 12px; }
+                """
         self.ui.setStyleSheet(stylesheet)
         self.apply_catalogue_header_styles()
+        if warning and hasattr(self.ui, "statusLabel"):
+            self.ui.statusLabel.setText(warning)
 
     def apply_catalogue_header_styles(self):
-        """Apply rounded styling directly to the dynamic Catalogue detail headers."""
+        """Style built-in headers; let custom QSS themes style them themselves."""
         if not hasattr(self, "productDetailsTitle") or self.productDetailsTitle is None:
             return
-        dark = (
-            hasattr(self, "ui")
-            and hasattr(self.ui, "themeCombo")
-            and self.ui.themeCombo.currentText() == "Dark"
-        )
+        selected_theme = self.ui.themeCombo.currentText() if hasattr(self, "ui") and hasattr(self.ui, "themeCombo") else ""
+        if selected_theme not in ("Light (recommended)", "Dark"):
+            self.productDetailsTitle.setStyleSheet("")
+            if hasattr(self, "productDetailsHint") and self.productDetailsHint is not None:
+                self.productDetailsHint.setStyleSheet("")
+            return
+        dark = selected_theme == "Dark"
         if dark:
             title_style = (
                 "QLabel { color: #a8d7cd; font-size: 16px; font-weight: 600; "
@@ -1825,6 +2142,93 @@ class MainWindow:
                 pass
         return raw
 
+    def _load_catalogue_tag_cache(self):
+        """Read all CMS and user tags once for fast main-table rendering."""
+        if self._catalogue_tag_cache is not None:
+            return self._catalogue_tag_cache
+
+        metadata_db_path = (
+            Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+            if self.settings.get("backend", "SQLite") == "SQLite" else APP_DIR
+        ) / "metadata.sqlite3"
+        cache = {}
+        rejected_tags = {}
+        user_tags = {}
+        if metadata_db_path.is_file():
+            connection = None
+            try:
+                connection = sqlite3.connect(str(metadata_db_path))
+                for product_key, tag in connection.execute(
+                    "SELECT product_key, tag FROM tag_review_decisions WHERE decision='rejected'"
+                ).fetchall():
+                    rejected_tags.setdefault(str(product_key), set()).add(str(tag).casefold())
+                user_tag_rows = connection.execute(
+                    "SELECT product_key, tag FROM user_tags ORDER BY product_key, tag COLLATE NOCASE"
+                ).fetchall()
+                for product_key, tag in user_tag_rows:
+                    user_tags.setdefault(str(product_key), set()).add(str(tag).casefold())
+                rows = connection.execute(
+                    """SELECT product_key, tag FROM (
+                           SELECT k.product_key, k.keyword AS tag
+                           FROM cms_keywords k
+                           LEFT JOIN tag_review_decisions rd
+                             ON rd.product_key = k.product_key AND rd.tag = k.keyword COLLATE NOCASE
+                           WHERE rd.decision IS NULL OR rd.decision != 'rejected'
+                           UNION
+                           SELECT product_key, tag FROM user_tags
+                       )
+                       ORDER BY product_key, tag COLLATE NOCASE"""
+                ).fetchall()
+                for product_key, tag in rows:
+                    key = str(product_key or "").strip()
+                    value = " ".join(str(tag or "").split()).strip()
+                    # Keep technical CMS labels out of the main catalogue's Tags column.
+                    # The same exclusions are applied to tags stored directly on products.
+                    if key and value and value.casefold() not in {"default", "artist", "weblinks", "web links"} and not re.search(r"\.(duf|dsa|dbe|ds|pz2)$", value.casefold()):
+                        cache.setdefault(key, []).append(value)
+            except sqlite3.Error:
+                # The main catalogue remains usable if optional metadata is unavailable.
+                cache = {}
+            finally:
+                if connection is not None:
+                    connection.close()
+        self._catalogue_tag_cache = cache
+        self._catalogue_rejected_tags = rejected_tags
+        self._catalogue_user_tags = user_tags
+        return cache
+
+    def _display_tags_for_product(self, rowdata):
+        """Combine catalogue, CMS and user tags while respecting explicit rejections."""
+        values = []
+        seen = set()
+        cache = self._load_catalogue_tag_cache()
+        token = str(rowdata["store_product_id"] or "").strip()
+        keys = ([f"daz:{token}"] if token else []) + [f"catalogue:{int(rowdata['id'])}"]
+        rejected = set()
+        explicit_user_tags = set()
+        for key in keys:
+            rejected.update(getattr(self, "_catalogue_rejected_tags", {}).get(key, set()))
+            explicit_user_tags.update(getattr(self, "_catalogue_user_tags", {}).get(key, set()))
+        # A user may deliberately add a tag with the same wording as a rejected
+        # CMS suggestion. Their explicit tag wins; the rejection only suppresses
+        # the CMS/legacy copy, not the user's own tag.
+        rejected.difference_update(explicit_user_tags)
+
+        def add(value):
+            tag = " ".join(str(value or "").split()).strip()
+            if tag and tag.casefold() not in rejected and tag.casefold() not in seen:
+                seen.add(tag.casefold())
+                values.append(tag)
+
+        # The legacy products.tags field can contain stale CMS suggestions. A
+        # persisted rejection must take priority over those older copies too.
+        for tag in self._split_product_tags(rowdata["tags"]):
+            add(tag)
+        for key in keys:
+            for tag in cache.get(key, []):
+                add(tag)
+        return ", ".join(values)
+
     def fill_table(self, table, rows):
         # Disable sorting while rows/cells are populated so columns cannot become
         # temporarily misaligned as Qt reorders partially-filled rows.
@@ -1847,11 +2251,14 @@ class MainWindow:
             table.insertRow(r)
             pid = int(rowdata["id"])
             archive_count = archive_counts.get(pid, 0)
+            display_tags = self._display_tags_for_product(rowdata)
             values = [pid, rowdata["name"], rowdata["creator"], self.display_store_name(rowdata["store"]),
-                      rowdata["store_product_id"], rowdata["category"], rowdata["tags"],
+                      rowdata["store_product_id"], rowdata["category"], display_tags,
                       f"{archive_count} file(s)"]
             for c, val in enumerate(values):
                 item = SortableTableWidgetItem("" if val is None else str(val))
+                if c == 6:
+                    item.setToolTip(display_tags)
                 if c == 0:
                     item.setData(Qt.ItemDataRole.UserRole, pid)
                 elif c == 7:
@@ -1864,20 +2271,59 @@ class MainWindow:
         return self.db.rows("SELECT * FROM products ORDER BY name COLLATE NOCASE")
 
     def refresh_all(self):
+        # A refresh may follow CMS import or tag edits; reload the sidecar metadata once.
+        self._catalogue_tag_cache = None
         rows = self.all_products()
         self.fill_table(self.ui.productsTable, rows)
         self.display_results("catalogue", rows)
         self.ui.recordCountLabel.setText(f"{len(rows)} products")
         current = self.ui.categoryCombo.currentText()
+        self.load_cms_category_cache()
         self.ui.categoryCombo.blockSignals(True)
         self.ui.categoryCombo.clear()
-        self.ui.categoryCombo.addItem("All main types")
-        self.ui.categoryCombo.addItems(BROWSE_TAXONOMY.keys())
+        self.ui.categoryCombo.addItem("All Categories")
+        self.ui.categoryCombo.addItems(self._cms_main_types)
         if current:
             self.ui.categoryCombo.setCurrentText(current)
         self.ui.categoryCombo.blockSignals(False)
         self.refresh_browse_subtypes(rows)
         self.backend_changed()
+        tags_controller = getattr(self, "tags_tab_controller", None)
+        if tags_controller is not None:
+            tags_controller.refresh_products()
+
+    def _metadata_search_keys(self, term):
+        """Return metadata product keys whose CMS categories/keywords or manual tags match."""
+        metadata_db_path = (
+            Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+            if self.settings.get("backend", "SQLite") == "SQLite" else APP_DIR
+        ) / "metadata.sqlite3"
+        if not metadata_db_path.is_file() or not term:
+            return set()
+        connection = None
+        try:
+            connection = sqlite3.connect(str(metadata_db_path))
+            like = f"%{term}%"
+            rows = connection.execute(
+                """SELECT k.product_key FROM cms_keywords k
+                   LEFT JOIN tag_review_decisions rd
+                     ON rd.product_key = k.product_key AND rd.tag = k.keyword COLLATE NOCASE
+                   WHERE k.keyword LIKE ? COLLATE NOCASE
+                     AND (rd.decision IS NULL OR rd.decision != 'rejected')
+                   UNION SELECT product_key FROM user_tags WHERE tag LIKE ? COLLATE NOCASE
+                   UNION SELECT product_key FROM cms_category_paths WHERE category_path LIKE ? COLLATE NOCASE""",
+                (like, like, like),
+            ).fetchall()
+            return {str(row[0]) for row in rows}
+        except sqlite3.Error:
+            return set()
+        finally:
+            if connection is not None:
+                connection.close()
+
+    def _row_matches_metadata_keys(self, row, keys):
+        token = str(row["store_product_id"] or "").strip()
+        return (bool(token) and f"daz:{token}" in keys) or f"catalogue:{int(row['id'])}" in keys
 
     def search_catalogue(self):
         term = self.ui.catalogueSearchEdit.text().strip()
@@ -1889,6 +2335,14 @@ class MainWindow:
             WHERE p.name LIKE ? OR p.creator LIKE ? OR p.store LIKE ? OR p.category LIKE ?
             OR p.tags LIKE ? OR p.store_product_id LIKE ? OR a.path LIKE ? ORDER BY p.name COLLATE NOCASE""",
             (like, like, like, like, like, like, like))
+        found_ids = {int(row["id"]) for row in rows}
+        metadata_keys = self._metadata_search_keys(term)
+        if metadata_keys:
+            for row in self.all_products():
+                if int(row["id"]) not in found_ids and self._row_matches_metadata_keys(row, metadata_keys):
+                    rows.append(row)
+                    found_ids.add(int(row["id"]))
+            rows.sort(key=lambda row: str(row["name"] or "").casefold())
         self.display_results("catalogue", rows)
         self.ui.recordCountLabel.setText(f"{len(rows)} matching products")
 
@@ -1904,9 +2358,25 @@ class MainWindow:
         ]
         where, params = [], []
         for col, value in fields:
-            if value.strip():
+            if not value.strip():
+                continue
+            like = f"%{value.strip()}%"
+            if col == "tags":
+                metadata_keys = self._metadata_search_keys(value.strip())
+                metadata_ids = [
+                    int(row["id"]) for row in self.all_products()
+                    if self._row_matches_metadata_keys(row, metadata_keys)
+                ] if metadata_keys else []
+                if metadata_ids:
+                    placeholders = ",".join("?" for _ in metadata_ids)
+                    where.append(f"(p.tags LIKE ? OR p.id IN ({placeholders}))")
+                    params.extend([like, *metadata_ids])
+                else:
+                    where.append("p.tags LIKE ?")
+                    params.append(like)
+            else:
                 where.append(f"p.{col} LIKE ?")
-                params.append(f"%{value.strip()}%")
+                params.append(like)
         archive = self.ui.advArchiveEdit.text().strip()
         if archive:
             where.append("EXISTS (SELECT 1 FROM archives a WHERE a.product_id=p.id AND a.path LIKE ?)")
@@ -1927,101 +2397,318 @@ class MainWindow:
 
     @staticmethod
     def _split_product_tags(value):
-        """Split the catalogue's simple comma/semicolon-separated tag field."""
-        return [part.strip() for part in re.split(r"[,;]", str(value or "")) if part.strip()]
+        """Split catalogue tags and omit technical/noise labels from display."""
+        invalid = {"default", "artist", "weblinks", "web links"}
+        return [
+            part.strip()
+            for part in re.split(r"[,;]", str(value or ""))
+            if part.strip()
+            and part.strip().casefold() not in invalid
+            and not re.search(r"\.(duf|dsa|dbe|ds|pz2)$", part.strip().casefold())
+        ]
 
     @staticmethod
     def _browse_normalise_label(value):
         """Normalise a known category/tag label for taxonomy alias matching."""
         return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
-    def _browse_row_labels(self, row):
-        """Return only curated classification fields; never use product names or filenames."""
-        return [str(row["category"] or "").strip()] + self._split_product_tags(row["tags"])
+    def load_cms_category_cache(self):
+        """Load only DAZ CMS category paths allowed by the user's root category list."""
+        metadata_db_path = (
+            Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+            if self.settings.get("backend", "SQLite") == "SQLite"
+            else APP_DIR
+        ) / "metadata.sqlite3"
+        paths_by_token = {}
+        paths_by_name = {}
+        product_name_labels = set()
+        approved_paths = {}
+        root_list = Path(__file__).resolve().parent / "data" / "root_categories.txt"
+        try:
+            for raw_path in root_list.read_text(encoding="utf-8").splitlines():
+                parts = [part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip()]
+                if not parts:
+                    continue
+                label = "/".join(parts)
+                normalised_parts = list(parts)
+                while normalised_parts and normalised_parts[0].casefold() in {"default", "content"}:
+                    normalised_parts.pop(0)
+                approved_paths["/".join(normalised_parts).casefold()] = label
+        except OSError:
+            approved_paths = {}
+        if metadata_db_path.is_file():
+            connection = None
+            try:
+                connection = sqlite3.connect(str(metadata_db_path))
+                for (product_name,) in connection.execute(
+                    "SELECT product_name FROM product_metadata WHERE product_name IS NOT NULL AND trim(product_name) <> ''"
+                ):
+                    product_name_labels.add(self._browse_normalise_label(product_name))
+                rows = connection.execute(
+                    """SELECT pm.cms_token, pm.product_name, cp.category_path
+                       FROM product_metadata pm
+                       JOIN cms_category_paths cp ON cp.product_key = pm.product_key
+                       WHERE cp.category_path IS NOT NULL AND trim(cp.category_path) <> ''
+                       ORDER BY pm.cms_token, pm.product_name COLLATE NOCASE,
+                                cp.category_path COLLATE NOCASE"""
+                ).fetchall()
+                for token, product_name, category_path in rows:
+                    token = str(token or "").strip()
+                    name = " ".join(str(product_name or "").split())
+                    path = str(category_path or "").strip()
+                    if not path:
+                        continue
+                    parts = [part.strip() for part in path.replace("\\", "/").split("/") if part.strip()]
+                    while parts and parts[0].casefold() in {"default", "content"}:
+                        parts.pop(0)
+                    normalised_path = "/".join(parts).casefold()
+                    # Ignore any legacy or unfiltered CMS path not explicitly present in the user's list.
+                    if normalised_path not in approved_paths:
+                        continue
+                    path = approved_paths[normalised_path]
+                    if token:
+                        paths_by_token.setdefault(token, []).append(path)
+                    if name:
+                        paths_by_name.setdefault(name.casefold(), []).append(path)
+            except sqlite3.Error:
+                paths_by_token = {}
+                paths_by_name = {}
+                product_name_labels = set()
+            finally:
+                if connection is not None:
+                    connection.close()
+
+        self._cms_category_paths_by_token = {
+            key: sorted(set(values), key=str.casefold) for key, values in paths_by_token.items()
+        }
+        self._cms_category_paths_by_name = {
+            key: sorted(set(values), key=str.casefold) for key, values in paths_by_name.items()
+        }
+        self._cms_product_name_labels = product_name_labels
+
+        # Main types are the user's approved root categories, not DAZ Default Load labels.
+        self._cms_primary_type_by_token = {}
+        self._cms_primary_type_by_name = {}
+        for token, paths in self._cms_category_paths_by_token.items():
+            main_type = self._primary_allowed_category(paths)
+            if main_type:
+                self._cms_primary_type_by_token[token] = main_type
+        for name, paths in self._cms_category_paths_by_name.items():
+            main_type = self._primary_allowed_category(paths)
+            if main_type:
+                self._cms_primary_type_by_name[name] = main_type
+        # Browse menus come from the user's complete approved hierarchy, not only
+        # categories currently attached to products in the CMS cache.
+        self._browse_approved_paths = sorted(set(approved_paths.values()), key=str.casefold)
+        self._cms_main_type_aliases = {
+            self._browse_normalise_label(self._browse_display_main(path.split("/", 1)[0])):
+                self._browse_display_main(path.split("/", 1)[0])
+            for path in self._browse_approved_paths
+        }
+        self._cms_main_types = sorted(set(self._cms_main_type_aliases.values()), key=str.casefold)
+
+        # The user's root list is authoritative for the catalogue's stored Type field too.
+        # Clear legacy/imported types that are not one of the approved root categories.
+        approved_roots = set()
+        # Include roots from the full user list, even if no current product uses one.
+        root_list = Path(__file__).resolve().parent / "data" / "root_categories.txt"
+        try:
+            for raw_path in root_list.read_text(encoding="utf-8").splitlines():
+                cleaned = "/".join(part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip())
+                if cleaned:
+                    root = cleaned.split("/", 1)[0]
+                    approved_roots.add(root.casefold())
+                    # Display aliases such as Wardrobe -> Clothing are also valid
+                    # stored types and must not be blanked during refresh.
+                    approved_roots.add(self._browse_display_main(root).casefold())
+        except OSError:
+            pass
+        if approved_roots:
+            try:
+                # Installer-matched products may have user-defined folder Types that are
+                # intentionally outside the DAZ root taxonomy. Avoid resolving every path
+                # during each UI refresh; only clear invalid CMS-only Types.
+                installer_product_ids = {
+                    str(row["product_id"])
+                    for row in self.db.rows("SELECT DISTINCT product_id FROM archives")
+                }
+                existing_categories = self.db.rows(
+                    "SELECT id, category FROM products WHERE category IS NOT NULL AND trim(category)<>''"
+                )
+                for product in existing_categories:
+                    current_type = str(product["category"] or "").strip()
+                    if (current_type and current_type.casefold() not in approved_roots
+                            and str(product["id"]) not in installer_product_ids):
+                        self.db.execute("UPDATE products SET category='' WHERE id=?", (product["id"],))
+            except Exception:
+                # Keep the catalogue usable if a non-SQLite backend has a different schema.
+                pass
+
+    @staticmethod
+    def _browse_display_main(value):
+        """Use a friendly label for the legacy DAZ Wardrobe root."""
+        return "Clothing" if str(value or "").strip().casefold() == "wardrobe" else str(value or "").strip()
+
+    @staticmethod
+    def _browse_path_parts(path):
+        """Split a category path while tolerating whitespace and legacy container roots."""
+        parts = [part.strip() for part in str(path or "").replace("\\", "/").split("/") if part.strip()]
+        while parts and parts[0].casefold() in {"default", "content"}:
+            parts.pop(0)
+        # These are navigation headings in the DAZ taxonomy, not useful filter levels.
+        parts = [part for part in parts if part.casefold() not in {"by region", "by function"}]
+        return parts
+
+    def _browse_display_levels(self, path):
+        parts = self._browse_path_parts(path)
+        if not parts:
+            return []
+        parts[0] = self._browse_display_main(parts[0])
+        # Three selectors are available. Preserve deeper source paths by joining
+        # any remaining descendants into the third visible label.
+        if len(parts) > 3:
+            parts = parts[:2] + [ " / ".join(parts[2:]) ]
+        return parts
+
+    @staticmethod
+    def _primary_allowed_category(category_paths):
+        """Choose the most frequent allowed root category, with a stable tie-break."""
+        counts = {}
+        for path in category_paths or ():
+            parts = MainWindow._browse_path_parts(path)
+            if parts:
+                root = MainWindow._browse_display_main(parts[0])
+                counts[root] = counts.get(root, 0) + 1
+        if not counts:
+            return ""
+        return sorted(counts, key=lambda value: (-counts[value], value.casefold()))[0]
+
+    def _browse_paths_for_row(self, row):
+        """Return approved category paths for this product only."""
+        token = str(row["store_product_id"] or "").strip()
+        paths = self._cms_category_paths_by_token.get(token, [])
+        if not paths:
+            name = " ".join(str(row["name"] or "").split()).casefold()
+            paths = self._cms_category_paths_by_name.get(name, [])
+        return paths
+
+    def _browse_label_matches(self, left, right):
+        return self._browse_normalise_label(left) == self._browse_normalise_label(right)
 
     def _browse_row_matches_main_type(self, row, main_type):
-        if not main_type or main_type == "All main types":
+        if not main_type or main_type == "All Categories":
             return True
-        allowed = BROWSE_TAXONOMY.get(main_type, {})
-        aliases = {self._browse_normalise_label(main_type)}
-        aliases.update(self._browse_normalise_label(v) for v in BROWSE_MAIN_TYPE_ALIASES.get(main_type, ()))
-        subtype_aliases = set()
-        for subtype in allowed:
-            subtype_aliases.add(self._browse_normalise_label(subtype))
-            subtype_aliases.update(
-                self._browse_normalise_label(v)
-                for v in BROWSE_SUBTYPE_ALIASES.get(main_type, {}).get(subtype, ())
-            )
-        for label in self._browse_row_labels(row):
-            normalised = self._browse_normalise_label(label)
-            if normalised in aliases or normalised in subtype_aliases:
+        return any(
+            levels and self._browse_label_matches(levels[0], main_type)
+            for levels in (self._browse_display_levels(path) for path in self._browse_paths_for_row(row))
+        )
+
+    def _browse_row_matches_subtype(self, row, main_type, subtype):
+        if not subtype or subtype == "All Types":
+            return True
+        for path in self._browse_paths_for_row(row):
+            levels = self._browse_display_levels(path)
+            if len(levels) > 1 and self._browse_label_matches(levels[0], main_type) and self._browse_label_matches(levels[1], subtype):
                 return True
         return False
 
-    def _browse_row_matches_subtype(self, row, main_type, subtype):
-        if not subtype or subtype == "All subtypes":
+    def _browse_row_matches_third_level(self, row, main_type, subtype, third_level):
+        if not third_level or third_level == "All Sub Types":
             return True
-        labels = {self._browse_normalise_label(v) for v in self._browse_row_labels(row)}
-        aliases = {self._browse_normalise_label(subtype)}
-        aliases.update(
-            self._browse_normalise_label(v)
-            for v in BROWSE_SUBTYPE_ALIASES.get(main_type, {}).get(subtype, ())
-        )
-        return bool(labels & aliases)
+        for path in self._browse_paths_for_row(row):
+            levels = self._browse_display_levels(path)
+            if (len(levels) > 2 and self._browse_label_matches(levels[0], main_type)
+                    and self._browse_label_matches(levels[1], subtype)
+                    and self._browse_label_matches(levels[2], third_level)):
+                return True
+        return False
 
     def refresh_browse_subtypes(self, rows=None):
-        """Show only subtypes belonging to the selected curated main type."""
+        """Populate the second selector from every path in the approved root list."""
         selected_main = self.ui.categoryCombo.currentText()
         selected_subtype = self.ui.browseSubtypeCombo.currentText()
-        subtypes = []
-        if selected_main in BROWSE_TAXONOMY:
-            main_labels = {
-                self._browse_normalise_label(selected_main),
-                *(self._browse_normalise_label(value)
-                  for value in BROWSE_MAIN_TYPE_ALIASES.get(selected_main, ())),
-            }
-            subtypes = [
-                subtype for subtype in BROWSE_TAXONOMY[selected_main]
-                if self._browse_normalise_label(subtype) not in main_labels
-            ]
-        self.ui.browseSubtypeCombo.blockSignals(True)
-        self.ui.browseSubtypeCombo.clear()
-        self.ui.browseSubtypeCombo.addItem("All subtypes")
-        self.ui.browseSubtypeCombo.addItems(subtypes)
-        if selected_subtype and self.ui.browseSubtypeCombo.findText(selected_subtype) >= 0:
-            self.ui.browseSubtypeCombo.setCurrentText(selected_subtype)
-        self.ui.browseSubtypeCombo.setEnabled(selected_main in BROWSE_TAXONOMY)
-        self.ui.browseSubtypeCombo.setToolTip(
-            "Choose a subtype for the selected main type."
-            if selected_main in BROWSE_TAXONOMY
-            else "Select a main type first to see its subtypes."
-        )
-        self.ui.browseSubtypeCombo.blockSignals(False)
+        subtype_labels = {}
+        if selected_main and selected_main != "All Categories":
+            for path in getattr(self, "_browse_approved_paths", []):
+                levels = self._browse_display_levels(path)
+                if len(levels) > 1 and self._browse_label_matches(levels[0], selected_main):
+                    label = levels[1]
+                    subtype_labels.setdefault(self._browse_normalise_label(label), label)
+        subtypes = sorted(subtype_labels.values(), key=str.casefold)
+        combo = self.ui.browseSubtypeCombo
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem("All Types")
+        combo.addItems(subtypes)
+        if selected_subtype and combo.findText(selected_subtype) >= 0:
+            combo.setCurrentText(selected_subtype)
+        else:
+            combo.setCurrentIndex(0)
+        combo.blockSignals(False)
+        self.refresh_browse_third_levels()
+
+    def refresh_browse_third_levels(self):
+        selected_main = self.ui.categoryCombo.currentText()
+        selected_subtype = self.ui.browseSubtypeCombo.currentText()
+        combo = self.ui.browseThirdLevelCombo
+        selected_third = combo.currentText()
+        labels = {}
+        if selected_main and selected_main != "All Categories" and selected_subtype and selected_subtype != "All Types":
+            for path in getattr(self, "_browse_approved_paths", []):
+                levels = self._browse_display_levels(path)
+                if (len(levels) > 2 and self._browse_label_matches(levels[0], selected_main)
+                        and self._browse_label_matches(levels[1], selected_subtype)):
+                    labels.setdefault(self._browse_normalise_label(levels[2]), levels[2])
+        values = sorted(labels.values(), key=str.casefold)
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem("All Sub Types")
+        combo.addItems(values)
+        combo.setEnabled(bool(values))
+        if values and selected_third and combo.findText(selected_third) >= 0:
+            combo.setCurrentText(selected_third)
+        else:
+            combo.setCurrentIndex(0)
+        combo.blockSignals(False)
 
     def _browse_main_type_changed(self, *_args):
+        self.ui.browseThirdLevelCombo.setCurrentIndex(0)
         self.refresh_browse_subtypes()
+        self.browse_category()
+
+    def _browse_subtype_changed(self, *_args):
+        self.ui.browseThirdLevelCombo.setCurrentIndex(0)
+        self.refresh_browse_third_levels()
         self.browse_category()
 
     def clear_browse_filters(self):
         self.ui.browseSearchEdit.clear()
         self.ui.categoryCombo.setCurrentIndex(0)
         self.ui.browseSubtypeCombo.setCurrentIndex(0)
+        self.ui.browseThirdLevelCombo.setCurrentIndex(0)
         self.browse_category()
 
     def browse_category(self, *_args):
         cat = self.ui.categoryCombo.currentText()
         subtype = self.ui.browseSubtypeCombo.currentText()
+        third_level = self.ui.browseThirdLevelCombo.currentText()
         term = self.ui.browseSearchEdit.text().strip().casefold()
         all_rows = self.all_products()
-        if cat and cat != "All main types":
+        if cat and cat != "All Categories":
             all_rows = [row for row in all_rows if self._browse_row_matches_main_type(row, cat)]
-        if subtype and subtype != "All subtypes":
+        if subtype and subtype != "All Types":
             all_rows = [row for row in all_rows if self._browse_row_matches_subtype(row, cat, subtype)]
+        if third_level and third_level != "All Sub Types":
+            all_rows = [row for row in all_rows if self._browse_row_matches_third_level(row, cat, subtype, third_level)]
         if term:
             def searchable(row):
                 return " ".join(str(row[key] or "") for key in
                                 ("name", "creator", "store", "store_product_id", "category", "tags")).casefold()
-            all_rows = [row for row in all_rows if term in searchable(row)]
+            metadata_keys = self._metadata_search_keys(term)
+            all_rows = [
+                row for row in all_rows
+                if term in searchable(row) or self._row_matches_metadata_keys(row, metadata_keys)
+            ]
         rows = sorted(all_rows, key=lambda row: str(row["name"] or "").casefold())
         self.display_results("browse", rows)
 
@@ -2627,7 +3314,37 @@ class MainWindow:
                 except Exception: pass
 
 
+    @Slot(object, str)
+    def _on_support_metadata_scan_finished(self, data, error):
+        """Receive support-file scan results on the GUI thread."""
+        result = getattr(self, "_support_scan_wait_result", None)
+        event_loop = getattr(self, "_support_scan_wait_loop", None)
+        if result is not None:
+            result["data"] = data
+            result["error"] = error
+        if event_loop is not None:
+            event_loop.quit()
+
+    @Slot(object, str)
+    def _on_cms_metadata_scan_finished(self, data, error):
+        """Receive worker results on the GUI thread and resume the waiting import."""
+        result = getattr(self, "_cms_metadata_wait_result", None)
+        event_loop = getattr(self, "_cms_metadata_wait_loop", None)
+        if result is not None:
+            result["data"] = data
+            result["error"] = error
+        if event_loop is not None:
+            event_loop.quit()
+
     def import_cms_products(self, update_only=False):
+        if str(self.settings.get("catalogue_mode", "cms_and_installers")) == "installer_only":
+            QMessageBox.information(
+                self.ui, "DAZ CMS Disabled",
+                "This catalogue is set to Installer files only. DAZ CMS import is disabled in this mode. "
+                "Change Catalogue data sources in Settings to use DAZ CMS metadata."
+            )
+            return
+
         """Import all CMS products, or cheaply identify and process only new products."""
         self.save_cms_settings()
         conn = None
@@ -2707,7 +3424,94 @@ class MainWindow:
             roots = self.get_cms_content_roots(conn, schema)
             # Prefer actual CMS content-folder relationships for the main category.
             base_categories, base_category_note = self.get_cms_product_base_categories(conn, schema)
-            # Product tags are personal user-entered keywords, never imported from DAZ CMS.
+
+            # Keep the original DAZ category paths, technical content types and keywords
+            # in the application's separate metadata DB. This is read-only against CMS;
+            # user tags are held in their own table and are never replaced by a refresh.
+            metadata_note = ""
+            metadata_count = 0
+            cms_metadata_by_token = {}
+            cms_main_type_by_token = {}
+            cms_main_type_by_name = {}
+            metadata_db_path = (
+                Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+                if self.settings.get("backend", "SQLite") == "SQLite"
+                else APP_DIR
+            ) / "metadata.sqlite3"
+            try:
+                from metadata import MetadataStore, read_product_metadata
+
+                metadata_store = MetadataStore(metadata_db_path)
+                try:
+                    # Run the potentially lengthy category/type/keyword scan on a worker
+                    # connection. A nested Qt event loop keeps the window responsive while
+                    # the import waits for the metadata result; the worker never touches UI
+                    # widgets or shares the main import connection.
+                    metadata_loop = QEventLoop()
+                    metadata_result = {"data": None, "error": ""}
+                    metadata_worker = CMSMetadataReadWorker(self.cms_connection_values(), schema)
+                    # Keep the worker alive until its queued completion signal is handled.
+                    self._active_cms_metadata_worker = metadata_worker
+                    self._cms_metadata_wait_loop = metadata_loop
+                    self._cms_metadata_wait_result = metadata_result
+                    metadata_worker.signals.finished.connect(
+                        self._on_cms_metadata_scan_finished,
+                        Qt.ConnectionType.DirectConnection,
+                    )
+                    QThreadPool.globalInstance().start(metadata_worker)
+                    self.cmsSummary.setText(
+                        "Scanning DAZ CMS categories and content types in background…"
+                    )
+                    metadata_loop.exec()
+                    self._active_cms_metadata_worker = None
+                    self._cms_metadata_wait_loop = None
+                    self._cms_metadata_wait_result = None
+                    if metadata_result["error"]:
+                        raise RuntimeError(metadata_result["error"])
+                    cms_metadata_by_token = metadata_result["data"] or {}
+                    metadata_records = {
+                        MetadataStore.daz_product_key(cms_token): {
+                            **source_metadata,
+                            "cms_token": cms_token,
+                        }
+                        for cms_token, source_metadata in cms_metadata_by_token.items()
+                    }
+                    self.cmsSummary.setText("Saving DAZ CMS metadata to the local metadata database…")
+                    QApplication.processEvents()
+                    metadata_store.replace_many_cms_metadata(metadata_records, include_keywords=False)
+                    metadata_count = len(cms_metadata_by_token)
+                finally:
+                    metadata_store.close()
+                # The user's approved category hierarchy is authoritative for product Type.
+                for cms_token, source_metadata in cms_metadata_by_token.items():
+                    main_type = self._primary_allowed_category(
+                        metadata_store._filter_category_paths(source_metadata.get("category_paths", []))
+                    )
+                    if main_type:
+                        cms_main_type_by_token[str(cms_token)] = main_type
+                        names = source_metadata.get("product_names", [])
+                        if not names and source_metadata.get("product_name"):
+                            names = [source_metadata.get("product_name")]
+                        for product_name in names:
+                            normalized_name = " ".join(str(product_name or "").split()).casefold()
+                            if normalized_name:
+                                cms_main_type_by_name[normalized_name] = main_type
+
+            except Exception as metadata_exc:
+                # Clear any failed PostgreSQL statement so the existing catalogue
+                # import can continue. The connection remains configured read-only.
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                # A schema/version mismatch must not prevent the existing catalogue
+                # import from completing. Report the metadata problem clearly instead.
+                cms_metadata_by_token = {}
+                cms_main_type_by_token = {}
+                cms_main_type_by_name = {}
+                metadata_note = str(metadata_exc)
+
+            # CMS keywords belong in metadata.sqlite3, not in the personal Tags field.
             cms_tags_by_product = {}
             # Match CMS store names to the user's configured store/prefix list.
             configured_stores = self.db.rows("SELECT name,prefix FROM stores WHERE prefix<>''")
@@ -2716,7 +3520,25 @@ class MainWindow:
             configured_store_map = {normalise_store_name(row["name"]): row for row in configured_stores}
             # Support metadata may still help infer product/store metadata, but Support
             # artwork is deliberately never assigned as a catalogue thumbnail.
-            support_lookup = self.support_metadata_for_roots(roots)
+            support_loop = QEventLoop()
+            support_result = {"data": None, "error": ""}
+            support_worker = SupportMetadataScanWorker(roots)
+            self._active_support_scan_worker = support_worker
+            self._support_scan_wait_loop = support_loop
+            self._support_scan_wait_result = support_result
+            support_worker.signals.finished.connect(
+                self._on_support_metadata_scan_finished,
+                Qt.ConnectionType.DirectConnection,
+            )
+            self.cmsSummary.setText("Scanning Runtime/Support metadata in background…")
+            QThreadPool.globalInstance().start(support_worker)
+            support_loop.exec()
+            self._active_support_scan_worker = None
+            self._support_scan_wait_loop = None
+            self._support_scan_wait_result = None
+            if support_result["error"]:
+                raise RuntimeError("Support metadata scan failed: " + support_result["error"])
+            support_lookup = support_result["data"] or {}
             imported = skipped = 0
             stores_assigned = prefixes_assigned = 0
             categories_inferred = 0
@@ -2752,22 +3574,13 @@ class MainWindow:
                 # the sole automatic source of product artwork; unmatched products stay blank.
                 resolved_thumb = ""
                 status = "Awaiting installer image match"
-                # Use the base directory as the primary category source. Match on token
-                # and normalized name; only use name-only matching if the token is absent.
-                product_category = base_categories.get((str(token or "").strip(), name.casefold().strip()))
-                if product_category is None and not str(token or "").strip():
-                    candidates = [value for (candidate_token, candidate_name), value in base_categories.items()
-                                  if candidate_name == name.casefold().strip()]
-                    if len(candidates) == 1:
-                        product_category = candidates[0]
-                category = product_category["primary"] if product_category else ""
-                if product_category and len(product_category["all"]) > 1:
-                    multi_root_products += 1
-                if not category:
-                    support_matches = support_lookup.get(name.casefold().strip(), [])
-                    support_categories = {m.get("category", "").strip() for m in support_matches
-                                          if m.get("category", "").strip()}
-                    category = next(iter(support_categories)) if len(support_categories) == 1 else ""
+                # The user's approved root-category list is the only automatic Type source.
+                # No match means leave Type blank rather than falling back to an unapproved label.
+                cms_token_text = str(token or "").strip()
+                category = (
+                    cms_main_type_by_token.get(cms_token_text, "")
+                    or cms_main_type_by_name.get(" ".join(name.split()).casefold(), "")
+                )
                 cms_tags = cms_tags_by_product.get(str(cms_product_id), "")
                 # Prefer the configured store spelling and prefix when the CMS store name
                 # matches one of the user's entries (case/punctuation insensitive).
@@ -2841,14 +3654,28 @@ class MainWindow:
                     existing = self.db.rows("SELECT id FROM products WHERE lower(name)=lower(?) AND store_product_id=? LIMIT 1", (name, str(token)))
                 if existing:
                     skipped += 1
-                    # Re-running the CMS import enriches missing metadata, but does not
-                    # overwrite categories, store names, or prefixes already entered by hand.
-                    current = self.db.rows("SELECT category,store,store_prefix,tags FROM products WHERE id=?", (existing[0]["id"],))
+                    # Installer-folder Type is authoritative whenever a matched archive exists.
+                    installer_type = self._installer_type_for_product(existing[0]["id"])
+                    if installer_type:
+                        category, subtype = installer_type
+                        self.db.execute(
+                            "UPDATE products SET category=?, category_subtype=? WHERE id=?",
+                            (category, subtype, existing[0]["id"])
+                        )
+                    # CMS may enrich metadata but must not overwrite installer-folder Types.
+                    current = self.db.rows("SELECT category,category_subtype,store,store_prefix,tags FROM products WHERE id=?", (existing[0]["id"],))
                     if current:
                         updates = {}
-                        if category and not str(current[0]["category"] or "").strip():
-                            updates["category"] = category
-                            categories_inferred += 1
+                        if category and not installer_type and (
+                            (
+                                str(token or "").strip() in cms_main_type_by_token
+                                or " ".join(name.split()).casefold() in cms_main_type_by_name
+                            )
+                            or not str(current[0]["category"] or "").strip()
+                        ):
+                            if str(current[0]["category"] or "").strip() != category:
+                                updates["category"] = category
+                                categories_inferred += 1
                         if store_name and not str(current[0]["store"] or "").strip():
                             updates["store"] = store_name
                             stores_assigned += 1
@@ -2861,10 +3688,10 @@ class MainWindow:
                 else:
                     # Import only into the catalogue DB. No SQL writes are sent to the DAZ CMS.
                     self.db.execute("""INSERT INTO products
-                        (name, creator, store, store_product_id, store_prefix, category, tags,
+                        (name, creator, store, store_product_id, store_prefix, category, category_subtype, tags,
                          thumbnail_path, description, cms_guid, cms_store_id, cms_thumbnail_path, thumbnail_status)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (name, str(artists or ""), store_name, str(token or ""), store_prefix, category, "",
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (name, str(artists or ""), store_name, str(token or ""), store_prefix, category, "", "",
                          resolved_thumb, str(description or ""), str(guid or ""), str(store_id or ""),
                          str(thumb_path or ""), status))
                     imported += 1
@@ -2889,7 +3716,8 @@ class MainWindow:
                 f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
                 f"DAZ CMS connection remained read-only. "
-                + (f"Note: {base_category_note}. " if base_category_note else "Categories primarily use DAZ CMS base directories. ")
+                + "Main Types, subtypes and CMS keywords are restricted to the user's supplied allowlists. "
+                + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
                 + "Runtime/Support artwork is not assigned; run Installer Matching to locate suitable product images."
             )
             QMessageBox.information(self.ui, "CMS catalogue operation complete", self.cmsSummary.text())
@@ -3096,6 +3924,10 @@ class MainWindow:
         self.installerSummary = widget(QLabel, "installerSummary")
         self.installerReport = widget(QTableWidget, "installerReport")
         browse = widget(QPushButton, "browseInstallerRootButton")
+        mapping_button = QPushButton("Manage Type Mappings…", self.installerTab)
+        mapping_button.setToolTip("Map installer-folder names to catalogue Types and optional subtypes.")
+        self.installerTab.findChild(QHBoxLayout, "installerActionsLayout").addWidget(mapping_button)
+        mapping_button.clicked.connect(self.manage_installer_type_mappings)
         copy_selected_button = widget(QPushButton, "copySelectedInstallerRowsButton")
         copy_all_button = widget(QPushButton, "copyAllInstallerRowsButton")
 
@@ -3169,6 +4001,171 @@ class MainWindow:
         path = QFileDialog.getExistingDirectory(self.ui, "Choose installer folder", self.installerRootEdit.text().strip())
         if path:
             self.installerRootEdit.setText(path)
+
+    def manage_installer_type_mappings(self):
+        """Edit persistent mappings from installer folder names to catalogue Types."""
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QDialogButtonBox, QHeaderView
+
+        dialog = QDialog(self.ui)
+        dialog.setWindowTitle("Installer Folder Type Mappings")
+        dialog.resize(760, 420)
+        layout = QVBoxLayout(dialog)
+        help_label = QLabel(
+            "The first folder below the configured installer root determines the Type. "
+            "Unmapped folders use their own folder name. Add a mapping to rename a Type "
+            "or assign a subtype; DAZ CMS categories never override installer-folder Types."
+        )
+        help_label.setWordWrap(True)
+        layout.addWidget(help_label)
+        table = QTableWidget(dialog)
+        table.setColumnCount(3)
+        table.setHorizontalHeaderLabels(["Installer folder name", "Catalogue Type", "Subtype (optional)"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setRowCount(0)
+        mappings = self.settings.get("installer_type_mappings", {})
+        if not isinstance(mappings, dict):
+            mappings = {}
+        for folder, mapping in sorted(mappings.items(), key=lambda item: str(item[0]).casefold()):
+            if not isinstance(mapping, dict):
+                mapping = {"type": str(mapping or ""), "subtype": ""}
+            row = table.rowCount()
+            table.insertRow(row)
+            for col, value in enumerate((folder, mapping.get("type", ""), mapping.get("subtype", ""))):
+                table.setItem(row, col, QTableWidgetItem(str(value or "")))
+        layout.addWidget(table)
+        actions = QHBoxLayout()
+        add_button = QPushButton("Add Mapping", dialog)
+        remove_button = QPushButton("Remove Selected", dialog)
+        actions.addWidget(add_button)
+        actions.addWidget(remove_button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+        add_button.clicked.connect(lambda: table.insertRow(table.rowCount()))
+        remove_button.clicked.connect(lambda: [table.removeRow(index) for index in sorted(
+            {item.row() for item in table.selectedItems()}, reverse=True
+        )])
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, dialog
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        updated = {}
+        for row in range(table.rowCount()):
+            folder = table.item(row, 0).text().strip() if table.item(row, 0) else ""
+            mapped_type = table.item(row, 1).text().strip() if table.item(row, 1) else ""
+            subtype = table.item(row, 2).text().strip() if table.item(row, 2) else ""
+            if folder and mapped_type:
+                updated[folder] = {"type": mapped_type, "subtype": subtype}
+        self.settings["installer_type_mappings"] = updated
+        try:
+            SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+        except Exception as exc:
+            QMessageBox.critical(self.ui, "Could not save Type mappings", str(exc))
+            return
+        changed = self.reapply_installer_types()
+        self.refresh_all()
+        QMessageBox.information(
+            self.ui, "Type mappings saved",
+            f"Saved {len(updated):,} folder mapping(s). Updated Types for {changed:,} product(s). "
+            "Products without a matched installer archive are unchanged."
+        )
+
+    def _installer_types_for_products(self):
+        """Resolve folder-derived Types in one archive query, avoiding per-product DB lookups."""
+        root_text = str(self.settings.get("installer_root", "") or "").strip()
+        if not root_text:
+            return {}
+        root = Path(root_text).expanduser()
+        if not root.is_dir():
+            return {}
+        mapping_values = self.settings.get("installer_type_mappings", {})
+        mappings = {
+            str(folder).strip().casefold(): value
+            for folder, value in mapping_values.items()
+            if str(folder).strip()
+        } if isinstance(mapping_values, dict) else {}
+        resolved = {}
+        for row in self.db.rows("SELECT product_id, path FROM archives ORDER BY product_id, path"):
+            product_id = str(row["product_id"])
+            if product_id in resolved:
+                continue
+            try:
+                archive = Path(str(row["path"] or "")).expanduser()
+                relative = archive.resolve().relative_to(root.resolve())
+                folder = relative.parts[0] if len(relative.parts) > 1 else root.name
+            except (OSError, ValueError):
+                continue
+            mapping = mappings.get(folder.casefold())
+            if isinstance(mapping, dict):
+                mapped_type = str(mapping.get("type") or "").strip()
+                subtype = str(mapping.get("subtype") or "").strip()
+                if mapped_type:
+                    resolved[product_id] = (mapped_type, subtype)
+            elif mapping:
+                resolved[product_id] = (str(mapping).strip(), "")
+            else:
+                resolved[product_id] = (folder, "")
+        return resolved
+
+    def _installer_type_for_product(self, product_id):
+        """Resolve Type from saved installer paths; CMS metadata is deliberately ignored."""
+        root_text = str(self.settings.get("installer_root", "") or "").strip()
+        if not root_text:
+            return None
+        root = Path(root_text).expanduser()
+        if not root.is_dir():
+            return None
+        rows = self.db.rows("SELECT path FROM archives WHERE product_id=? ORDER BY path", (product_id,))
+        mapping_values = self.settings.get("installer_type_mappings", {})
+        mappings = {
+            str(folder).strip().casefold(): value
+            for folder, value in mapping_values.items()
+            if str(folder).strip()
+        } if isinstance(mapping_values, dict) else {}
+        for row in rows:
+            try:
+                archive = Path(str(row["path"] or "")).expanduser()
+                relative = archive.resolve().relative_to(root.resolve())
+                folder = relative.parts[0] if len(relative.parts) > 1 else root.name
+            except (OSError, ValueError):
+                continue
+            mapping = mappings.get(folder.casefold())
+            if isinstance(mapping, dict):
+                mapped_type = str(mapping.get("type") or "").strip()
+                subtype = str(mapping.get("subtype") or "").strip()
+                if mapped_type:
+                    return mapped_type, subtype
+            elif mapping:
+                return str(mapping).strip(), ""
+            return folder, ""
+        return None
+
+    def reapply_installer_types(self):
+        """Reapply folder-derived Types to every product with a saved installer match."""
+        resolved_products = self._installer_types_for_products()
+        if not resolved_products:
+            return 0
+        products = self.db.rows("SELECT id, category, category_subtype FROM products")
+        updates = []
+        for product in products:
+            resolved = resolved_products.get(str(product["id"]))
+            if not resolved:
+                continue
+            mapped_type, subtype = resolved
+            if (str(product["category"] or "") != mapped_type
+                    or str(product["category_subtype"] or "") != subtype):
+                updates.append((mapped_type, subtype, product["id"]))
+        for mapped_type, subtype, product_id in updates:
+            self.db.execute(
+                "UPDATE products SET category=?, category_subtype=? WHERE id=?",
+                (mapped_type, subtype, product_id)
+            )
+        return len(updates)
 
     def save_installer_root(self):
         root = self.installerRootEdit.text().strip()
@@ -3362,6 +4359,14 @@ class MainWindow:
             existing = self.db.rows("SELECT id FROM archives WHERE product_id=? AND path=? LIMIT 1", (product["id"], str(archive)))
             if not existing:
                 self.db.execute("INSERT INTO archives(product_id,path) VALUES (?,?)", (product["id"], str(archive)))
+            # Installer-folder classification has priority over CMS, including combined mode.
+            resolved_type = self._installer_type_for_product(product["id"])
+            if resolved_type:
+                mapped_type, subtype = resolved_type
+                self.db.execute(
+                    "UPDATE products SET category=?, category_subtype=? WHERE id=?",
+                    (mapped_type, subtype, product["id"])
+                )
             if image_path and (
                 str(product["detail_image_path"] or "").strip() != image_path
                 or str(product["thumbnail_path"] or "").strip() != image_path
@@ -3579,6 +4584,13 @@ class MainWindow:
     def edit_product_from_details(self):
         if self.current_details_product_id is not None:
             self.edit_product_by_id(self.current_details_product_id)
+
+    def add_tags_tab(self):
+        """Load the separately designed, product-first Tags tab."""
+        from tags_tab import TagsTabController
+
+        self.tags_tab_controller = TagsTabController(self, load_ui)
+        self.ui.mainTabs.addTab(self.tags_tab_controller.widget, "Tags")
 
     def add_thumbnail_cache_tab(self):
         """Load the Designer-built Thumbnail Cache tab and connect its behaviour."""
@@ -3958,7 +4970,7 @@ def main():
                     continue
                 return 1
 
-            QMessageBox.critical(None, "Startup error", str(exc))
+            QMessageBox.critical(None, "Startup error", f"{exc}\n\n{traceback.format_exc()}")
             return 1
 
     window.ui.showMaximized()

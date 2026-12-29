@@ -23,7 +23,7 @@
    <item>
     <widget class="QLabel" name="dialogHeading">
      <property name="styleSheet">
-      <string>background: transparent; border: none; border-radius: 0; padding: 0; font-size: 18px; font-weight: 600;</string>
+      <string>background: transparent; border: none; border-radius: 0; padding: 0; font-size: 22px; font-weight: 600;</string>
      </property>
      <property name="text">
       <string>Product details</string>
@@ -96,7 +96,7 @@
      <item row="5" column="0">
       <widget class="QLabel" name="categoryLabel">
        <property name="text">
-        <string>Product type / Category</string>
+        <string>Category / Type</string>
        </property>
       </widget>
      </item>
@@ -116,11 +116,8 @@
      </item>
      <item row="6" column="1">
       <widget class="QLineEdit" name="tagsEdit">
-       <property name="text">
-        <string/>
-       </property>
        <property name="placeholderText">
-        <string>e.g. Alley, Cloud, Dress - please note the space after the comma - it is required!!!!</string>
+        <string>Separate tags with commas or semicolons (for example: HDRI, Dress, Materials).</string>
        </property>
       </widget>
      </item>
@@ -256,7 +253,7 @@
    <item>
     <widget class="QLabel" name="archivesHelpLabel">
      <property name="text">
-      <string>Add one or more ZIP, RAR, 7z, EXE or other package files. This only records the paths, it does not extract or install any content</string>
+      <string>Add one or more ZIP, RAR, 7z, EXE or other package files. This records the paths only; it does not extract or install any content.</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>

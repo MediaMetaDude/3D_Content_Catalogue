@@ -1,129 +1,280 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
- <class>BrowseByTypeTabForm</class>
+ <class>browseTab</class>
  <widget class="QWidget" name="browseTab">
-       <attribute name="title">
-        <string>Browse by Type</string>
-       </attribute>
-       <layout class="QVBoxLayout" name="browseLayout">
-        <item>
-         <layout class="QHBoxLayout" name="browseSearchLayout">
-          <item>
-           <widget class="QLabel" name="browseSearchLabel">
-            <property name="text"><string>Find products:</string></property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QLineEdit" name="browseSearchEdit">
-            <property name="placeholderText"><string>Search product, creator, store, type or tag…</string></property>
-           </widget>
-          </item>
-         </layout>
-        </item>
-        <item>
-         <layout class="QHBoxLayout" name="browseToolbar">
-          <item>
-           <widget class="QLabel" name="browseTypeLabel">
-            <property name="sizePolicy">
-             <sizepolicy hsizetype="Fixed" vsizetype="Preferred">
-              <horstretch>0</horstretch>
-              <verstretch>0</verstretch>
-             </sizepolicy>
-            </property>
-            <property name="minimumSize">
-             <size>
-              <width>100</width>
-              <height>0</height>
-             </size>
-            </property>
-            <property name="text">
-             <string>Main type:</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QComboBox" name="categoryCombo">
-            <property name="minimumSize">
-             <size>
-              <width>170</width>
-              <height>0</height>
-             </size>
-            </property>
-            <property name="toolTip"><string>Choose a main product category</string></property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QLabel" name="browseSubtypeLabel">
-            <property name="text"><string>Subtype:</string></property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QComboBox" name="browseSubtypeCombo">
-            <property name="minimumSize">
-             <size><width>170</width><height>0</height></size>
-            </property>
-            <property name="toolTip"><string>Choose a curated subtype for the selected main type</string></property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="browseClearButton">
-            <property name="minimumSize"><size><width>85</width><height>0</height></size></property>
-            <property name="text"><string>Clear</string></property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QPushButton" name="browseButton">
-            <property name="minimumSize">
-             <size>
-              <width>125</width>
-              <height>0</height>
-             </size>
-            </property>
-            <property name="text">
-             <string>Show Products</string>
-            </property>
-           </widget>
-          </item>
-         </layout>
-        </item>
-                <item>
-         <layout class="QHBoxLayout" name="browseViewModeLayout">
-          <item><widget class="QLabel" name="browseViewModeLabel"><property name="text"><string>Results view:</string></property></widget></item>
-          <item><widget class="QComboBox" name="browseViewModeCombo"><item><property name="text"><string>Text</string></property></item><item><property name="text"><string>Thumbnails</string></property></item></widget></item>
-          <item><spacer name="browseViewModeSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
-         </layout>
-        </item>
-        <item>
-         <widget class="QStackedWidget" name="browseResultsStack">
-          <property name="currentIndex"><number>0</number></property>
-          <widget class="QWidget" name="browseTablePage">
-           <layout class="QVBoxLayout" name="browseTablePageLayout">
-            <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
-            <item>
-             <widget class="QTableWidget" name="browseResultsTable">
-          <property name="editTriggers">
-           <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
-          </property>
-          <property name="alternatingRowColors">
-           <bool>true</bool>
-          </property>
-          <property name="selectionBehavior">
-           <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
-          </property>
-         </widget>
-            </item>
-           </layout>
-          </widget>
-          <widget class="QWidget" name="browseThumbnailPage">
-           <layout class="QVBoxLayout" name="browseThumbnailPageLayout">
-            <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
-            <item><widget class="QListWidget" name="browseThumbnailGrid"/></item>
-           </layout>
-          </widget>
-         </widget>
-        </item>
-       </layout>
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1280</width>
+    <height>720</height>
+   </rect>
+  </property>
+  <layout class="QVBoxLayout" name="browseLayout">
+   <item>
+    <layout class="QHBoxLayout" name="browseSearchLayout">
+     <item>
+      <widget class="QLabel" name="browseSearchLabel">
+       <property name="text">
+        <string>Find products:</string>
+       </property>
       </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="browseSearchEdit">
+       <property name="placeholderText">
+        <string>Search product, creator, store, type or tag…</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="browseTypeDisclaimer">
+     <property name="text">
+      <string>Browse by Type uses information supplied by DAZ to suggest relevant products. This information may be incomplete or inaccurate, so some suitable products may not appear in the results. Use the search box to narrow results, or the Advanced search for a more detailed search.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="browseToolbar">
+     <item>
+      <widget class="QLabel" name="browseTypeLabel">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Fixed" vsizetype="Preferred">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="minimumSize">
+        <size>
+         <width>0</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>60</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Category</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="categoryCombo">
+       <property name="minimumSize">
+        <size>
+         <width>170</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="toolTip">
+        <string>Choose a main product category</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="browseSubtypeLabel">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="minimumSize">
+        <size>
+         <width>55</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>40</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Type</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="browseSubtypeCombo">
+       <property name="minimumSize">
+        <size>
+         <width>170</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="toolTip">
+        <string>Choose a curated subtype for the selected main type</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="browseThirdLevelLabel">
+       <property name="minimumSize">
+        <size>
+         <width>55</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>60</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Sub Type</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="browseThirdLevelCombo">
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+       <property name="minimumSize">
+        <size>
+         <width>170</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="toolTip">
+        <string>Choose a third-level category when available</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="browseClearButton">
+       <property name="minimumSize">
+        <size>
+         <width>85</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Clear</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="browseButton">
+       <property name="minimumSize">
+        <size>
+         <width>125</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Show Products</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="browseViewModeLayout">
+     <item>
+      <widget class="QLabel" name="browseViewModeLabel">
+       <property name="text">
+        <string>Results view:</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="browseViewModeCombo">
+       <item>
+        <property name="text">
+         <string>Text</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>Thumbnails</string>
+        </property>
+       </item>
+      </widget>
+     </item>
+     <item>
+      <spacer name="browseViewModeSpacer">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QStackedWidget" name="browseResultsStack">
+     <property name="currentIndex">
+      <number>0</number>
+     </property>
+     <widget class="QWidget" name="browseTablePage">
+      <layout class="QVBoxLayout" name="browseTablePageLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QTableWidget" name="browseResultsTable">
+         <property name="editTriggers">
+          <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
+         </property>
+         <property name="alternatingRowColors">
+          <bool>true</bool>
+         </property>
+         <property name="selectionBehavior">
+          <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="browseThumbnailPage">
+      <layout class="QVBoxLayout" name="browseThumbnailPageLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QListWidget" name="browseThumbnailGrid"/>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+  </layout>
+ </widget>
  <resources/>
  <connections/>
 </ui>
