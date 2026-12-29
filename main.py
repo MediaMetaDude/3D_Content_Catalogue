@@ -2497,23 +2497,21 @@ class MainWindow:
             pass
         if approved_roots:
             try:
-                installer_types = self._installer_types_for_products()
+                # Installer-matched products may have user-defined folder Types that are
+                # intentionally outside the DAZ root taxonomy. Avoid resolving every path
+                # during each UI refresh; only clear invalid CMS-only Types.
+                installer_product_ids = {
+                    str(row["product_id"])
+                    for row in self.db.rows("SELECT DISTINCT product_id FROM archives")
+                }
                 existing_categories = self.db.rows(
                     "SELECT id, category FROM products WHERE category IS NOT NULL AND trim(category)<>''"
                 )
                 for product in existing_categories:
                     current_type = str(product["category"] or "").strip()
-                    if current_type and current_type.casefold() not in approved_roots:
-                        # Preserve folder-derived Types even when users have custom folder names.
-                        installer_type = installer_types.get(str(product["id"]))
-                        if installer_type:
-                            mapped_type, subtype = installer_type
-                            self.db.execute(
-                                "UPDATE products SET category=?, category_subtype=? WHERE id=?",
-                                (mapped_type, subtype, product["id"])
-                            )
-                        else:
-                            self.db.execute("UPDATE products SET category='' WHERE id=?", (product["id"],))
+                    if (current_type and current_type.casefold() not in approved_roots
+                            and str(product["id"]) not in installer_product_ids):
+                        self.db.execute("UPDATE products SET category='' WHERE id=?", (product["id"],))
             except Exception:
                 # Keep the catalogue usable if a non-SQLite backend has a different schema.
                 pass
@@ -3434,7 +3432,7 @@ class MainWindow:
                     )
                     QThreadPool.globalInstance().start(metadata_worker)
                     self.cmsSummary.setText(
-                        "Scanning DAZ CMS categories, content types and keywords in background…"
+                        "Scanning DAZ CMS categories and content types in background…"
                     )
                     metadata_loop.exec()
                     self._active_cms_metadata_worker = None
