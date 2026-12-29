@@ -11,7 +11,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -34,6 +34,12 @@ class TagsTabController:
         self.main = main_window
         self.widget = load_ui("TagsTab.ui")
         self.ui = self.widget
+        # QUiLoader returns a QWidget tree rather than a generated Python form;
+        # expose named child objects for convenient, stable access below.
+        for child in self.ui.findChildren(QObject):
+            name = child.objectName()
+            if name:
+                setattr(self.ui, name, child)
         self.current_product = None
         self.current_product_key = ""
         self.selected_tags: set[str] = set()
@@ -78,7 +84,7 @@ class TagsTabController:
         if settings.get("backend", "SQLite") == "SQLite":
             root = Path(settings.get("sqlite_path") or (Path.home() / "3D_Content_Catalogue" / "catalogue.sqlite3")).expanduser().parent
         else:
-            root = Path(self.main.APP_DIR)
+            root = Path.home() / "3D_Content_Catalogue"
         return root / "metadata.sqlite3"
 
     def _products(self) -> list[dict]:
