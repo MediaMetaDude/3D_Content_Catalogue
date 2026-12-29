@@ -1,3 +1,8 @@
+# DAZ catalogue tag vocabulary: one approved tag per line.
+# Lines beginning with # are explanatory comments, not tags.
+# Context-sensitive tag: External is valid, but must be interpreted with the product's
+# category and content path. Environments > Buildings > External must not return figures
+# merely because their Anatomy content also carries the External keyword.
 3delight
 Abberation
 Accessories
@@ -156,6 +161,7 @@ Explosives
 Expression
 Expressions
 Exterior
+# Keep External; use category/product/path context when matching it.
 External
 Eye Colors
 Eye Makeup
