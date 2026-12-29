@@ -33,37 +33,6 @@
       </widget>
      </item>
      <item>
-      <widget class="QLabel" name="catalogueViewModeLabel">
-       <property name="sizePolicy">
-        <sizepolicy hsizetype="Maximum" vsizetype="Preferred">
-         <horstretch>0</horstretch>
-         <verstretch>0</verstretch>
-        </sizepolicy>
-       </property>
-       <property name="text">
-        <string>Results view:</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QComboBox" name="catalogueViewModeCombo">
-       <item>
-        <property name="text">
-         <string>Text</string>
-        </property>
-       </item>
-       <item>
-        <property name="text">
-         <string>Thumbnails</string>
-        </property>
-       </item>
-      </widget>
-     </item>
-    </layout>
-   </item>
-   <item>
-    <layout class="QHBoxLayout" name="catalogueViewModeLayout">
-     <item>
       <widget class="QPushButton" name="catalogueSearchButton">
        <property name="minimumSize">
         <size>
@@ -89,35 +58,79 @@
        </property>
       </widget>
      </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="catalogueViewModeLayout">
      <item>
-      <widget class="QPushButton" name="productDetailsToggleButton">
+      <widget class="QLabel" name="catalogueViewModeLabel">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Maximum" vsizetype="Preferred">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="text">
+        <string>Results view:</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="catalogueViewModeCombo">
+       <property name="maximumSize">
+        <size>
+         <width>100</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <item>
+        <property name="text">
+         <string>Text</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>Thumbnails</string>
+        </property>
+       </item>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="addProductButton">
        <property name="minimumSize">
         <size>
          <width>125</width>
          <height>0</height>
         </size>
        </property>
-       <property name="toolTip">
-        <string>Show or hide the Product Details panel</string>
-       </property>
        <property name="text">
-        <string>Hide Details</string>
+        <string>Add Product…</string>
        </property>
       </widget>
      </item>
      <item>
-      <widget class="QPushButton" name="refreshInstallationStatusButton">
+      <widget class="QPushButton" name="editProductButton">
        <property name="minimumSize">
         <size>
-         <width>150</width>
+         <width>125</width>
          <height>0</height>
         </size>
        </property>
-       <property name="toolTip">
-        <string>Reload installed product names from DAZ CMS after installing or uninstalling with DIM</string>
+       <property name="text">
+        <string>Edit Selected…</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="deleteProductButton">
+       <property name="minimumSize">
+        <size>
+         <width>125</width>
+         <height>0</height>
+        </size>
        </property>
        <property name="text">
-        <string>Refresh Install Status</string>
+        <string>Delete Selected</string>
        </property>
       </widget>
      </item>
@@ -200,41 +213,16 @@
    <item>
     <layout class="QHBoxLayout" name="catalogueButtons">
      <item>
-      <widget class="QPushButton" name="addProductButton">
-       <property name="minimumSize">
-        <size>
-         <width>125</width>
-         <height>0</height>
-        </size>
-       </property>
+      <widget class="QPushButton" name="sortByStore">
        <property name="text">
-        <string>Add Product…</string>
+        <string>Sort By Store</string>
        </property>
       </widget>
      </item>
      <item>
-      <widget class="QPushButton" name="editProductButton">
-       <property name="minimumSize">
-        <size>
-         <width>125</width>
-         <height>0</height>
-        </size>
-       </property>
+      <widget class="QPushButton" name="sortByVendor">
        <property name="text">
-        <string>Edit Selected…</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="deleteProductButton">
-       <property name="minimumSize">
-        <size>
-         <width>125</width>
-         <height>0</height>
-        </size>
-       </property>
-       <property name="text">
-        <string>Delete Selected</string>
+        <string>Sort By Vendor</string>
        </property>
       </widget>
      </item>
