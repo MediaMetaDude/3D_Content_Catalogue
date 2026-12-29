@@ -159,7 +159,7 @@ class MetadataStore:
         allowed = {}
         for value in values:
             label = str(value or "").strip()
-            if not label or label.startswith("#"):
+            if not label or label.startswith("#") or label.casefold() in {"weblinks", "web links"}:
                 continue
             # Never treat filenames/extensions as tags. DAZ supplies many file
             # extensions, so recognise extension-shaped suffixes generically.
@@ -190,7 +190,7 @@ class MetadataStore:
             # "Default" is a CMS placeholder, not a useful catalogue tag.
             # External is deliberately retained; category/path filters provide context.
             if (re.search(r"\.[a-z0-9]{1,5}$", key)
-                    or key in {"default", product_name, creator, "artist"}):
+                    or key in {"default", product_name, creator, "artist", "weblinks", "web links"}):
                 continue
             canonical = self._allowed_tags[key]
             kept.setdefault(key, canonical)
@@ -280,7 +280,7 @@ class MetadataStore:
                 key = tag.casefold()
                 if (key not in self._allowed_tags
                         or re.search(r"\.[a-z0-9]{1,5}$", key)
-                        or key in {"default", "artist"}
+                        or key in {"default", "artist", "weblinks", "web links"}
                         or self.connection.execute(
                             """SELECT 1 FROM product_metadata
                                WHERE lower(trim(product_name)) = ?
@@ -457,8 +457,10 @@ class MetadataStore:
                 [(key, path, filename, keyword, is_vendor) for path, filename, keyword, is_vendor in context_rows],
             )
 
-    def replace_many_cms_metadata(self, records: Mapping[str, Mapping[str, Any]]) -> None:
-        """Replace many CMS records in one SQLite transaction; preserve all user tags."""
+    def replace_many_cms_metadata(
+        self, records: Mapping[str, Mapping[str, Any]], *, include_keywords: bool = True
+    ) -> None:
+        """Replace CMS metadata in one transaction; optionally preserve existing keyword scans."""
         product_rows = []
         category_rows = []
         type_rows = []
@@ -491,22 +493,21 @@ class MetadataStore:
                 creators[0] if creators else metadata.get("creator", "") or ""
             ).strip()
             product_categories = self._filter_category_paths(metadata.get("category_paths", []))
-            product_paths = self._normalise_content_paths(metadata.get("content_paths", []))
-            product_contexts = self._normalise_keyword_contexts(metadata.get("keyword_contexts", []))
-            keyword_rows.extend(
-                (key, value) for value in self._filter_contextual_cms_keywords(
-                    metadata.get("keywords", []), product_name_for_tags, creator_for_tags,
-                    product_categories, product_paths, product_contexts
+            if include_keywords:
+                product_paths = self._normalise_content_paths(metadata.get("content_paths", []))
+                product_contexts = self._normalise_keyword_contexts(metadata.get("keyword_contexts", []))
+                keyword_rows.extend(
+                    (key, value) for value in self._filter_contextual_cms_keywords(
+                        metadata.get("keywords", []), product_name_for_tags, creator_for_tags,
+                        product_categories, product_paths, product_contexts
+                    )
                 )
-            )
+                content_path_rows.extend((key, path, filename) for path, filename in product_paths)
+                keyword_context_rows.extend(
+                    (key, path, filename, keyword, is_vendor)
+                    for path, filename, keyword, is_vendor in product_contexts
+                )
             default_type_rows.extend((key, value) for value in self._clean_values(metadata.get("default_load_types", [])))
-            content_path_rows.extend(
-                (key, path, filename) for path, filename in product_paths
-            )
-            keyword_context_rows.extend(
-                (key, path, filename, keyword, is_vendor)
-                for path, filename, keyword, is_vendor in product_contexts
-            )
 
         if not product_rows:
             return
@@ -522,35 +523,38 @@ class MetadataStore:
                     creator=excluded.creator,
                     updated_at=CURRENT_TIMESTAMP
             """, product_rows)
-            for table, column, rows in (
+            table_rows = [
                 ("cms_category_paths", "category_path", category_rows),
                 ("cms_content_types", "content_type", type_rows),
                 ("cms_default_load_types", "content_type", default_type_rows),
-                ("cms_keywords", "keyword", keyword_rows),
-            ):
+            ]
+            if include_keywords:
+                table_rows.append(("cms_keywords", "keyword", keyword_rows))
+            for table, column, rows in table_rows:
                 self.connection.executemany(
                     f"DELETE FROM {table} WHERE product_key = ?", [(key,) for key in keys]
                 )
                 self.connection.executemany(
                     f"INSERT OR IGNORE INTO {table} (product_key, {column}) VALUES (?, ?)", rows
                 )
-            self.connection.executemany(
-                "DELETE FROM cms_content_paths WHERE product_key = ?", [(key,) for key in keys]
-            )
-            self.connection.executemany(
-                """INSERT OR IGNORE INTO cms_content_paths
-                   (product_key, content_path, filename) VALUES (?, ?, ?)""",
-                content_path_rows,
-            )
-            self.connection.executemany(
-                "DELETE FROM cms_keyword_contexts WHERE product_key = ?", [(key,) for key in keys]
-            )
-            self.connection.executemany(
-                """INSERT OR IGNORE INTO cms_keyword_contexts
-                   (product_key, content_path, filename, keyword, is_vendor)
-                   VALUES (?, ?, ?, ?, ?)""",
-                keyword_context_rows,
-            )
+            if include_keywords:
+                self.connection.executemany(
+                    "DELETE FROM cms_content_paths WHERE product_key = ?", [(key,) for key in keys]
+                )
+                self.connection.executemany(
+                    """INSERT OR IGNORE INTO cms_content_paths
+                       (product_key, content_path, filename) VALUES (?, ?, ?)""",
+                    content_path_rows,
+                )
+                self.connection.executemany(
+                    "DELETE FROM cms_keyword_contexts WHERE product_key = ?", [(key,) for key in keys]
+                )
+                self.connection.executemany(
+                    """INSERT OR IGNORE INTO cms_keyword_contexts
+                       (product_key, content_path, filename, keyword, is_vendor)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    keyword_context_rows,
+                )
 
     def add_user_tag(self, product_key: str, tag: str) -> bool:
         """Add a user tag without altering CMS keywords; return whether it was added."""
