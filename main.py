@@ -2496,7 +2496,18 @@ class MainWindow:
                 for product in existing_categories:
                     current_type = str(product["category"] or "").strip()
                     if current_type and current_type.casefold() not in approved_roots:
-                        self.db.execute("UPDATE products SET category='' WHERE id=?", (product["id"],))
+                        # Preserve folder-derived Types even when users have custom folder names.
+                        installer_type = self._installer_type_for_product(product["id"])
+                        if installer_type:
+                            mapped_type, subtype = installer_type
+                            self.db.execute(
+                                "UPDATE products SET category=?, category_subtype=? WHERE id=?",
+                                (mapped_type, subtype, product["id"])
+                            )
+                        else:
+                            self.db.execute("UPDATE products SET category='' WHERE id=?", (product["id"],))
+                # Reassert installer-folder precedence after every CMS category-cache refresh.
+                self.reapply_installer_types()
             except Exception:
                 # Keep the catalogue usable if a non-SQLite backend has a different schema.
                 pass
