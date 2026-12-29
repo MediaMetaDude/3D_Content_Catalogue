@@ -3293,6 +3293,46 @@ class MainWindow:
         if event_loop is not None:
             event_loop.quit()
 
+    def refresh_cms_tag_metadata(self):
+        """Explicitly scan DAZ CMS metadata from the Tags page, not during catalogue import."""
+        from metadata import MetadataStore
+        schema = self.cmsSchemaEdit.text().strip() or "dzcontent"
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema):
+            raise RuntimeError("Schema must contain only letters, numbers and underscores.")
+        metadata_db_path = (
+            Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
+            if self.settings.get("backend", "SQLite") == "SQLite"
+            else APP_DIR
+        ) / "metadata.sqlite3"
+        loop = QEventLoop()
+        result = {"data": None, "error": ""}
+        worker = CMSMetadataReadWorker(self.cms_connection_values(), schema)
+        self._active_cms_metadata_worker = worker
+        self._cms_metadata_wait_loop = loop
+        self._cms_metadata_wait_result = result
+        worker.signals.finished.connect(
+            self._on_cms_metadata_scan_finished,
+            Qt.ConnectionType.DirectConnection,
+        )
+        QThreadPool.globalInstance().start(worker)
+        loop.exec()
+        self._active_cms_metadata_worker = None
+        self._cms_metadata_wait_loop = None
+        self._cms_metadata_wait_result = None
+        if result["error"]:
+            raise RuntimeError(result["error"])
+        cms_metadata = result["data"] or {}
+        records = {
+            MetadataStore.daz_product_key(token): {**data, "cms_token": token}
+            for token, data in cms_metadata.items()
+        }
+        store = MetadataStore(metadata_db_path)
+        try:
+            store.replace_many_cms_metadata(records)
+        finally:
+            store.close()
+        return len(records)
+
     def import_cms_products(self, update_only=False):
         if str(self.settings.get("catalogue_mode", "cms_and_installers")) == "installer_only":
             QMessageBox.information(
@@ -3433,10 +3473,9 @@ class MainWindow:
                         }
                         for cms_token, source_metadata in cms_metadata_by_token.items()
                     }
-                    self.cmsSummary.setText("Saving DAZ CMS metadata to the local metadata database…")
-                    QApplication.processEvents()
-                    metadata_store.replace_many_cms_metadata(metadata_records)
-                    metadata_count = len(cms_metadata_by_token)
+                    # Full import uses this scan only to infer product Type. The Tags page
+                    # owns the explicit operation that persists CMS keyword/tag metadata.
+                    metadata_count = 0
                 finally:
                     metadata_store.close()
                 # The user's approved category hierarchy is authoritative for product Type.
@@ -3666,8 +3705,8 @@ class MainWindow:
                 f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
                 f"DAZ CMS connection remained read-only. "
-                + "Main Types, subtypes and CMS keywords are restricted to the user's supplied allowlists. "
-                + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
+                + "Product Type is inferred from CMS category paths. Run Scan All Products on the Tags page to refresh CMS keyword metadata and tag candidates. "
+                + (f"CMS Type scan checked {len(cms_metadata_by_token):,} products. " if not metadata_note else f"DAZ Type scan warning: {metadata_note}. ")
                 + "Runtime/Support artwork is not assigned; run Installer Matching to locate suitable product images."
             )
             QMessageBox.information(self.ui, "CMS catalogue operation complete", self.cmsSummary.text())
