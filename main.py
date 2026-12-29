@@ -2151,7 +2151,11 @@ class MainWindow:
                 connection = sqlite3.connect(str(metadata_db_path))
                 rows = connection.execute(
                     """SELECT product_key, tag FROM (
-                           SELECT product_key, keyword AS tag FROM cms_keywords
+                           SELECT k.product_key, k.keyword AS tag
+                           FROM cms_keywords k
+                           LEFT JOIN tag_review_decisions rd
+                             ON rd.product_key = k.product_key AND rd.tag = k.keyword COLLATE NOCASE
+                           WHERE rd.decision IS NULL OR rd.decision != 'rejected'
                            UNION
                            SELECT product_key, tag FROM user_tags
                        )
@@ -4427,8 +4431,6 @@ class MainWindow:
                 rows = store.connection.execute("""
                     WITH product_tags AS (
                         SELECT product_key, keyword AS tag FROM cms_keywords
-                        UNION
-                        SELECT product_key, tag FROM user_tags
                     ),
                     stats AS (
                         SELECT pt.tag,
@@ -4519,13 +4521,11 @@ class MainWindow:
                     SELECT product_key, ?, ?
                     FROM (
                         SELECT product_key FROM cms_keywords WHERE keyword = ? COLLATE NOCASE
-                        UNION
-                        SELECT product_key FROM user_tags WHERE tag = ? COLLATE NOCASE
                     ) WHERE 1
                     ON CONFLICT(product_key, tag) DO UPDATE SET
                         decision = excluded.decision,
                         updated_at = CURRENT_TIMESTAMP
-                """, (tag, decision, tag, tag))
+                """, (tag, decision, tag))
         finally:
             store.close()
         self._catalogue_tag_cache = None
