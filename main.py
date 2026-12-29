@@ -2153,6 +2153,7 @@ class MainWindow:
         ) / "metadata.sqlite3"
         cache = {}
         rejected_tags = {}
+        user_tags = {}
         if metadata_db_path.is_file():
             connection = None
             try:
@@ -2194,7 +2195,7 @@ class MainWindow:
                     connection.close()
         self._catalogue_tag_cache = cache
         self._catalogue_rejected_tags = rejected_tags
-        self._catalogue_user_tags = user_tags if metadata_db_path.is_file() else {}
+        self._catalogue_user_tags = user_tags
         return cache
 
     def _display_tags_for_product(self, rowdata):
