@@ -17,6 +17,7 @@
        <property name="selectionBehavior"><enum>QAbstractItemView::SelectionBehavior::SelectRows</enum></property><property name="selectionMode"><enum>QAbstractItemView::SelectionMode::SingleSelection</enum></property><property name="editTriggers"><set>QAbstractItemView::EditTrigger::NoEditTriggers</set></property><property name="alternatingRowColors"><bool>true</bool></property>
        <column><property name="text"><string>Product</string></property></column><column><property name="text"><string>Creator</string></property></column><column><property name="text"><string>Store</string></property></column><column><property name="text"><string>Tags</string></property></column>
       </widget></item>
+      <item><widget class="QPushButton" name="copyTagProductRowButton"><property name="text"><string>Copy Row</string></property><property name="toolTip"><string>Copy the selected product row to the clipboard.</string></property></widget></item>
       <item><widget class="QLabel" name="productListStatus"><property name="text"><string>Ready to scan local catalogue products.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
      </layout>
     </widget>
