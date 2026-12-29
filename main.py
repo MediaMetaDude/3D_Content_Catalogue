@@ -4451,7 +4451,7 @@ class MainWindow:
                 store.close()
         except Exception as exc:
             self.tagReviewTable.setRowCount(0)
-            self.status_message(f"Could not load tag review data: {exc}")
+            QMessageBox.warning(self.ui, "Tag Review", f"Could not load tag review data: {exc}")
             return
         stats_by_tag = {str(row["tag"]).casefold(): row for row in rows}
         all_tags = {str(row["tag"]) for row in rows}
@@ -4530,7 +4530,7 @@ class MainWindow:
             store.close()
         self._catalogue_tag_cache = None
         self.refresh_tag_review_table()
-        self.status_message(f"Marked '{tag}' as {decision} across products currently carrying it.")
+        QMessageBox.information(self.ui, "Tag Review", f"Marked '{tag}' as {decision} across products currently carrying it.")
 
     def add_thumbnail_cache_tab(self):
         """Load the Designer-built Thumbnail Cache tab and connect its behaviour."""
