@@ -6,7 +6,7 @@
   <layout class="QVBoxLayout" name="tagsRootLayout">
    <property name="leftMargin"><number>12</number></property><property name="topMargin"><number>12</number></property><property name="rightMargin"><number>12</number></property><property name="bottomMargin"><number>12</number></property>
    <item><widget class="QLabel" name="tagsHeading"><property name="text"><string>Product Tags</string></property><property name="styleSheet"><string notr="true">font-size: 18px; font-weight: 600;</string></property></widget></item>
-   <item><widget class="QLabel" name="tagsDisclaimer"><property name="text"><string>Tags suggested by DAZ CMS can be incomplete or misleading. Select the tags that genuinely describe each product. Unselected CMS tags will be rejected for that product; your selections are saved separately from the source CMS metadata.</string></property><property name="wordWrap"><bool>true</bool></property><property name="frameShape"><enum>QFrame::Shape::StyledPanel</enum></property><property name="contentsMargins"><left>9</left><top>7</top><right>9</right><bottom>7</bottom></property></widget></item>
+   <item><widget class="QLabel" name="tagsDisclaimer"><property name="text"><string>Tags suggested by DAZ CMS can be incomplete or misleading. Select the tags that genuinely describe each product. Unselected CMS tags will be rejected for that product; your selections are saved separately from the source CMS metadata.</string></property><property name="wordWrap"><bool>true</bool></property><property name="frameShape"><enum>QFrame::Shape::StyledPanel</enum></property></widget></item>
    <item><widget class="QStackedWidget" name="tagsPages">
     <property name="currentIndex"><number>0</number></property>
     <widget class="QWidget" name="productListPage">
