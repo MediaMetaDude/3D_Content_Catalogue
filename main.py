@@ -2127,7 +2127,7 @@ class MainWindow:
         raw = str(value or "").strip()
         if not raw:
             return ""
-        if raw.isdigit():
+        if raw.lstrip("+-").isdigit():
             try:
                 matches = self.db.rows("SELECT name FROM stores WHERE id=? LIMIT 1", (int(raw),))
                 if matches and matches[0]["name"]:
@@ -2165,10 +2165,13 @@ class MainWindow:
 
         # A configured prefix is the strongest clue when older imports stored a
         # numeric store ID instead of the actual store name.
-        if prefix and prefix in by_prefix and (not raw or raw.isdigit()):
+        is_store_id = bool(raw) and raw.lstrip("+-").isdigit()
+        if prefix and prefix in by_prefix and (not raw or is_store_id):
             return by_prefix[prefix]
-        if raw.isdigit():
-            return by_id.get(raw, raw)
+        if is_store_id:
+            # Use the lookup map first, then query the Stores table directly. This
+            # also handles signed IDs such as the special LOCAL USER store (-10).
+            return by_id.get(raw) or self.display_store_name(raw)
         if raw:
             return raw
         return by_prefix.get(prefix, "")
