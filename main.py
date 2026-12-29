@@ -859,9 +859,9 @@ class ProductDialog(QDialog):
             if not tag:
                 return
             folded = tag.casefold()
-            if (folded in seen or folded in {"artist", str(creator or "").strip().casefold()}
+            if (folded in seen or folded in {"default", "artist", str(creator or "").strip().casefold()}
                     or folded == str(product_name or "").strip().casefold()
-                    or folded.endswith((".duf", ".dsa"))):
+                    or re.search(r"\.[a-z0-9]{1,5}$", folded)):
                 return
             seen.add(folded)
             values.append(tag)
@@ -898,11 +898,11 @@ class ProductDialog(QDialog):
             with vocabulary_path.open("r", encoding="utf-8-sig") as vocabulary_file:
                 for line in vocabulary_file:
                     value = " ".join(line.split()).strip()
-                    if not value:
+                    if not value or value.startswith("#"):
                         continue
                     # The vocabulary is the source of truth, not filenames or
                     # values previously stored in catalogue/CMS metadata.
-                    if value.casefold().endswith((".duf", ".dsa", ".dsf", ".pz2")):
+                    if re.search(r"\.[a-z0-9]{1,5}$", value.casefold()):
                         continue
                     suggestions.setdefault(value.casefold(), value)
         except OSError:
