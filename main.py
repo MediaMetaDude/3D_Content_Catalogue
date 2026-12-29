@@ -309,10 +309,11 @@ class CMSMetadataReadSignals(QObject):
 
 class CMSMetadataReadWorker(QRunnable):
     """Read the legacy DAZ CMS metadata on a worker thread using its own read-only connection."""
-    def __init__(self, connection_values, schema):
+    def __init__(self, connection_values, schema, include_keywords=True):
         super().__init__()
         self.connection_values = dict(connection_values)
         self.schema = schema
+        self.include_keywords = bool(include_keywords)
         self.signals = CMSMetadataReadSignals()
 
     def run(self):
@@ -326,7 +327,9 @@ class CMSMetadataReadWorker(QRunnable):
                 if str(cur.fetchone()[0]).casefold() not in ("on", "true", "1"):
                     raise RuntimeError("PostgreSQL did not confirm read-only mode for metadata scanning.")
             from metadata import read_product_metadata
-            metadata = read_product_metadata(conn, self.schema)
+            metadata = read_product_metadata(
+                conn, self.schema, include_keywords=self.include_keywords
+            )
             self.signals.finished.emit(metadata, "")
         except Exception as exc:
             self.signals.finished.emit(None, str(exc))
@@ -3446,7 +3449,9 @@ class MainWindow:
                     # widgets or shares the main import connection.
                     metadata_loop = QEventLoop()
                     metadata_result = {"data": None, "error": ""}
-                    metadata_worker = CMSMetadataReadWorker(self.cms_connection_values(), schema)
+                    metadata_worker = CMSMetadataReadWorker(
+                        self.cms_connection_values(), schema, include_keywords=False
+                    )
                     # Keep the worker alive until its queued completion signal is handled.
                     self._active_cms_metadata_worker = metadata_worker
                     self._cms_metadata_wait_loop = metadata_loop
