@@ -82,6 +82,8 @@ def read_product_metadata(conn, schema: str = "dzcontent") -> dict[str, dict[str
             "content_types": set(),
             "default_load_types": set(),
             "keywords": set(),
+            "content_paths": set(),
+            "keyword_contexts": set(),
         })
 
     # Fetch product identifiers/names/creators separately from metadata joins so
@@ -138,23 +140,68 @@ def read_product_metadata(conn, schema: str = "dzcontent") -> dict[str, dict[str
                 if default_load is True or str(default_load).strip().casefold() in {"t", "true", "1", "yes"}:
                     item["default_load_types"].add(clean_type)
 
+    # Keep the original CMS path and filename with each content item so
+    # keyword meaning can be evaluated in context rather than as a flat list.
+    with conn.cursor(name="cms_metadata_content_paths") as cur:
+        cur.itersize = 4000
+        cur.execute(f"""
+            SELECT p."fldToken", c."fldOriginalPath"::text,
+                   c."fldOriginalFilename"::text
+            FROM "{schema}"."tblProduct" p
+            JOIN "{schema}"."tblProductContent" pc ON pc."fldProduct" = p."RecID"
+            JOIN "{schema}"."tblContent" c ON c."RecID" = pc."fldContent"
+            WHERE p."fldToken" IS NOT NULL
+        """)
+        for token, original_path, filename in cur:
+            item = record(token)
+            if item is None:
+                continue
+            path_value = str(original_path or "").strip()
+            filename_value = str(filename or "").strip()
+            if path_value or filename_value:
+                item["content_paths"].add((path_value, filename_value))
+
+    # tblContentKeyword maps a content row to a keyword row:
+    # fldContent -> tblContent.RecID; fldAssociation -> tblKeyword.RecID.
+    # RecID identifies the association itself; fldIsVendor is a boolean flag.
     with conn.cursor(name="cms_metadata_keywords") as cur:
         cur.itersize = 4000
         cur.execute(f"""
-            SELECT p."fldToken", k."fldKeyword"::text
+            SELECT p."fldToken", c."fldOriginalPath"::text,
+                   c."fldOriginalFilename"::text, k."fldKeyword"::text,
+                   ck."fldIsVendor"
             FROM "{schema}"."tblProduct" p
             JOIN "{schema}"."tblProductContent" pc ON pc."fldProduct" = p."RecID"
-            JOIN "{schema}"."tblContentKeyword" ck ON ck."fldContent" = pc."fldContent"
+            JOIN "{schema}"."tblContent" c ON c."RecID" = pc."fldContent"
+            JOIN "{schema}"."tblContentKeyword" ck ON ck."fldContent" = c."RecID"
             JOIN "{schema}"."tblKeyword" k ON k."RecID" = ck."fldAssociation"
             WHERE p."fldToken" IS NOT NULL AND k."fldKeyword" IS NOT NULL
         """)
-        for token, keyword in cur:
+        for token, original_path, filename, keyword, is_vendor in cur:
             item = record(token)
-            if item is not None and keyword and str(keyword).strip():
-                item["keywords"].add(str(keyword).strip())
+            if item is None or not keyword or not str(keyword).strip():
+                continue
+            keyword_value = str(keyword).strip()
+            path_value = str(original_path or "").strip()
+            filename_value = str(filename or "").strip()
+            vendor_value = is_vendor is True or str(is_vendor).strip().casefold() in {"t", "true", "1", "yes"}
+            item["keywords"].add(keyword_value)
+            item["keyword_contexts"].add((path_value, filename_value, keyword_value, vendor_value))
 
     # Return ordinary JSON-friendly lists in deterministic order.
     for item in result.values():
         for field in ("product_names", "creators", "category_paths", "content_types", "default_load_types", "keywords"):
             item[field] = sorted(item[field], key=str.casefold)
+        item["content_paths"] = [
+            {"path": path, "filename": filename}
+            for path, filename in sorted(item["content_paths"], key=lambda pair: (pair[0].casefold(), pair[1].casefold()))
+        ]
+        item["keyword_contexts"] = [
+            {"path": path, "filename": filename, "keyword": keyword, "is_vendor": is_vendor}
+            for path, filename, keyword, is_vendor in sorted(
+                item["keyword_contexts"],
+                key=lambda value: (value[0].casefold(), value[1].casefold(), value[2].casefold(), value[3]),
+            )
+        ]
+    return result
     return result
