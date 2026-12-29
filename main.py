@@ -1473,6 +1473,7 @@ class MainWindow:
         self.add_store_tab()
         self.add_installer_tab()
         self.add_thumbnail_cache_tab()
+        self.add_tags_tab()
         self.setup_product_details_panel()
         self.add_view_switches()
         self.ui.productsTable.itemSelectionChanged.connect(self.update_product_details_from_table)
@@ -4340,6 +4341,196 @@ class MainWindow:
     def edit_product_from_details(self):
         if self.current_details_product_id is not None:
             self.edit_product_by_id(self.current_details_product_id)
+
+    def add_tags_tab(self):
+        """Provide a searchable collection-wide view of automatic and user tags."""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
+        heading = QLabel("Tag Review")
+        heading.setStyleSheet("font-size: 18px; font-weight: bold;")
+        layout.addWidget(heading)
+        disclaimer = QLabel(
+            "Every effort has been made to ensure that tags are relevant to their products. "
+            "However, DAZ's supplied information may be incomplete or occasionally misleading, "
+            "so some incorrect tags may have been assigned. Review the suggestions and accept "
+            "or reject them as appropriate."
+        )
+        disclaimer.setWordWrap(True)
+        disclaimer.setFrameShape(QFrame.Shape.StyledPanel)
+        disclaimer.setContentsMargins(9, 8, 9, 8)
+        layout.addWidget(disclaimer)
+        controls = QHBoxLayout()
+        self.tagReviewSearch = QLineEdit()
+        self.tagReviewSearch.setPlaceholderText("Search tags…")
+        self.tagReviewStatus = QComboBox()
+        self.tagReviewStatus.addItems(["All tags", "Needs review", "Accepted", "Rejected"])
+        self.tagReviewRefreshButton = QPushButton("Refresh")
+        controls.addWidget(self.tagReviewSearch, 1)
+        controls.addWidget(QLabel("Status:"))
+        controls.addWidget(self.tagReviewStatus)
+        controls.addWidget(self.tagReviewRefreshButton)
+        layout.addLayout(controls)
+        self.tagReviewTable = QTableWidget(0, 5)
+        self.tagReviewTable.setHorizontalHeaderLabels(
+            ["Tag", "Products", "Needs review", "Accepted", "Rejected"]
+        )
+        self.tagReviewTable.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tagReviewTable.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tagReviewTable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tagReviewTable.setAlternatingRowColors(True)
+        self.tagReviewTable.verticalHeader().setVisible(False)
+        self.tagReviewTable.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column in range(1, 5):
+            self.tagReviewTable.horizontalHeader().setSectionResizeMode(
+                column, QHeaderView.ResizeMode.ResizeToContents
+            )
+        layout.addWidget(self.tagReviewTable, 1)
+        action_row = QHBoxLayout()
+        self.tagReviewAcceptButton = QPushButton("Accept for all products with this tag")
+        self.tagReviewRejectButton = QPushButton("Reject for all products with this tag")
+        action_row.addWidget(self.tagReviewAcceptButton)
+        action_row.addWidget(self.tagReviewRejectButton)
+        layout.addLayout(action_row)
+        note = QLabel(
+            "Collection-wide actions affect products currently carrying the selected tag. "
+            "Manual tags are kept separate from review decisions."
+        )
+        note.setWordWrap(True)
+        note.setStyleSheet("color: palette(mid);")
+        layout.addWidget(note)
+        self.ui.mainTabs.addTab(tab, "Tags")
+        self.tagReviewSearch.textChanged.connect(self.refresh_tag_review_table)
+        self.tagReviewStatus.currentTextChanged.connect(self.refresh_tag_review_table)
+        self.tagReviewRefreshButton.clicked.connect(self.refresh_tag_review_table)
+        self.tagReviewAcceptButton.clicked.connect(lambda: self.apply_collection_tag_decision("accepted"))
+        self.tagReviewRejectButton.clicked.connect(lambda: self.apply_collection_tag_decision("rejected"))
+        self.tagReviewTable.itemSelectionChanged.connect(self._update_tag_review_actions)
+        self.refresh_tag_review_table()
+
+    def _tag_review_metadata_path(self):
+        if self.settings.get("backend", "SQLite") == "SQLite":
+            return Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
+        return APP_DIR / "metadata.sqlite3"
+
+    def refresh_tag_review_table(self, *_args):
+        """Aggregate tag usage and review status in one local SQLite read."""
+        if not hasattr(self, "tagReviewTable"):
+            return
+        from metadata import MetadataStore
+        search = self.tagReviewSearch.text().strip().casefold()
+        status = self.tagReviewStatus.currentText()
+        try:
+            store = MetadataStore(self._tag_review_metadata_path())
+            try:
+                rows = store.connection.execute("""
+                    WITH product_tags AS (
+                        SELECT product_key, keyword AS tag FROM cms_keywords
+                        UNION
+                        SELECT product_key, tag FROM user_tags
+                    ),
+                    stats AS (
+                        SELECT pt.tag,
+                               COUNT(DISTINCT pt.product_key) AS products,
+                               SUM(CASE WHEN rd.decision IS NULL THEN 1 ELSE 0 END) AS pending,
+                               SUM(CASE WHEN rd.decision = 'accepted' THEN 1 ELSE 0 END) AS accepted,
+                               SUM(CASE WHEN rd.decision = 'rejected' THEN 1 ELSE 0 END) AS rejected
+                        FROM product_tags pt
+                        LEFT JOIN tag_review_decisions rd
+                          ON rd.product_key = pt.product_key AND rd.tag = pt.tag COLLATE NOCASE
+                        GROUP BY pt.tag COLLATE NOCASE
+                    )
+                    SELECT tag, products, pending, accepted, rejected
+                    FROM stats ORDER BY tag COLLATE NOCASE
+                """).fetchall()
+                vocabulary = store.get_tag_vocabulary()
+            finally:
+                store.close()
+        except Exception as exc:
+            self.tagReviewTable.setRowCount(0)
+            self.status_message(f"Could not load tag review data: {exc}")
+            return
+        stats_by_tag = {str(row["tag"]).casefold(): row for row in rows}
+        all_tags = {str(row["tag"]) for row in rows}
+        all_tags.update(vocabulary)
+        visible = []
+        for tag in sorted(all_tags, key=str.casefold):
+            if search and search not in tag.casefold():
+                continue
+            row = stats_by_tag.get(tag.casefold())
+            values = (
+                tag,
+                int(row["products"] or 0) if row else 0,
+                int(row["pending"] or 0) if row else 0,
+                int(row["accepted"] or 0) if row else 0,
+                int(row["rejected"] or 0) if row else 0,
+            )
+            if status == "Needs review" and values[2] == 0:
+                continue
+            if status == "Accepted" and values[3] == 0:
+                continue
+            if status == "Rejected" and values[4] == 0:
+                continue
+            visible.append(values)
+        self.tagReviewTable.setSortingEnabled(False)
+        self.tagReviewTable.setRowCount(len(visible))
+        for row_index, values in enumerate(visible):
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                if column:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.tagReviewTable.setItem(row_index, column, item)
+        self.tagReviewTable.setSortingEnabled(True)
+        self._update_tag_review_actions()
+
+    def _selected_review_tag(self):
+        row = self.tagReviewTable.currentRow() if hasattr(self, "tagReviewTable") else -1
+        item = self.tagReviewTable.item(row, 0) if row >= 0 else None
+        return item.text().strip() if item else ""
+
+    def _update_tag_review_actions(self):
+        selected = bool(self._selected_review_tag())
+        self.tagReviewAcceptButton.setEnabled(selected)
+        self.tagReviewRejectButton.setEnabled(selected)
+
+    def apply_collection_tag_decision(self, decision):
+        """Accept/reject a suggested tag for every product currently carrying it."""
+        tag = self._selected_review_tag()
+        if not tag or decision not in {"accepted", "rejected"}:
+            return
+        action = "accept" if decision == "accepted" else "reject"
+        answer = QMessageBox.question(
+            self.ui,
+            f"{action.title()} tag across collection",
+            f"{action.title()} '{tag}' for every product currently carrying this tag?\\n\\n"
+            "This records a review decision; it does not delete the source CMS keyword or any manual tag.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        from metadata import MetadataStore
+        store = MetadataStore(self._tag_review_metadata_path())
+        try:
+            with store.connection:
+                store.connection.execute("""
+                    INSERT INTO tag_review_decisions (product_key, tag, decision)
+                    SELECT product_key, ?, ?
+                    FROM (
+                        SELECT product_key FROM cms_keywords WHERE keyword = ? COLLATE NOCASE
+                        UNION
+                        SELECT product_key FROM user_tags WHERE tag = ? COLLATE NOCASE
+                    ) WHERE 1
+                    ON CONFLICT(product_key, tag) DO UPDATE SET
+                        decision = excluded.decision,
+                        updated_at = CURRENT_TIMESTAMP
+                """, (tag, decision, tag, tag))
+        finally:
+            store.close()
+        self._catalogue_tag_cache = None
+        self.refresh_tag_review_table()
+        self.status_message(f"Marked '{tag}' as {decision} across products currently carrying it.")
 
     def add_thumbnail_cache_tab(self):
         """Load the Designer-built Thumbnail Cache tab and connect its behaviour."""
