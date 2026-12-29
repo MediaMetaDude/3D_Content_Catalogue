@@ -63,6 +63,26 @@ class MetadataStore:
                         ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS cms_content_paths (
+                    product_key TEXT NOT NULL,
+                    content_path TEXT NOT NULL DEFAULT '',
+                    filename TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (product_key, content_path, filename),
+                    FOREIGN KEY (product_key) REFERENCES product_metadata(product_key)
+                        ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS cms_keyword_contexts (
+                    product_key TEXT NOT NULL,
+                    content_path TEXT NOT NULL DEFAULT '',
+                    filename TEXT NOT NULL DEFAULT '',
+                    keyword TEXT NOT NULL,
+                    is_vendor INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (product_key, content_path, filename, keyword, is_vendor),
+                    FOREIGN KEY (product_key) REFERENCES product_metadata(product_key)
+                        ON DELETE CASCADE
+                );
+
                 CREATE TABLE IF NOT EXISTS cms_default_load_types (
                     product_key TEXT NOT NULL,
                     content_type TEXT NOT NULL,
@@ -245,6 +265,37 @@ class MetadataStore:
                 cleaned.setdefault(text.casefold(), text)
         return sorted(cleaned.values(), key=str.casefold)
 
+    @staticmethod
+    def _normalise_content_paths(values: Iterable[Any]) -> list[tuple[str, str]]:
+        rows = set()
+        for value in values or ():
+            if isinstance(value, Mapping):
+                path = str(value.get("path") or "").strip()
+                filename = str(value.get("filename") or "").strip()
+            elif isinstance(value, (tuple, list)) and len(value) >= 2:
+                path, filename = str(value[0] or "").strip(), str(value[1] or "").strip()
+            else:
+                path, filename = str(value or "").strip(), ""
+            if path or filename:
+                rows.add((path, filename))
+        return sorted(rows, key=lambda row: (row[0].casefold(), row[1].casefold()))
+
+    @staticmethod
+    def _normalise_keyword_contexts(values: Iterable[Any]) -> list[tuple[str, str, str, int]]:
+        rows = set()
+        for value in values or ():
+            if not isinstance(value, Mapping):
+                continue
+            path = str(value.get("path") or "").strip()
+            filename = str(value.get("filename") or "").strip()
+            keyword = str(value.get("keyword") or "").strip()
+            if not keyword:
+                continue
+            raw_vendor = value.get("is_vendor", False)
+            is_vendor = int(raw_vendor is True or str(raw_vendor).strip().casefold() in {"1", "t", "true", "yes"})
+            rows.add((path, filename, keyword, is_vendor))
+        return sorted(rows, key=lambda row: (row[0].casefold(), row[1].casefold(), row[2].casefold(), row[3]))
+
     def replace_cms_metadata(
         self,
         product_key: str,
@@ -256,6 +307,8 @@ class MetadataStore:
         content_types: Iterable[Any] = (),
         keywords: Iterable[Any] = (),
         default_load_types: Iterable[Any] = (),
+        content_paths: Iterable[Any] = (),
+        keyword_contexts: Iterable[Any] = (),
     ) -> None:
         """Replace DAZ-sourced fields only; never modify user_tags."""
         key = str(product_key or "").strip()
@@ -267,6 +320,8 @@ class MetadataStore:
         types = self._clean_values(content_types)
         tags = self._filter_cms_keywords(keywords, product_name_value, creator_value)
         default_types = self._clean_values(default_load_types)
+        path_rows = self._normalise_content_paths(content_paths)
+        context_rows = self._normalise_keyword_contexts(keyword_contexts)
         with self.connection:
             self.connection.execute("""
                 INSERT INTO product_metadata
@@ -294,6 +349,20 @@ class MetadataStore:
                     [(key, value) for value in values],
                 )
 
+            self.connection.execute("DELETE FROM cms_content_paths WHERE product_key = ?", (key,))
+            self.connection.executemany(
+                """INSERT OR IGNORE INTO cms_content_paths
+                   (product_key, content_path, filename) VALUES (?, ?, ?)""",
+                [(key, path, filename) for path, filename in path_rows],
+            )
+            self.connection.execute("DELETE FROM cms_keyword_contexts WHERE product_key = ?", (key,))
+            self.connection.executemany(
+                """INSERT OR IGNORE INTO cms_keyword_contexts
+                   (product_key, content_path, filename, keyword, is_vendor)
+                   VALUES (?, ?, ?, ?, ?)""",
+                [(key, path, filename, keyword, is_vendor) for path, filename, keyword, is_vendor in context_rows],
+            )
+
     def replace_many_cms_metadata(self, records: Mapping[str, Mapping[str, Any]]) -> None:
         """Replace many CMS records in one SQLite transaction; preserve all user tags."""
         product_rows = []
@@ -301,6 +370,8 @@ class MetadataStore:
         type_rows = []
         keyword_rows = []
         default_type_rows = []
+        content_path_rows = []
+        keyword_context_rows = []
         keys = []
         for product_key, metadata in records.items():
             key = str(product_key or "").strip()
@@ -331,6 +402,16 @@ class MetadataStore:
                 )
             )
             default_type_rows.extend((key, value) for value in self._clean_values(metadata.get("default_load_types", [])))
+            content_path_rows.extend(
+                (key, path, filename)
+                for path, filename in self._normalise_content_paths(metadata.get("content_paths", []))
+            )
+            keyword_context_rows.extend(
+                (key, path, filename, keyword, is_vendor)
+                for path, filename, keyword, is_vendor in self._normalise_keyword_contexts(
+                    metadata.get("keyword_contexts", [])
+                )
+            )
 
         if not product_rows:
             return
@@ -358,6 +439,23 @@ class MetadataStore:
                 self.connection.executemany(
                     f"INSERT OR IGNORE INTO {table} (product_key, {column}) VALUES (?, ?)", rows
                 )
+            self.connection.executemany(
+                "DELETE FROM cms_content_paths WHERE product_key = ?", [(key,) for key in keys]
+            )
+            self.connection.executemany(
+                """INSERT OR IGNORE INTO cms_content_paths
+                   (product_key, content_path, filename) VALUES (?, ?, ?)""",
+                content_path_rows,
+            )
+            self.connection.executemany(
+                "DELETE FROM cms_keyword_contexts WHERE product_key = ?", [(key,) for key in keys]
+            )
+            self.connection.executemany(
+                """INSERT OR IGNORE INTO cms_keyword_contexts
+                   (product_key, content_path, filename, keyword, is_vendor)
+                   VALUES (?, ?, ?, ?, ?)""",
+                keyword_context_rows,
+            )
 
     def add_user_tag(self, product_key: str, tag: str) -> bool:
         """Add a user tag without altering CMS keywords; return whether it was added."""
@@ -393,7 +491,8 @@ class MetadataStore:
         if row is None:
             return {
                 "product_key": key, "cms_token": "", "product_name": "", "creator": "",
-                "category_paths": [], "content_types": [], "cms_keywords": [], "user_tags": [],
+                "category_paths": [], "content_paths": [], "keyword_contexts": [],
+                "content_types": [], "cms_keywords": [], "user_tags": [],
             }
 
         def values(table: str, column: str) -> list[str]:
@@ -409,6 +508,25 @@ class MetadataStore:
             "product_name": row["product_name"] or "",
             "creator": row["creator"] or "",
             "category_paths": values("cms_category_paths", "category_path"),
+            "content_paths": [
+                {"path": str(item["content_path"] or ""), "filename": str(item["filename"] or "")}
+                for item in self.connection.execute(
+                    """SELECT content_path, filename FROM cms_content_paths
+                       WHERE product_key = ? ORDER BY content_path COLLATE NOCASE, filename COLLATE NOCASE""",
+                    (key,),
+                ).fetchall()
+            ],
+            "keyword_contexts": [
+                {"path": str(item["content_path"] or ""), "filename": str(item["filename"] or ""),
+                 "keyword": str(item["keyword"] or ""), "is_vendor": bool(item["is_vendor"])}
+                for item in self.connection.execute(
+                    """SELECT content_path, filename, keyword, is_vendor FROM cms_keyword_contexts
+                       WHERE product_key = ?
+                       ORDER BY content_path COLLATE NOCASE, filename COLLATE NOCASE,
+                                keyword COLLATE NOCASE, is_vendor""",
+                    (key,),
+                ).fetchall()
+            ],
             "content_types": values("cms_content_types", "content_type"),
             "default_load_types": values("cms_default_load_types", "content_type"),
             "cms_keywords": values("cms_keywords", "keyword"),
