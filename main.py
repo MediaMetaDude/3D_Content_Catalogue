@@ -2161,6 +2161,12 @@ class MainWindow:
                     "SELECT product_key, tag FROM tag_review_decisions WHERE decision='rejected'"
                 ).fetchall():
                     rejected_tags.setdefault(str(product_key), set()).add(str(tag).casefold())
+                user_tag_rows = connection.execute(
+                    "SELECT product_key, tag FROM user_tags ORDER BY product_key, tag COLLATE NOCASE"
+                ).fetchall()
+                user_tags = {}
+                for product_key, tag in user_tag_rows:
+                    user_tags.setdefault(str(product_key), set()).add(str(tag).casefold())
                 rows = connection.execute(
                     """SELECT product_key, tag FROM (
                            SELECT k.product_key, k.keyword AS tag
@@ -2188,6 +2194,7 @@ class MainWindow:
                     connection.close()
         self._catalogue_tag_cache = cache
         self._catalogue_rejected_tags = rejected_tags
+        self._catalogue_user_tags = user_tags if metadata_db_path.is_file() else {}
         return cache
 
     def _display_tags_for_product(self, rowdata):
@@ -2198,8 +2205,14 @@ class MainWindow:
         token = str(rowdata["store_product_id"] or "").strip()
         keys = ([f"daz:{token}"] if token else []) + [f"catalogue:{int(rowdata['id'])}"]
         rejected = set()
+        explicit_user_tags = set()
         for key in keys:
             rejected.update(getattr(self, "_catalogue_rejected_tags", {}).get(key, set()))
+            explicit_user_tags.update(getattr(self, "_catalogue_user_tags", {}).get(key, set()))
+        # A user may deliberately add a tag with the same wording as a rejected
+        # CMS suggestion. Their explicit tag wins; the rejection only suppresses
+        # the CMS/legacy copy, not the user's own tag.
+        rejected.difference_update(explicit_user_tags)
 
         def add(value):
             tag = " ".join(str(value or "").split()).strip()
