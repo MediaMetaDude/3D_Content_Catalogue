@@ -309,10 +309,11 @@ class CMSMetadataReadSignals(QObject):
 
 class CMSMetadataReadWorker(QRunnable):
     """Read the legacy DAZ CMS metadata on a worker thread using its own read-only connection."""
-    def __init__(self, connection_values, schema):
+    def __init__(self, connection_values, schema, include_keywords=False):
         super().__init__()
         self.connection_values = dict(connection_values)
         self.schema = schema
+        self.include_keywords = include_keywords
         self.signals = CMSMetadataReadSignals()
 
     def run(self):
@@ -326,7 +327,7 @@ class CMSMetadataReadWorker(QRunnable):
                 if str(cur.fetchone()[0]).casefold() not in ("on", "true", "1"):
                     raise RuntimeError("PostgreSQL did not confirm read-only mode for metadata scanning.")
             from metadata import read_product_metadata
-            metadata = read_product_metadata(conn, self.schema)
+            metadata = read_product_metadata(conn, self.schema, include_keywords=self.include_keywords)
             self.signals.finished.emit(metadata, "")
         except Exception as exc:
             self.signals.finished.emit(None, str(exc))
@@ -2172,7 +2173,7 @@ class MainWindow:
                     value = " ".join(str(tag or "").split()).strip()
                     # Keep technical CMS labels out of the main catalogue's Tags column.
                     # The same exclusions are applied to tags stored directly on products.
-                    if key and value and value.casefold() not in {"default", "artist", "weblinks"} and not re.search(r"\.(duf|dsa|dbe|ds|pz2)$", value.casefold()):
+                    if key and value and value.casefold() not in {"default", "artist", "weblinks", "web links"} and not re.search(r"\.(duf|dsa|dbe|ds|pz2)$", value.casefold()):
                         cache.setdefault(key, []).append(value)
             except sqlite3.Error:
                 # The main catalogue remains usable if optional metadata is unavailable.
@@ -2369,7 +2370,7 @@ class MainWindow:
     @staticmethod
     def _split_product_tags(value):
         """Split catalogue tags and omit technical/noise labels from display."""
-        invalid = {"default", "artist", "weblinks"}
+        invalid = {"default", "artist", "weblinks", "web links"}
         return [
             part.strip()
             for part in re.split(r"[,;]", str(value or ""))
@@ -2496,6 +2497,7 @@ class MainWindow:
             pass
         if approved_roots:
             try:
+                installer_types = self._installer_types_for_products()
                 existing_categories = self.db.rows(
                     "SELECT id, category FROM products WHERE category IS NOT NULL AND trim(category)<>''"
                 )
@@ -2503,7 +2505,7 @@ class MainWindow:
                     current_type = str(product["category"] or "").strip()
                     if current_type and current_type.casefold() not in approved_roots:
                         # Preserve folder-derived Types even when users have custom folder names.
-                        installer_type = self._installer_type_for_product(product["id"])
+                        installer_type = installer_types.get(str(product["id"]))
                         if installer_type:
                             mapped_type, subtype = installer_type
                             self.db.execute(
@@ -2512,8 +2514,6 @@ class MainWindow:
                             )
                         else:
                             self.db.execute("UPDATE products SET category='' WHERE id=?", (product["id"],))
-                # Reassert installer-folder precedence after every CMS category-cache refresh.
-                self.reapply_installer_types()
             except Exception:
                 # Keep the catalogue usable if a non-SQLite backend has a different schema.
                 pass
@@ -3452,7 +3452,7 @@ class MainWindow:
                     }
                     self.cmsSummary.setText("Saving DAZ CMS metadata to the local metadata database…")
                     QApplication.processEvents()
-                    metadata_store.replace_many_cms_metadata(metadata_records)
+                    metadata_store.replace_many_cms_metadata(metadata_records, include_keywords=False)
                     metadata_count = len(cms_metadata_by_token)
                 finally:
                     metadata_store.close()
@@ -4049,6 +4049,43 @@ class MainWindow:
             "Products without a matched installer archive are unchanged."
         )
 
+    def _installer_types_for_products(self):
+        """Resolve folder-derived Types in one archive query, avoiding per-product DB lookups."""
+        root_text = str(self.settings.get("installer_root", "") or "").strip()
+        if not root_text:
+            return {}
+        root = Path(root_text).expanduser()
+        if not root.is_dir():
+            return {}
+        mapping_values = self.settings.get("installer_type_mappings", {})
+        mappings = {
+            str(folder).strip().casefold(): value
+            for folder, value in mapping_values.items()
+            if str(folder).strip()
+        } if isinstance(mapping_values, dict) else {}
+        resolved = {}
+        for row in self.db.rows("SELECT product_id, path FROM archives ORDER BY product_id, path"):
+            product_id = str(row["product_id"])
+            if product_id in resolved:
+                continue
+            try:
+                archive = Path(str(row["path"] or "")).expanduser()
+                relative = archive.resolve().relative_to(root.resolve())
+                folder = relative.parts[0] if len(relative.parts) > 1 else root.name
+            except (OSError, ValueError):
+                continue
+            mapping = mappings.get(folder.casefold())
+            if isinstance(mapping, dict):
+                mapped_type = str(mapping.get("type") or "").strip()
+                subtype = str(mapping.get("subtype") or "").strip()
+                if mapped_type:
+                    resolved[product_id] = (mapped_type, subtype)
+            elif mapping:
+                resolved[product_id] = (str(mapping).strip(), "")
+            else:
+                resolved[product_id] = (folder, "")
+        return resolved
+
     def _installer_type_for_product(self, product_id):
         """Resolve Type from saved installer paths; CMS metadata is deliberately ignored."""
         root_text = str(self.settings.get("installer_root", "") or "").strip()
@@ -4084,27 +4121,25 @@ class MainWindow:
 
     def reapply_installer_types(self):
         """Reapply folder-derived Types to every product with a saved installer match."""
-        product_ids = self.db.rows("SELECT DISTINCT product_id FROM archives")
-        updated = 0
-        for item in product_ids:
-            resolved = self._installer_type_for_product(item["product_id"])
+        resolved_products = self._installer_types_for_products()
+        if not resolved_products:
+            return 0
+        products = self.db.rows("SELECT id, category, category_subtype FROM products")
+        updates = []
+        for product in products:
+            resolved = resolved_products.get(str(product["id"]))
             if not resolved:
                 continue
             mapped_type, subtype = resolved
-            current = self.db.rows(
-                "SELECT category, category_subtype FROM products WHERE id=? LIMIT 1",
-                (item["product_id"],)
+            if (str(product["category"] or "") != mapped_type
+                    or str(product["category_subtype"] or "") != subtype):
+                updates.append((mapped_type, subtype, product["id"]))
+        for mapped_type, subtype, product_id in updates:
+            self.db.execute(
+                "UPDATE products SET category=?, category_subtype=? WHERE id=?",
+                (mapped_type, subtype, product_id)
             )
-            if not current:
-                continue
-            if (str(current[0]["category"] or "") != mapped_type
-                    or str(current[0]["category_subtype"] or "") != subtype):
-                self.db.execute(
-                    "UPDATE products SET category=?, category_subtype=? WHERE id=?",
-                    (mapped_type, subtype, item["product_id"])
-                )
-                updated += 1
-        return updated
+        return len(updates)
 
     def save_installer_root(self):
         root = self.installerRootEdit.text().strip()
@@ -4340,10 +4375,7 @@ class MainWindow:
             summary_parts.append("Existing archive artwork paths refreshed.")
         summary_parts.append("Matching archive paths were saved to product records.")
         self.installerSummary.setText(" ".join(summary_parts))
-        type_updates = self.reapply_installer_types()
         self.refresh_all()
-        if type_updates:
-            self.installerSummary.setText(self.installerSummary.text() + f" Folder-derived Types updated: {type_updates:,}.")
         QMessageBox.information(self.ui, operation, self.installerSummary.text())
 
     def setup_product_details_panel(self):
