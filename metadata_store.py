@@ -107,6 +107,19 @@ class MetadataStore:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
 
+                CREATE TABLE IF NOT EXISTS tag_review_decisions (
+                    product_key TEXT NOT NULL,
+                    tag TEXT NOT NULL COLLATE NOCASE,
+                    decision TEXT NOT NULL CHECK (decision IN ('accepted', 'rejected')),
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (product_key, tag),
+                    FOREIGN KEY (product_key) REFERENCES product_metadata(product_key)
+                        ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_tag_review_tag_decision
+                    ON tag_review_decisions(tag, decision);
+
                 CREATE INDEX IF NOT EXISTS idx_metadata_token
                     ON product_metadata(cms_token);
                 CREATE INDEX IF NOT EXISTS idx_cms_keyword
