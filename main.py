@@ -2277,14 +2277,14 @@ class MainWindow:
             )
             archive_counts = {int(item["product_id"]): int(item["archive_count"]) for item in counts}
 
+        store_maps = self._store_lookup_maps()
         for rowdata in rows:
             r = table.rowCount()
             table.insertRow(r)
             pid = int(rowdata["id"])
             archive_count = archive_counts.get(pid, 0)
             display_tags = self._display_tags_for_product(rowdata)
-            store_maps = self._store_lookup_maps()
-        values = [pid, rowdata["name"], rowdata["creator"], self.display_product_store(rowdata, store_maps),
+            values = [pid, rowdata["name"], rowdata["creator"], self.display_product_store(rowdata, store_maps),
                       rowdata["store_product_id"], rowdata["category"], display_tags,
                       f"{archive_count} file(s)"]
             for c, val in enumerate(values):
