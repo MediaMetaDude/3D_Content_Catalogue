@@ -4505,7 +4505,7 @@ class MainWindow:
         answer = QMessageBox.question(
             self.ui,
             f"{action.title()} tag across collection",
-            f"{action.title()} '{tag}' for every product currently carrying this tag?\\n\\n"
+            f"{action.title()} '{tag}' for every product currently carrying this tag?\n\n"
             "This records a review decision; it does not delete the source CMS keyword or any manual tag.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
