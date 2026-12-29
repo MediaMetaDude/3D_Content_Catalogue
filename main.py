@@ -2152,10 +2152,15 @@ class MainWindow:
             if self.settings.get("backend", "SQLite") == "SQLite" else APP_DIR
         ) / "metadata.sqlite3"
         cache = {}
+        rejected_tags = {}
         if metadata_db_path.is_file():
             connection = None
             try:
                 connection = sqlite3.connect(str(metadata_db_path))
+                for product_key, tag in connection.execute(
+                    "SELECT product_key, tag FROM tag_review_decisions WHERE decision='rejected'"
+                ).fetchall():
+                    rejected_tags.setdefault(str(product_key), set()).add(str(tag).casefold())
                 rows = connection.execute(
                     """SELECT product_key, tag FROM (
                            SELECT k.product_key, k.keyword AS tag
@@ -2182,24 +2187,30 @@ class MainWindow:
                 if connection is not None:
                     connection.close()
         self._catalogue_tag_cache = cache
+        self._catalogue_rejected_tags = rejected_tags
         return cache
 
     def _display_tags_for_product(self, rowdata):
-        """Combine catalogue, CMS and user tags for display without rewriting stored fields."""
+        """Combine catalogue, CMS and user tags while respecting explicit rejections."""
         values = []
         seen = set()
-
-        def add(value):
-            tag = " ".join(str(value or "").split()).strip()
-            if tag and tag.casefold() not in seen:
-                seen.add(tag.casefold())
-                values.append(tag)
-
-        for tag in self._split_product_tags(rowdata["tags"]):
-            add(tag)
         cache = self._load_catalogue_tag_cache()
         token = str(rowdata["store_product_id"] or "").strip()
         keys = ([f"daz:{token}"] if token else []) + [f"catalogue:{int(rowdata['id'])}"]
+        rejected = set()
+        for key in keys:
+            rejected.update(getattr(self, "_catalogue_rejected_tags", {}).get(key, set()))
+
+        def add(value):
+            tag = " ".join(str(value or "").split()).strip()
+            if tag and tag.casefold() not in rejected and tag.casefold() not in seen:
+                seen.add(tag.casefold())
+                values.append(tag)
+
+        # The legacy products.tags field can contain stale CMS suggestions. A
+        # persisted rejection must take priority over those older copies too.
+        for tag in self._split_product_tags(rowdata["tags"]):
+            add(tag)
         for key in keys:
             for tag in cache.get(key, []):
                 add(tag)
@@ -2281,7 +2292,11 @@ class MainWindow:
             connection = sqlite3.connect(str(metadata_db_path))
             like = f"%{term}%"
             rows = connection.execute(
-                """SELECT product_key FROM cms_keywords WHERE keyword LIKE ? COLLATE NOCASE
+                """SELECT k.product_key FROM cms_keywords k
+                   LEFT JOIN tag_review_decisions rd
+                     ON rd.product_key = k.product_key AND rd.tag = k.keyword COLLATE NOCASE
+                   WHERE k.keyword LIKE ? COLLATE NOCASE
+                     AND (rd.decision IS NULL OR rd.decision != 'rejected')
                    UNION SELECT product_key FROM user_tags WHERE tag LIKE ? COLLATE NOCASE
                    UNION SELECT product_key FROM cms_category_paths WHERE category_path LIKE ? COLLATE NOCASE""",
                 (like, like, like),
