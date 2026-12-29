@@ -183,6 +183,66 @@ class MetadataStore:
             kept.setdefault(key, canonical)
         return sorted(kept.values(), key=str.casefold)
 
+    def _filter_contextual_cms_keywords(
+        self,
+        values: Iterable[Any],
+        product_name: Any = "",
+        creator: Any = "",
+        category_paths: Iterable[Any] = (),
+        content_paths: Iterable[Any] = (),
+        keyword_contexts: Iterable[Any] = (),
+    ) -> list[str]:
+        """Filter approved CMS keywords using product and per-file context.
+
+        Most keywords are vocabulary lookups. A few, notably External, are
+        ambiguous when DAZ attaches them to individual files. Avoid promoting
+        an anatomy/figure-file keyword into a product-level tag unless the
+        product also has clear environment/building context.
+        """
+        tags = self._filter_cms_keywords(values, product_name, creator)
+        if not any(tag.casefold() == "external" for tag in tags):
+            return tags
+
+        def text(value: Any) -> str:
+            return str(value or "").replace("\\", "/").casefold()
+
+        categories = [text(value) for value in (category_paths or ())]
+        paths = []
+        for value in content_paths or ():
+            if isinstance(value, Mapping):
+                paths.append(text(value.get("path")) + "/" + text(value.get("filename")))
+            elif isinstance(value, (tuple, list)):
+                paths.append("/".join(text(part) for part in value))
+            else:
+                paths.append(text(value))
+        external_context_paths = []
+        for value in keyword_contexts or ():
+            if not isinstance(value, Mapping):
+                continue
+            if text(value.get("keyword")).strip(" /") == "external":
+                external_context_paths.append(
+                    text(value.get("path")) + "/" + text(value.get("filename"))
+                )
+
+        identity = text(product_name)
+        context_text = " ".join(categories + paths + external_context_paths + [identity])
+        anatomy_markers = (
+            "/anatomy/", " anatomy", "anatomy ", "genital", "eyelid", "eyelash",
+            "genesis", "victoria", "michael", "people/", "figures/",
+        )
+        environment_markers = (
+            "environments", "environment", "buildings", "building", "architecture",
+            "exterior", "outdoor", "outdoors", "landscape",
+        )
+        anatomy_context = any(marker in context_text for marker in anatomy_markers)
+        environment_context = any(
+            marker in " ".join(categories + paths + [identity])
+            for marker in environment_markers
+        )
+        if anatomy_context and not environment_context:
+            return [tag for tag in tags if tag.casefold() != "external"]
+        return tags
+
     def _seed_default_tag_vocabulary(self) -> None:
         """Seed the user's tag allowlist and purge legacy CMS values outside both lists."""
         self.add_vocabulary_tags(self._allowed_tags.values(), source="User supplied list")
@@ -327,10 +387,12 @@ class MetadataStore:
         creator_value = str(creator or "").strip()
         categories = self._filter_category_paths(category_paths)
         types = self._clean_values(content_types)
-        tags = self._filter_cms_keywords(keywords, product_name_value, creator_value)
-        default_types = self._clean_values(default_load_types)
         path_rows = self._normalise_content_paths(content_paths)
         context_rows = self._normalise_keyword_contexts(keyword_contexts)
+        tags = self._filter_contextual_cms_keywords(
+            keywords, product_name_value, creator_value, categories, path_rows, context_rows
+        )
+        default_types = self._clean_values(default_load_types)
         with self.connection:
             self.connection.execute("""
                 INSERT INTO product_metadata
@@ -405,21 +467,22 @@ class MetadataStore:
             creator_for_tags = str(
                 creators[0] if creators else metadata.get("creator", "") or ""
             ).strip()
+            product_categories = self._filter_category_paths(metadata.get("category_paths", []))
+            product_paths = self._normalise_content_paths(metadata.get("content_paths", []))
+            product_contexts = self._normalise_keyword_contexts(metadata.get("keyword_contexts", []))
             keyword_rows.extend(
-                (key, value) for value in self._filter_cms_keywords(
-                    metadata.get("keywords", []), product_name_for_tags, creator_for_tags
+                (key, value) for value in self._filter_contextual_cms_keywords(
+                    metadata.get("keywords", []), product_name_for_tags, creator_for_tags,
+                    product_categories, product_paths, product_contexts
                 )
             )
             default_type_rows.extend((key, value) for value in self._clean_values(metadata.get("default_load_types", [])))
             content_path_rows.extend(
-                (key, path, filename)
-                for path, filename in self._normalise_content_paths(metadata.get("content_paths", []))
+                (key, path, filename) for path, filename in product_paths
             )
             keyword_context_rows.extend(
                 (key, path, filename, keyword, is_vendor)
-                for path, filename, keyword, is_vendor in self._normalise_keyword_contexts(
-                    metadata.get("keyword_contexts", [])
-                )
+                for path, filename, keyword, is_vendor in product_contexts
             )
 
         if not product_rows:
