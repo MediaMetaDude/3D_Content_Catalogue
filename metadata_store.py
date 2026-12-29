@@ -159,7 +159,7 @@ class MetadataStore:
         allowed = {}
         for value in values:
             label = str(value or "").strip()
-            if not label or label.startswith("#") or label.casefold() in {"weblinks", "web links"}:
+            if not label or label.startswith("#") or label.casefold() in {"weblinks", "web links", "Documents"}:
                 continue
             # Never treat filenames/extensions as tags. DAZ supplies many file
             # extensions, so recognise extension-shaped suffixes generically.
@@ -190,7 +190,7 @@ class MetadataStore:
             # "Default" is a CMS placeholder, not a useful catalogue tag.
             # External is deliberately retained; category/path filters provide context.
             if (re.search(r"\.[a-z0-9]{1,5}$", key)
-                    or key in {"default", product_name, creator, "artist", "weblinks", "web links"}):
+                    or key in {"default", product_name, creator, "artist", "weblinks", "web links", "Documents"}):
                 continue
             canonical = self._allowed_tags[key]
             kept.setdefault(key, canonical)
@@ -280,7 +280,7 @@ class MetadataStore:
                 key = tag.casefold()
                 if (key not in self._allowed_tags
                         or re.search(r"\.[a-z0-9]{1,5}$", key)
-                        or key in {"default", "artist", "weblinks", "web links"}
+                        or key in {"default", "artist", "weblinks", "web links", "Documents"}
                         or self.connection.execute(
                             """SELECT 1 FROM product_metadata
                                WHERE lower(trim(product_name)) = ?
