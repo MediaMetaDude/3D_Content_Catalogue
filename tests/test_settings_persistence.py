@@ -50,7 +50,7 @@ class SettingsPersistenceTests(unittest.TestCase):
                 mariaUserEdit=FakeField(""),
                 mariaPasswordEdit=FakeField(""),
                 mariaDatabaseEdit=FakeField("catalogue"),
-                catalogueModeCombo=FakeCombo("Installer files only", None),
+                catalogueModeCombo=FakeCombo("Installer files only", 1),
             ),
             installerRootEdit=FakeField("D:/Installers"),
         )
