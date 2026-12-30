@@ -893,24 +893,13 @@ class ProductDialog(QDialog):
         return ", ".join(values)
 
     def setup_tag_autocomplete(self):
-        """Suggest only approved tags from data/tag_vocabulary.txt."""
-        vocabulary_path = Path(__file__).resolve().parent / "data" / "tag_vocabulary.txt"
-        suggestions = {}
-        try:
-            with vocabulary_path.open("r", encoding="utf-8-sig") as vocabulary_file:
-                for line in vocabulary_file:
-                    value = " ".join(line.split()).strip()
-                    if not value or value.startswith("#"):
-                        continue
-                    # The vocabulary is the source of truth, not filenames or
-                    # values previously stored in catalogue/CMS metadata.
-                    if re.search(r"\.[a-z0-9]{1,5}$", value.casefold()):
-                        continue
-                    suggestions.setdefault(value.casefold(), value)
-        except OSError:
-            # Keep the product dialog usable if the vocabulary file is unavailable.
-            pass
+        """Suggest only approved tags from the validated reference database."""
+        from reference_data import load_reference_data
 
+        suggestions = {
+            value.casefold(): value
+            for value in load_reference_data().tags
+        }
         self._tag_suggestion_values = sorted(suggestions.values(), key=str.casefold)
         self._tag_suggestion_model = QStringListModel(self._tag_suggestion_values, self.ui.tagsEdit)
         self._tag_completer = QCompleter(self._tag_suggestion_model, self.ui.tagsEdit)
@@ -2447,19 +2436,16 @@ class MainWindow:
         paths_by_name = {}
         product_name_labels = set()
         approved_paths = {}
-        root_list = Path(__file__).resolve().parent / "data" / "root_categories.txt"
-        try:
-            for raw_path in root_list.read_text(encoding="utf-8").splitlines():
-                parts = [part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip()]
-                if not parts:
-                    continue
-                label = "/".join(parts)
-                normalised_parts = list(parts)
-                while normalised_parts and normalised_parts[0].casefold() in {"default", "content"}:
-                    normalised_parts.pop(0)
-                approved_paths["/".join(normalised_parts).casefold()] = label
-        except OSError:
-            approved_paths = {}
+        from reference_data import load_reference_data
+        for raw_path in load_reference_data().categories:
+            parts = [part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip()]
+            if not parts:
+                continue
+            label = "/".join(parts)
+            normalised_parts = list(parts)
+            while normalised_parts and normalised_parts[0].casefold() in {"default", "content"}:
+                normalised_parts.pop(0)
+            approved_paths["/".join(normalised_parts).casefold()] = label
         if metadata_db_path.is_file():
             connection = None
             try:
@@ -2535,18 +2521,17 @@ class MainWindow:
         # Clear legacy/imported types that are not one of the approved root categories.
         approved_roots = set()
         # Include roots from the full user list, even if no current product uses one.
-        root_list = Path(__file__).resolve().parent / "data" / "root_categories.txt"
-        try:
-            for raw_path in root_list.read_text(encoding="utf-8").splitlines():
-                cleaned = "/".join(part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip())
-                if cleaned:
-                    root = cleaned.split("/", 1)[0]
-                    approved_roots.add(root.casefold())
-                    # Display aliases such as Wardrobe -> Clothing are also valid
-                    # stored types and must not be blanked during refresh.
-                    approved_roots.add(self._browse_display_main(root).casefold())
-        except OSError:
-            pass
+        from reference_data import load_reference_data
+        for raw_path in load_reference_data().categories:
+            cleaned = "/".join(
+                part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip()
+            )
+            if cleaned:
+                root = cleaned.split("/", 1)[0]
+                approved_roots.add(root.casefold())
+                # Display aliases such as Wardrobe -> Clothing are also valid
+                # stored types and must not be blanked during refresh.
+                approved_roots.add(self._browse_display_main(root).casefold())
         if approved_roots:
             try:
                 # Installer-matched products may have user-defined folder Types that are
