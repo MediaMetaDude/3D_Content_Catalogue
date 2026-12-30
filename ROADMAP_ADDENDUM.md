@@ -66,3 +66,16 @@ Copy/paste this at the start of the next session:
 > A possible later enhancement is optional **read-only DAZ account product-information import** (no downloads or installs). Investigate only after the current catalogue priorities; first verify official supported authentication and account-product API access. Do not store passwords by default, and if remembering credentials becomes necessary, use Windows-protected credential storage rather than hashing a password that must be sent to DAZ. This is separate from my future DIM-style installer project, which would handle account login, downloading and installation.
 >
 > Once the installer-only mode is implemented and tested, then do the full code audit/cleanup, regression testing, standalone Windows packaging and clean-VM testing. Keep all changes on Testing until I approve them.
+
+
+## Session addendum — 30 December 2026 (evening)
+
+The latest status and full handover prompt are recorded in `TODO_ROADMAP.md`. Key points:
+
+- Catalogue source mode persistence was manually tested for both modes, and the Installer-only Full Import guard correctly blocks DAZ CMS import.
+- User ran `python -m unittest discover -s tests -v`: 23 tests passed.
+- HDRI review is closed for now with no code change: DAZ appears to categorise HDRI products inconsistently, often under Iray/Materials and sometimes Render Settings. Do not add an HDRI main Type without stronger evidence or an explicit user decision.
+- Archive tracking/rescanning and export/import settings, the obsolete-thumbnail cleanup scenario, and URLs/docs are user-reported tested/implemented. Do not repeat those tests without a concrete reason.
+- Tag persistence after Full Import/full scan remains pending. Back up the user-tags DB and inspect its schema and rejected-CMS-tag representation before editing any rows.
+- Installer-only scanning/classification, separate main-catalogue SQLite architecture, and Windows standalone packaging remain unfinished.
+- Keep working on Testing only; Main remains untouched.
