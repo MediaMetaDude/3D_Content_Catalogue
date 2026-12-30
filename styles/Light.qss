@@ -7,9 +7,9 @@ QTabBar::tab:selected {\n background: #fafbfc; color: #202b3a; font-weight: 600;
 QTabBar::tab:hover:!selected {\n background: #d3deec; \n}
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QDateEdit,
 QComboBox, QTableWidget, QTreeWidget, QListWidget {
-    background: #ffffff; color: #293536;
+    background: #ffffff; color: #303846;
     border: 1px solid #bdc8d6; border-radius: 7px; padding: 5px;
-    selection-background-color: #cfe5df; selection-color: #193b38;
+    selection-background-color: #c9d9ee; selection-color: #202a38;
 }
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus {
     border: 1px solid #8ba6c5;
@@ -33,46 +33,46 @@ QToolButton#mariaPortDecreaseButton:pressed, QToolButton#mariaPortIncreaseButton
 }
 QComboBox::drop-down { width: 24px; border: none; }
 QComboBox QAbstractItemView {
-    background: #ffffff; color: #293536; selection-background-color: #cfe5df;
-    border: 1px solid #cbd7d3; outline: none;
+    background: #ffffff; color: #303846; selection-background-color: #c9d9ee;
+    border: 1px solid #bdc8d6; outline: none;
 }
 QPushButton {\n    background: #e1e7ef; color: #263448; border: 1px solid #bdc8d6;\n    border-radius: 7px; padding: 7px 12px;\n}
 QPushButton:hover {\n background: #d3deec; border-color: #a8bad0; \n}
 QPushButton:pressed {\n background: #c3d2e5; \n}
-QPushButton:disabled { color: #9ba8a5; background: #edf1ef; }
+QPushButton:disabled { color: #9ba8a5; background: #fafbfc; }
 QHeaderView::section {
     background: #e4e8ee; color: #394454; border: none;
-    border-bottom: 1px solid #cbd7d3; padding: 7px 8px; font-weight: 600;
+    border-bottom: 1px solid #bdc8d6; padding: 7px 8px; font-weight: 600;
 }
 QTableWidget { gridline-color: #e4e8ee; alternate-background-color: #fafbfc; }
 QScrollBar:vertical { background: #e4e8ee; width: 12px; margin: 2px; border-radius: 6px; }
 QScrollBar::handle:vertical { background: #c5ccd5; min-height: 24px; border-radius: 5px; }
 QScrollBar::handle:vertical:hover { background: #a8bad0; }
-QScrollBar:horizontal { background: #edf2ef; height: 12px; margin: 2px; border-radius: 6px; }
-QScrollBar::handle:horizontal { background: #bdcec8; min-width: 24px; border-radius: 5px; }
+QScrollBar:horizontal { background: #e4e8ee; height: 12px; margin: 2px; border-radius: 6px; }
+QScrollBar::handle:horizontal { background: #c5ccd5; min-width: 24px; border-radius: 5px; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
-QGroupBox { border: 1px solid #d2ddda; border-radius: 8px; margin-top: 10px; padding-top: 8px; }
+QGroupBox { border: 1px solid #bdc8d6; border-radius: 8px; margin-top: 10px; padding-top: 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
 QListWidget::item { padding: 5px; border-radius: 6px; }
-QListWidget::item:selected { background: #cfe5df; color: #193b38; }
-QWidget#productDetailsPanel { background: #ffffff; border: 1px solid #d2ddda; border-radius: 10px; }
+QListWidget::item:selected { background: #c9d9ee; color: #202a38; }
+QWidget#productDetailsPanel { background: #ffffff; border: 1px solid #bdc8d6; border-radius: 10px; }
 QLabel#productDetailsTitle {
-    color: #244b45; font-size: 16px; font-weight: 600;
-    background: #e8efec; border: 1px solid #d2ddda;
+    color: #263448; font-size: 16px; font-weight: 600;
+    background: #e4e8ee; border: 1px solid #bdc8d6;
     border-radius: 9px; padding: 8px 10px;
 }
 QLabel#productDetailsHint {
     color: #526273; background: #ffffff;
-    border: 1px solid #d2ddda; border-radius: 8px;
+    border: 1px solid #bdc8d6; border-radius: 8px;
     padding: 6px 10px;
 }
 
 QLabel#productDetailsImage {
     background: #fafbfc; color: #65717e;
-    border: 1px dashed #cbd7d3; border-radius: 8px; padding: 6px;
+    border: 1px dashed #bdc8d6; border-radius: 8px; padding: 6px;
 }
 QLabel#productDetailsSectionHeading {
-    color: #244b45; font-weight: 600; padding-top: 5px;
+    color: #263448; font-weight: 600; padding-top: 5px;
 }
 QLabel#productDetailsMeta, QLabel#productDetailsDescription,
 QLabel#productDetailsArchives { background: transparent; }
@@ -80,24 +80,24 @@ QPushButton#productDetailsToggleButton { padding: 6px 10px; }
 
 /* Product information page: plain headings, no pill/boxed labels. */
 QLabel#productPageImage {
-    background: #f5f8f6; color: #71817d;
-    border: 1px solid #cbd7d3; border-radius: 10px; padding: 10px;
+    background: #fafbfc; color: #65717e;
+    border: 1px solid #bdc8d6; border-radius: 10px; padding: 10px;
 }
 QWidget#productDetailsPanel { padding: 2px; }
 QLabel#productDetailsMeta { line-height: 1.35; }
 
 /* Rounded product title and store/vendor header on the product details page. */
 QLabel#productPageName {
-    background: #e8efec;
-    color: #244b45;
-    border: 1px solid #d2ddda;
+    background: #e4e8ee;
+    color: #263448;
+    border: 1px solid #bdc8d6;
     border-radius: 9px;
     padding: 8px 12px;
 }
 QLabel#productPageSubtitle {
     background: #ffffff;
-    color: #526662;
-    border: 1px solid #d2ddda;
+    color: #526273;
+    border: 1px solid #bdc8d6;
     border-radius: 8px;
     padding: 6px 12px;
 }
