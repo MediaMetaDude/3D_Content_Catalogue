@@ -266,12 +266,17 @@ class MetadataStore:
         with self.connection:
             # Remove legacy vocabulary entries not present in the user's list.
             vocabulary_rows = self.connection.execute(
-                "SELECT tag FROM tag_vocabulary"
+                "SELECT tag, source FROM tag_vocabulary"
             ).fetchall()
             for row in vocabulary_rows:
                 tag = str(row["tag"] or "").strip()
                 key = tag.casefold()
-                if (key not in self._allowed_tags
+                source = str(row["source"] or "").strip().casefold()
+                # Keep explicitly user-created vocabulary terms across opens.
+                # Reference data constrains imported suggestions, not the user's
+                # own vocabulary. Technical placeholders remain excluded regardless
+                # of source, as do product/creator names.
+                if ((key not in self._allowed_tags and source != "manual")
                         or re.search(r"\.[a-z0-9]{1,5}$", key)
                         or key in {"default", "artist", "weblinks", "web links", "documents"}
                         or self.connection.execute(
