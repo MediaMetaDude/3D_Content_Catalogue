@@ -1692,7 +1692,7 @@ class MainWindow:
         mode = self.settings.get("catalogue_mode", "cms_and_installers")
         if hasattr(self.ui, "catalogueModeCombo"):
             mode_data = self.ui.catalogueModeCombo.currentData()
-            if mode_data:
+            if str(mode_data or "") in ("installer_only", "cms_and_installers"):
                 mode = str(mode_data)
             else:
                 selected_label = self.ui.catalogueModeCombo.currentText().strip().casefold()
