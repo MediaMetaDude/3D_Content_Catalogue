@@ -31,11 +31,10 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 
 - [ ] Test the three-level Browse by Type cascade against every entry in `data/root_categories.txt`; verify simplified Pose/Animation labels preserve the underlying source paths, and deeper descendants appear as a joined third-level label.
 
-### 2. Archive tracking, rescanning and missing/moved files — TODO / VERIFY
-- [ ] Verify archive paths persist correctly after restart and after catalogue backup/restore.
-- [ ] Test rescanning when files are added, removed, moved or renamed.
-- [ ] Make missing or moved archives easy to identify without silently discarding records.
-- [ ] Confirm archive counts and product associations stay correct for products with multiple archives.
+### 2. Archive tracking, rescanning and missing/moved files — USER-REPORTED TESTED
+- [x] User reports this area has already been tested using the export/import settings workflow. Do not repeat the same test without a concrete reason.
+- [x] Archive tracking/rescanning work was reported as completed; retain product records when archive/manifest evidence disappears where possible.
+- [ ] If a specific archive-path or missing/moved-file regression is later observed, investigate that case rather than reopening the whole section.
 
 ### 3. Searchable tags and personal notes — IN PROGRESS
 - [x] Existing catalogue tags are searchable in the main catalogue and Browse by Type.
@@ -62,17 +61,17 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 - [x] Persistent thumbnail cache is stored under the configured catalogue folder.
 - [x] Thumbnail Cache tab has update and obsolete-cache cleanup controls.
 - [x] Cache can be reused after restarting; it should not need rebuilding on every launch.
-- [ ] Verify cache update/cleanup against real products and after products are deleted or their artwork changes.
+- [x] User reports testing obsolete-thumbnail cleanup by removing a product from DAZ, updating the database, then using **Remove Obsolete Images**.
+- [ ] If a specific cache-update or artwork-change regression is later observed, investigate that case rather than repeating the confirmed obsolete-image test.
 - [ ] Investigate products without usable thumbnails; latest reported cache run had 203 products without usable thumbnails out of 3,303 checked.
 - [ ] Confirm newly acquired products can be matched to suitable artwork without assigning DAZ Runtime/Support images as product artwork.
 
-### 6. Readmes, documentation and original product pages — IN PROGRESS
+### 6. Readmes, documentation and original product pages — USER-REPORTED IMPLEMENTED / TESTED
 - [x] Product URL actions are grouped on Edit Product: Check / Make URL, Test URL, Save URL.
 - [x] View Product displays the saved URL and its status read-only.
 - [x] Initial URL checks were tried with DAZ, RenderHub, Renderosity and Renderotica.
-- [ ] Continue testing URL generation and validation against real products; removed products and 404s must remain possible outcomes, not be treated as proof that URL generation is broken.
-- [ ] Keep generated URLs explicitly fallible and let the user review them before saving.
-- [ ] Decide how readme/documentation files and original product-page links should be surfaced from product details.
+- [x] User reports this section is implemented and tested.
+- [ ] Only reopen URL/documentation work if a concrete defect is found; removed products and 404s remain valid outcomes and do not by themselves prove URL generation is broken.
 
 ## Stylesheets and visual readability
 
@@ -116,7 +115,7 @@ Status labels: **DONE** = implemented and previously checked; **TESTING** = impl
 - Preset/Layered-Image is a material application method (DAZ Layered Image Editor/LIE); classify under Materials and optionally tag LIE.
 - Preset/Morph/Apply and Preset/Morph/Remove describe operations, not product categories. Classify by purpose, such as character, body morph, head morph or expression.
 - Merge “Shader Sets” and “Shaders” under one consistent Shaders label.
-- Keep HDRI distinct from Lights.
+- HDRI investigation (30 December 2026): sample Dreamlight products and the user's database review suggest DAZ does not apply a consistent standalone HDRI category; products commonly appear under Iray, Materials, or Render Settings depending on vendor/content. Leave existing classification unchanged for now; do not create an HDRI main Type based on product names alone. Revisit only if installer/CMS evidence establishes a reliable distinction or the user chooses a manual HDRI tag/subtype.
 - Keep Documents and Utilities; both have useful content in the user's library.
 - Treat “Ready to Render” as a use-case tag, not a product type.
 - Do not use file extensions such as .duf, .ds, .dsa, .dsb, .dse, or .dsx as reliable product-type metadata.
@@ -245,3 +244,40 @@ This section supersedes older “next session” instructions above where they c
 - [x] Added regression tests for the mode fallback, preference/database setting separation, and failed-connection safety.
 - [ ] User to pull Testing, run python -m unittest discover -s tests -v, then manually verify theme preview/save/restart and catalogue mode persistence. Full content scanning is not needed for these checks.
 - [ ] Do not mark the manual UI check complete until the user confirms it. Main remains untouched.
+
+
+## Session update — 30 December 2026 (evening)
+
+### Confirmed during this session
+- [x] Catalogue data-source mode persistence manually tested: both “Installer files only” and “Installer files + DAZ CMS” survive closing and reopening the app.
+- [x] Installer-only CMS-import guard manually tested: Full Import in installer-only mode correctly reports that DAZ CMS import is disabled in this mode.
+- [x] Unit tests were run by the user after pulling Testing: `python -m unittest discover -s tests -v` — 23 tests passed.
+- [x] HDRI classification investigated using DAZ product pages and the user's database. Dreamlight examples and the database indicate DAZ's categorisation varies by product/vendor (commonly Iray and Materials, sometimes Render Settings); no reliable standalone HDRI category has been established. **No code change required for now.**
+- [x] Archive tracking/rescanning and the export/import settings workflow are user-reported as already tested; avoid repeating those checks without a specific reason.
+- [x] Obsolete-thumbnail cleanup scenario is user-reported as tested: remove a product from DAZ, update the database, then use **Remove Obsolete Images**.
+- [x] Readmes/documentation/product URL work is user-reported as implemented and tested; only reopen for a concrete defect.
+- [x] No changes to Main.
+
+### Still pending / next practical test
+- [ ] Tag persistence after Full Import/full tag scan. User plans to back up the user-tags database, inspect the schema/representation of removed tags, edit a test product's user-tag data, then run a full scan/import and check whether removed tags return. **Back up first**; inspect how rejected CMS suggestions are represented before deleting rows, so the test does not erase the very evidence needed to prevent tags being re-added.
+- [ ] Installer-only scanning and folder-derived classification remain the major implementation priority; the CMS-import guard is not the complete feature.
+- [ ] Main-catalogue SQLite architecture and standalone Windows packaging remain outstanding.
+- [ ] Continue to keep the changes scoped, inspect current code before edits, and do not ask the user to run full-content tests until the installer-only feature is ready for their main machine.
+
+### Resume prompt for the next session
+
+> Continue the DAZ 3D Content Catalogue project in `MediaMetaDude/3D_Content_Catalogue`, **Testing branch only**. Do not modify Main unless I explicitly approve it.
+>
+> First read the latest session update in `TODO_ROADMAP.md` and inspect the current Testing code before changing anything. Be cautious and evidence-led; I test changes manually, and do not claim tests passed unless they were actually run.
+>
+> **HDRI investigation is provisionally closed with no code change.** DAZ's categorisation varies by vendor/product; the user's Dreamlight examples and database review show products commonly under Iray and Materials, with some under Render Settings. Do not invent a new HDRI main Type from product names alone.
+>
+> Archive tracking/rescanning and the export/import settings workflow, obsolete-thumbnail cleanup (remove product, update DB, Remove Obsolete Images), and URL/docs work have been reported by me as tested/implemented. Do not make me repeat these tests without a concrete reason.
+>
+> Catalogue mode persistence was manually verified for both “Installer files only” and “Installer files + DAZ CMS”. Full Import in installer-only mode correctly blocks DAZ CMS import. I ran `python -m unittest discover -s tests -v`; 23 tests passed.
+>
+> A tag persistence test is still pending. I plan to back up the user-tags database, inspect its schema and how rejected CMS suggestions are recorded, edit a test product's user-tag data, then run a full scan/import to see whether deleted tags return. Do not guess table/column names or suggest a destructive query before inspecting the actual schema.
+>
+> Main remaining priority: complete installer-only scanning/classification from the configured installer archive folder hierarchy, with the archive root kept distinct from installed-content paths. The CMS import guard alone does not complete this feature. Then investigate the separate main-catalogue SQLite architecture (do not assume `metadata.sqlite3` is the main catalogue), preserve PostgreSQL/CMS and optional MariaDB support, and later do standalone Windows packaging/clean-VM tests. Do not ask for full-content testing until the feature is ready and I am back on my main machine.
+>
+> Keep Main untouched, avoid broad refactors, and update the roadmap with evidence rather than assumptions.
