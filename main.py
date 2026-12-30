@@ -1743,7 +1743,7 @@ class MainWindow:
                     resource_file.close()
             else:
                 stylesheet = theme_path.read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeError) as exc:
+        except (OSError, RuntimeError, UnicodeError, ValueError) as exc:
             warning = f"Theme '{selected_theme}' could not be loaded ({exc}); using the Light theme instead."
             fallback_path = Path(__file__).resolve().parent / "styles" / "light.qss"
             try:
