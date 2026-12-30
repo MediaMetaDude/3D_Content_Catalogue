@@ -4775,7 +4775,7 @@ class MainWindow:
             )
             self.view_stacks["tags"] = (stack, grid, mode)
             self.result_rows["tags"] = tags_controller._visible_products
-            grid.itemClicked.connect(tags_controller._open_clicked_thumbnail)
+            grid.itemDoubleClicked.connect(tags_controller._open_clicked_thumbnail)
 
         # Table double-click handlers are installed in __init__; thumbnail grids are wired below.
         for key, (_, grid, _) in self.view_stacks.items():
