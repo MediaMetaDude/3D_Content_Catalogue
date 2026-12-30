@@ -1731,7 +1731,9 @@ class MainWindow:
         if not hasattr(self, "productDetailsTitle") or self.productDetailsTitle is None:
             return
         selected_theme = self.ui.themeCombo.currentText() if hasattr(self, "ui") and hasattr(self.ui, "themeCombo") else ""
-        if selected_theme not in ("Light (recommended)", "Dark"):
+        # Let QDarkStyleSheet provide consistent neutral heading colours in both palettes.
+        # Clear the older Mint-specific inline colours so the green accent does not leak through.
+        if selected_theme in ("Light", "Dark"):
             self.productDetailsTitle.setStyleSheet("")
             if hasattr(self, "productDetailsHint") and self.productDetailsHint is not None:
                 self.productDetailsHint.setStyleSheet("")
