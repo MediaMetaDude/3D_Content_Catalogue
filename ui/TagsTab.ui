@@ -10,6 +10,12 @@
     <height>760</height>
    </rect>
   </property>
+  <property name="minimumSize">
+   <size>
+    <width>1280</width>
+    <height>720</height>
+   </size>
+  </property>
   <layout class="QVBoxLayout" name="tagsRootLayout">
    <property name="leftMargin">
     <number>12</number>
