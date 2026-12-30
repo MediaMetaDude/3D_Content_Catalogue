@@ -1529,6 +1529,10 @@ class MainWindow:
         try:
             combo.clear()
             combo.addItems(["Mint (recommended)", "Dark Mint"])
+            # Add optional resource-backed themes as explicit choices; they are not .qss files.
+            for name in ("Breeze Light", "Breeze Dark"):
+                if name in self._theme_paths:
+                    combo.addItem(name)
             reserved_labels = {name.casefold() for name in self._theme_paths}
             for theme_path in sorted(styles_dir.glob("*.qss"), key=lambda path: path.name.casefold()):
                 # The two built-in choices keep their friendly labels above.
