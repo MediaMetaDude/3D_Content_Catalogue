@@ -1662,9 +1662,19 @@ class MainWindow:
             saved_theme = "Light"
         self.ui.themeCombo.setCurrentText(saved_theme)
         if hasattr(self.ui, "catalogueModeCombo"):
+            combo = self.ui.catalogueModeCombo
             saved_mode = str(self.settings.get("catalogue_mode", "cms_and_installers"))
-            mode_index = self.ui.catalogueModeCombo.findData(saved_mode)
-            self.ui.catalogueModeCombo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
+            mode_index = combo.findData(saved_mode)
+            if mode_index < 0:
+                # QUiLoader may expose Designer userData as an item index/value
+                # rather than the stored string, so restore by the visible label.
+                saved_label = (
+                    "Installer files only"
+                    if saved_mode == "installer_only"
+                    else "Installer files + DAZ CMS"
+                )
+                mode_index = combo.findText(saved_label, Qt.MatchFlag.MatchFixedString)
+            combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
         self.ui.backendCombo.setCurrentText(self.settings.get("backend", "SQLite"))
         self.ui.sqlitePathEdit.setText(self.settings.get("sqlite_path", str(DEFAULT_DB)))
         self.ui.mariaHostEdit.setText(self.settings.get("maria_host", "localhost"))
@@ -3153,12 +3163,17 @@ class MainWindow:
         return " ".join(str(value or "").split()).casefold()
 
     def _catalogue_mode(self):
-        """Return the currently selected catalogue data-source mode."""
+        """Return the selected catalogue mode, tolerating unreliable Qt item data."""
         combo = getattr(self.ui, "catalogueModeCombo", None)
         if combo is not None:
-            selected = combo.currentData()
-            if selected:
-                return str(selected)
+            selected = str(combo.currentData() or "")
+            if selected in ("installer_only", "cms_and_installers"):
+                return selected
+            label = combo.currentText().strip().casefold()
+            if label == "installer files only":
+                return "installer_only"
+            if label == "installer files + daz cms":
+                return "cms_and_installers"
         return str(self.settings.get("catalogue_mode", "cms_and_installers"))
 
     def preload_cms_installation_cache(self):
