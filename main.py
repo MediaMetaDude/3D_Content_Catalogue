@@ -2303,7 +2303,10 @@ class MainWindow:
         table.setSortingEnabled(True)
 
     def all_products(self):
-        return self.db.rows("SELECT * FROM products ORDER BY name COLLATE NOCASE")
+        # LOCAL USER is a synthetic DAZ CMS entry, not a catalogue product.
+        return self.db.rows(
+            "SELECT * FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+        )
 
     def refresh_all(self):
         # A refresh may follow CMS import or tag edits; reload the sidecar metadata once.
@@ -3399,6 +3402,16 @@ class MainWindow:
                     raise RuntimeError("The CMS product table is missing expected columns: " + ", ".join(missing))
                 cur.execute(f"SELECT id, name, store_id, token, artists, description, guid, thumbnail_path FROM \"{schema}\".\"product\" ORDER BY name")
                 cms_rows = cur.fetchall()
+                # DAZ CMS reserves product ID -10 for the synthetic LOCAL USER entry.
+                # Do not import it as a normal catalogue product.
+                cms_rows = [
+                    row for row in cms_rows
+                    if str(row[0]).strip() != "-10"
+                    and not (
+                        str(row[1] or "").strip().casefold() == "local user"
+                        and str(row[2] or "").strip() == "-10"
+                    )
+                ]
                 # Best-effort mapping of numeric store IDs to names, using only verified table/column names.
                 store_map = {}
                 cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=%s AND table_type='BASE TABLE'", (schema,))
@@ -4681,7 +4694,11 @@ class MainWindow:
         if getattr(self, "_thumbnail_cache_worker_active", False):
             return
         try:
-            rows = self.db.rows("SELECT id, name, thumbnail_path FROM products ORDER BY name COLLATE NOCASE")
+            # Exclude the synthetic CMS LOCAL USER row from thumbnail checks.
+            rows = self.db.rows(
+                "SELECT id, name, thumbnail_path FROM products "
+                "WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+            )
         except Exception as exc:
             QMessageBox.critical(self.ui, "Thumbnail Cache", f"Could not read catalogue products.\\n\\n{exc}")
             return
