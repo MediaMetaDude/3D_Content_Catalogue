@@ -1,10 +1,27 @@
 /* Catalogue-specific Light theme adjustments.
    Applied after the QDarkStyle Light palette. */
+QTabWidget::pane {
+    border: 1px solid #d2ddda;
+    border-radius: 8px;
+    top: 0px;
+}
 QTabBar::tab {
-    padding: 10px 18px;
-    min-width: 90px;
-    min-height: 30px;
+    background: #e7eeeb;
+    color: #405452;
+    padding: 9px 14px;
     margin-right: 3px;
+    border: 1px solid #d2ddda;
+    border-bottom: none;
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+}
+QTabBar::tab:selected {
+    background: #ffffff;
+    color: #1e514b;
+    font-weight: 600;
+}
+QTabBar::tab:hover:!selected {
+    background: #dce9e5;
 }
 
 QWidget {
@@ -48,4 +65,35 @@ QTabBar::tab {
 QTabBar::tab:selected {
     background-color: #fafbfc;
     color: #202b3a;
+}
+
+
+/* Restore Mint's tab proportions and clear inactive/empty-state contrast. */
+QPushButton:disabled {
+    color: #65717e;
+    background: #e4e8ee;
+    border: 1px solid #c5ccd5;
+}
+QWidget#productDetailsPanel {
+    background: #ffffff;
+    border: 1px solid #d2ddda;
+    border-radius: 10px;
+}
+QLabel#productDetailsHint {
+    color: #526662;
+    background: #ffffff;
+    border: 1px solid #d2ddda;
+    border-radius: 8px;
+    padding: 6px 10px;
+}
+QLabel#productDetailsImage {
+    background: #f5f8f6;
+    color: #65766f;
+    border: 1px dashed #cbd7d3;
+    border-radius: 8px;
+    padding: 6px;
+}
+QLabel#productDetailsMeta {
+    color: #303846;
+    background: transparent;
 }
