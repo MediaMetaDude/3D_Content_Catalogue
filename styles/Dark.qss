@@ -2,7 +2,7 @@
 QWidget {\n    background: #252a30; color: #e2e6ec;\n    selection-background-color: #3b526e; selection-color: #ffffff;\n}
 QMainWindow, QDialog {\n background: #252a30; \n}
 QTabWidget::pane {\n border: 1px solid #454d59; border-radius: 8px; top: 0px; background: transparent; \n}
-QTabBar::tab {\n    background: #2b3038; color: #c0c8d3;\n    padding: 9px 14px; margin-right: 3px;\n    border: 1px solid #454d59; border-bottom: none;\n    border-top-left-radius: 7px; border-top-right-radius: 7px;\n}
+QTabBar::tab {\n    background: #2b3038; color: #c0c8d3;\n    padding: 14px 21px; margin-right: 5px;\n    border: 1px solid #454d59; border-bottom: none;\n    border-top-left-radius: 10px; border-top-right-radius: 10px;\n}
 QTabBar::tab:selected {\n background: #343b46; color: #b8cbe6; font-weight: 600; \n}
 QTabBar::tab:hover:!selected {\n background: #39424f; \n}
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QDateEdit,
