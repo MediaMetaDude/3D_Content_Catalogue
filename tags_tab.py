@@ -148,7 +148,7 @@ class TagsTabController:
             self.product_table.setColumnWidth(column, width)
 
         self.product_search.textChanged.connect(self._filter_products)
-        # A single click selects the product and opens its tag editor, matching the intended workflow.
+        # A double-click opens the tag editor.
         self.product_table.cellDoubleClicked.connect(self._open_clicked_product)
         self.ui.copyTagProductRowButton.clicked.connect(self.copy_selected_row)
         self.ui.tagEditorBackButton.clicked.connect(self.show_product_list)
