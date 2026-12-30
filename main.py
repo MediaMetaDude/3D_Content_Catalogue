@@ -3060,8 +3060,20 @@ class MainWindow:
         """Normalise product names for case-insensitive, whitespace-tolerant matching."""
         return " ".join(str(value or "").split()).casefold()
 
+    def _catalogue_mode(self):
+        """Return the currently selected catalogue data-source mode."""
+        combo = getattr(self.ui, "catalogueModeCombo", None)
+        if combo is not None:
+            selected = combo.currentData()
+            if selected:
+                return str(selected)
+        return str(self.settings.get("catalogue_mode", "cms_and_installers"))
+
     def preload_cms_installation_cache(self):
         """Queue a non-blocking read of the installed product-name list."""
+        if self._catalogue_mode() == "installer_only":
+            self._installed_cms_names = None
+            return
         if self._cms_installation_cache_loading:
             return
         self._cms_installation_cache_loading = True
@@ -3101,6 +3113,12 @@ class MainWindow:
 
     def refresh_installation_status(self):
         """Invalidate and refresh the DAZ CMS product list in the background."""
+        if self._catalogue_mode() == "installer_only":
+            self._installed_cms_names = None
+            self.ui.statusLabel.setText(
+                "DAZ CMS installation status is unavailable in Installer-only mode."
+            )
+            return
         self._installed_cms_names = None
         self._cms_installation_cache_loading = False
         current_id = getattr(self, "current_details_product_id", None)
@@ -3122,6 +3140,8 @@ class MainWindow:
         Refresh Install Status. A failed CMS connection is not cached, so the
         next request can retry. Individual content files are not inspected.
         """
+        if self._catalogue_mode() == "installer_only":
+            return "Unavailable in Installer-only mode"
         if self._installed_cms_names is None:
             if self._cms_installation_cache_loading:
                 return "… Checking DAZ CMS"
