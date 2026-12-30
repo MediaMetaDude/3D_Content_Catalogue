@@ -1506,6 +1506,25 @@ class MainWindow:
             "Mint (recommended)": styles_dir / "Mint.qss",
             "Dark Mint": styles_dir / "Dark Mint.qss",
         }
+        # BreezeStyleSheets is optional: its compiled Qt resources are generated
+        # by tools\\build_breeze_theme.bat. Keep the existing themes available
+        # when the resource bundle has not been built or cannot be imported.
+        self._breeze_resource_module = None
+        breeze_resource = styles_dir / "breeze_pyside6.py"
+        if breeze_resource.is_file():
+            try:
+                import importlib.util
+                spec = importlib.util.spec_from_file_location(
+                    "_catalogue_breeze_resources", breeze_resource
+                )
+                if spec is not None and spec.loader is not None:
+                    module = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                    self._breeze_resource_module = module
+                    self._theme_paths["Breeze Light"] = ":/light/stylesheet.qss"
+                    self._theme_paths["Breeze Dark"] = ":/dark/stylesheet.qss"
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                print(f"Could not load optional BreezeStyleSheets resources: {exc}")
         combo.blockSignals(True)
         try:
             combo.clear()
@@ -1709,7 +1728,21 @@ class MainWindow:
 
         warning = ""
         try:
-            stylesheet = theme_path.read_text(encoding="utf-8-sig")
+            if selected_theme in ("Breeze Light", "Breeze Dark"):
+                # Importing the generated module registers its Qt resources.
+                if self._breeze_resource_module is None:
+                    raise RuntimeError("The Breeze resource bundle is unavailable.")
+                resource_file = QFile(str(theme_path))
+                if not resource_file.open(
+                    QFile.OpenModeFlag.ReadOnly | QFile.OpenModeFlag.Text
+                ):
+                    raise OSError(f"Could not open Qt resource {theme_path}")
+                try:
+                    stylesheet = bytes(resource_file.readAll()).decode("utf-8")
+                finally:
+                    resource_file.close()
+            else:
+                stylesheet = theme_path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeError) as exc:
             warning = f"Theme '{selected_theme}' could not be loaded ({exc}); using the Light theme instead."
             fallback_path = Path(__file__).resolve().parent / "styles" / "light.qss"
