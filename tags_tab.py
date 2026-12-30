@@ -122,6 +122,8 @@ class TagsTabController:
 
         self.pages = self.ui.tagsPages
         self.product_table = self.ui.tagsProductTable
+        self.thumbnail_grid = self.ui.tagsThumbnailGrid
+        self.view_mode = self.ui.tagsViewModeCombo
         self.product_search = self.ui.productSearchEdit
         self.product_status = self.ui.productListStatus
         self.product_name = self.ui.tagEditorProductName
@@ -146,8 +148,8 @@ class TagsTabController:
             self.product_table.setColumnWidth(column, width)
 
         self.product_search.textChanged.connect(self._filter_products)
-        # Open the tag editor only on a deliberate double-click, not a single click.
-        self.product_table.cellDoubleClicked.connect(self._open_clicked_product)
+        # A single click selects the product and opens its tag editor, matching the intended workflow.
+        self.product_table.cellClicked.connect(self._open_clicked_product)
         self.ui.copyTagProductRowButton.clicked.connect(self.copy_selected_row)
         self.ui.tagEditorBackButton.clicked.connect(self.show_product_list)
         self.tag_search.textChanged.connect(self._render_tag_buttons)
@@ -285,6 +287,9 @@ class TagsTabController:
             store.close()
 
         self._visible_products = [item[0] for item in visible]
+        # Keep the shared batched thumbnail loader in sync with the filtered product list.
+        if hasattr(self.main, "result_rows"):
+            self.main.result_rows["tags"] = self._visible_products
         self.product_table.setSortingEnabled(False)
         self.product_table.setRowCount(len(visible))
         for row_index, (product, tags) in enumerate(visible):
@@ -335,6 +340,17 @@ class TagsTabController:
         product_id = item.data(Qt.ItemDataRole.UserRole)
         product = next(
             (item for item in self._product_rows if str(item.get("id")) == str(product_id)),
+            None,
+        )
+        if product is not None:
+            self.open_product(product)
+
+    def _open_clicked_thumbnail(self, item):
+        if item is None:
+            return
+        product_id = item.data(Qt.ItemDataRole.UserRole)
+        product = next(
+            (row for row in self._product_rows if str(row.get("id")) == str(product_id)),
             None,
         )
         if product is not None:
