@@ -26,7 +26,7 @@ class ReferenceData:
         self.path = Path(path).expanduser().resolve()
         if not self.path.is_file():
             raise ReferenceDataError(
-                f"The catalogue reference database is missing:\\n{self.path}\\n\\n"
+                f"The catalogue reference database is missing:\n{self.path}\n\n"
                 "Restore data/reference.sqlite3 from the application installation or backup. "
                 "The application has not changed your catalogue metadata."
             )
@@ -51,7 +51,7 @@ class ReferenceData:
                 raise ReferenceDataError(
                     "The catalogue reference database is incomplete. Missing table(s): "
                     + ", ".join(sorted(missing_tables))
-                    + f".\\nDatabase: {self.path}"
+                    + f".\nDatabase: {self.path}"
                 )
 
             metadata = {
@@ -64,7 +64,7 @@ class ReferenceData:
             if schema_version != REFERENCE_SCHEMA_VERSION:
                 raise ReferenceDataError(
                     "The catalogue reference database has an unsupported schema version "
-                    f"({schema_version!r}; expected {REFERENCE_SCHEMA_VERSION}).\\n"
+                    f"({schema_version!r}; expected {REFERENCE_SCHEMA_VERSION}).\n"
                     "Restore a compatible reference.sqlite3 from the application installation."
                 )
 
@@ -85,7 +85,7 @@ class ReferenceData:
             if not categories or not raw_tags:
                 raise ReferenceDataError(
                     "The catalogue reference database contains no usable categories or tags. "
-                    f"Restore data/reference.sqlite3 from the application installation.\\n"
+                    f"Restore data/reference.sqlite3 from the application installation.\n"
                     f"Database: {self.path}"
                 )
 
@@ -95,7 +95,7 @@ class ReferenceData:
                 key = tag.casefold()
                 if key in {"weblinks", "web links", "documents"}:
                     continue
-                if re.search(r"\\.[a-z0-9]{1,5}$", key):
+                if re.search(r"\.[a-z0-9]{1,5}$", key):
                     continue
                 allowed_tags.setdefault(key, tag)
 
@@ -113,8 +113,8 @@ class ReferenceData:
             raise
         except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
             raise ReferenceDataError(
-                "The catalogue reference database could not be read or validated.\\n"
-                f"Database: {self.path}\\nDetails: {exc}\\n\\n"
+                "The catalogue reference database could not be read or validated.\n"
+                f"Database: {self.path}\nDetails: {exc}\n\n"
                 "Restore data/reference.sqlite3 from the application installation or backup. "
                 "Your catalogue metadata has not been changed by this reader."
             ) from exc
