@@ -1732,6 +1732,11 @@ class MainWindow:
             theme_overrides = ""
         stylesheet += "\\n\\n/* Catalogue theme overrides */\\n" + theme_overrides
         self.ui.setStyleSheet(stylesheet)
+        # Spread the main navigation tabs across the available width instead of
+        # leaving them bunched at the left. The bar adapts to the current window size.
+        main_tab_bar = self.ui.mainTabs.tabBar() if hasattr(self.ui, "mainTabs") else None
+        if main_tab_bar is not None:
+            main_tab_bar.setExpanding(True)
         self.apply_catalogue_header_styles()
         if warning and hasattr(self.ui, "statusLabel"):
             self.ui.statusLabel.setText(warning)
