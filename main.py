@@ -4990,6 +4990,22 @@ class MainWindow:
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("3D Content Catalogue")
+
+    # Validate the bundled reference database before any startup mode can create
+    # or modify catalogue/settings databases. This is shared data for category
+    # browsing, tag suggestions, and CMS metadata filtering, regardless of the
+    # selected catalogue backend or import mode.
+    try:
+        from reference_data import load_reference_data
+        load_reference_data()
+    except Exception as exc:
+        QMessageBox.critical(
+            None,
+            "Reference data error",
+            f"The application cannot start because its bundled reference data is unavailable or invalid.\n\n{exc}",
+        )
+        return 1
+
     startup_backend_override = None
 
     while True:
