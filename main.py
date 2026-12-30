@@ -4779,9 +4779,12 @@ class MainWindow:
 
         # Table double-click handlers are installed in __init__; thumbnail grids are wired below.
         for key, (_, grid, _) in self.view_stacks.items():
-            grid.itemDoubleClicked.connect(
-                lambda item, k=key: self.show_product_page(item.data(Qt.ItemDataRole.UserRole))
-            )
+            # In the Tags thumbnail view, a single click opens the tag editor;
+            # do not also route a double-click to the product details dialog.
+            if key != "tags":
+                grid.itemDoubleClicked.connect(
+                    lambda item, k=key: self.show_product_page(item.data(Qt.ItemDataRole.UserRole))
+                )
         catalogue_view = self.view_stacks.get("catalogue")
         if catalogue_view:
             catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
