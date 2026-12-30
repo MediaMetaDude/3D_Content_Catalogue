@@ -44,6 +44,24 @@ Please note: this program is designed to HELP you organise and identify your 3D 
     <layout class="QHBoxLayout" name="installerPathLayout">
      <item>
       <widget class="QLineEdit" name="installerRootEdit">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="minimumSize">
+        <size>
+         <width>750</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>750</width>
+         <height>16777215</height>
+        </size>
+       </property>
        <property name="placeholderText">
         <string>Folder containing installer archives</string>
        </property>
@@ -56,10 +74,6 @@ Please note: this program is designed to HELP you organise and identify your 3D 
        </property>
       </widget>
      </item>
-    </layout>
-   </item>
-   <item>
-    <layout class="QHBoxLayout" name="installerActionsLayout">
      <item>
       <widget class="QPushButton" name="saveInstallerRootButton">
        <property name="text">
@@ -67,23 +81,77 @@ Please note: this program is designed to HELP you organise and identify your 3D 
        </property>
       </widget>
      </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="installerActionsLayout">
      <item>
       <widget class="QPushButton" name="scanInstallersButton">
+       <property name="minimumSize">
+        <size>
+         <width>100</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>150</width>
+         <height>16777215</height>
+        </size>
+       </property>
        <property name="toolTip">
         <string>Normally needed only once for a fresh catalogue database, or when you want to rebuild all installer matches. Scans all configured installer folders and may take some time.</string>
        </property>
        <property name="text">
-        <string>Complete Full Scan</string>
+        <string>Full Scan</string>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QPushButton" name="updateInstallersButton">
+       <property name="minimumSize">
+        <size>
+         <width>100</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>100</width>
+         <height>16777215</height>
+        </size>
+       </property>
        <property name="toolTip">
         <string>Use after adding new products, installer archives (ZIP, RAR, 7Z, EXE, MSI or PKG), or matching images. Checks the configured folders but only matches archives not already recorded, then refreshes artwork paths.</string>
        </property>
        <property name="text">
         <string>Update Scan</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="copySelectedInstallerRowsButton">
+       <property name="minimumSize">
+        <size>
+         <width>150</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Copy Selected Rows</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="copyAllInstallerRowsButton">
+       <property name="minimumSize">
+        <size>
+         <width>150</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Copy All Rows</string>
        </property>
       </widget>
      </item>
@@ -113,35 +181,7 @@ Please note: this program is designed to HELP you organise and identify your 3D 
     </widget>
    </item>
    <item>
-    <layout class="QHBoxLayout" name="installerReportActionsLayout">
-     <item>
-      <widget class="QPushButton" name="copySelectedInstallerRowsButton">
-       <property name="text">
-        <string>Copy Selected Rows</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="copyAllInstallerRowsButton">
-       <property name="text">
-        <string>Copy All Rows</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <spacer name="installerReportActionsSpacer">
-       <property name="orientation">
-        <enum>Qt::Orientation::Horizontal</enum>
-       </property>
-       <property name="sizeHint" stdset="0">
-        <size>
-         <width>40</width>
-         <height>20</height>
-        </size>
-       </property>
-      </spacer>
-     </item>
-    </layout>
+    <layout class="QHBoxLayout" name="installerReportActionsLayout"/>
    </item>
    <item>
     <widget class="QTableWidget" name="installerReport">
