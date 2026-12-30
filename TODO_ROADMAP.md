@@ -233,3 +233,15 @@ This section supersedes older “next session” instructions above where they c
 > Report concrete findings and evidence before suggesting code changes. Do not guess, launch a broad refactor, or claim tests passed unless they were actually run. If a problem is confirmed, propose a small scoped fix and wait for the appropriate go-ahead before risky changes. Keep Main untouched; I will test changes myself.
 >
 > Other roadmap work remains pending as recorded. Installer-only mode and its SQLite architecture/packaging work have not been declared complete; do not mark them done as part of this audit.
+
+
+## Session update — Settings save behaviour (30 December 2026)
+
+- [x] Kept two separate Settings buttons with distinct responsibilities.
+- [x] Renamed Test Database Connection to Save & Test DB. It saves only database connection options, and only after the candidate connection succeeds. A failed connection leaves the existing active connection and saved settings unchanged.
+- [x] Save Settings now saves application preferences (theme, catalogue data source mode, installer root and other non-database preferences) without changing database connection options.
+- [x] Made settings-file replacement atomic so a failed write does not truncate the previous settings file.
+- [x] Added a visible-label fallback when the catalogue mode combo has no usable currentData(), addressing the reported case where Installer files only was displayed but cms_and_installers was written.
+- [x] Added regression tests for the mode fallback, preference/database setting separation, and failed-connection safety.
+- [ ] User to pull Testing, run python -m unittest discover -s tests -v, then manually verify theme preview/save/restart and catalogue mode persistence. Full content scanning is not needed for these checks.
+- [ ] Do not mark the manual UI check complete until the user confirms it. Main remains untouched.
