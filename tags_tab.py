@@ -149,7 +149,7 @@ class TagsTabController:
 
         self.product_search.textChanged.connect(self._filter_products)
         # A single click selects the product and opens its tag editor, matching the intended workflow.
-        self.product_table.cellClicked.connect(self._open_clicked_product)
+        self.product_table.cellDoubleClicked.connect(self._open_clicked_product)
         self.ui.copyTagProductRowButton.clicked.connect(self.copy_selected_row)
         self.ui.tagEditorBackButton.clicked.connect(self.show_product_list)
         self.tag_search.textChanged.connect(self._render_tag_buttons)
