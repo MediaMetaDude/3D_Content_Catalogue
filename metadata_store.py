@@ -19,6 +19,12 @@ class MetadataStore:
     """Small SQLite repository for product metadata independent of the UI."""
 
     def __init__(self, path: str | Path):
+        # Validate essential bundled reference data BEFORE opening or creating the
+        # writable metadata database. A missing/corrupt reference DB must never
+        # trigger allowlist-based cleanup against existing user metadata.
+        from reference_data import load_reference_data
+
+        self._reference_data = load_reference_data()
         self.path = Path(path).expanduser()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(str(self.path))
@@ -138,35 +144,22 @@ class MetadataStore:
         return "/".join(parts).casefold()
 
     def _load_allowed_categories(self) -> dict[str, str]:
-        path = Path(__file__).resolve().parent / "data" / "root_categories.txt"
-        try:
-            values = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            values = []
         allowed = {}
-        for value in values:
-            label = "/".join(part.strip() for part in value.replace("\\", "/").split("/") if part.strip())
+        for value in self._reference_data.categories:
+            label = "/".join(
+                part.strip()
+                for part in value.replace("\\", "/").split("/")
+                if part.strip()
+            )
             if label:
                 allowed.setdefault(self._normalise_category_path(label), label)
         return allowed
 
     def _load_allowed_tags(self) -> dict[str, str]:
-        path = Path(__file__).resolve().parent / "data" / "tag_vocabulary.txt"
-        try:
-            values = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            values = []
-        allowed = {}
-        for value in values:
-            label = str(value or "").strip()
-            if not label or label.startswith("#") or label.casefold() in {"weblinks", "web links", "documents"}:
-                continue
-            # Never treat filenames/extensions as tags. DAZ supplies many file
-            # extensions, so recognise extension-shaped suffixes generically.
-            if re.search(r"\.[A-Za-z0-9]{1,5}$", label):
-                continue
-            allowed.setdefault(label.casefold(), label)
-        return allowed
+        return {
+            label.casefold(): label
+            for label in self._reference_data.tags
+        }
 
     def _filter_category_paths(self, values: Iterable[Any]) -> list[str]:
         kept = {}
