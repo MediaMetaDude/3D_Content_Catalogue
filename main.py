@@ -588,6 +588,17 @@ def find_layout_item(layout, target):
     return None
 
 
+def _validate_mariadb_port(value):
+    """Validate the configured MariaDB port before passing it to the driver."""
+    try:
+        port = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("MariaDB port must be an integer between 1 and 65535.") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("MariaDB port must be an integer between 1 and 65535.")
+    return port
+
+
 class Database:
     def __init__(self, settings):
         self.settings = settings
@@ -604,7 +615,7 @@ class Database:
                 raise RuntimeError("MariaDB needs PyMySQL. Install it with: pip install PyMySQL") from exc
             self.conn = pymysql.connect(
                 host=self.settings.get("maria_host", "localhost"),
-                port=int(self.settings.get("maria_port", 3306)),
+                port=_validate_mariadb_port(self.settings.get("maria_port", 3306)),
                 user=self.settings.get("maria_user", ""),
                 password=self.settings.get("maria_password", ""),
                 database=self.settings.get("maria_database", "3d_content_catalogue"),
