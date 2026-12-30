@@ -211,12 +211,16 @@ This section supersedes older “next session” instructions above where they c
 - [x] Local Git status checked: Testing matches `origin/Testing`; only generated `__pycache__/` and `tests/__pycache__/` folders were untracked. These are disposable Python test caches, not source changes.
 - [x] No changes made to Main.
 
-### Next task — database and DAZ CMS integration audit (read-only first)
-- [ ] Inspect the current Testing branch's database connection setup, SQLite/MariaDB configuration and port validation, DAZ CMS connection/status checks, refresh behaviour, and interactions between CMS data, reference data, and user-managed tags.
-- [ ] Start with source inspection and report concrete findings before proposing or making changes.
-- [ ] Do not guess at root causes or make speculative fixes. Keep any later changes small and scoped, and run relevant tests where possible.
-- [ ] Keep all work on Testing. Main remains untouched unless the user explicitly approves a merge after testing.
-- [ ] The user is taking a break; resume this audit next session. Do not treat the deferred audit as already completed.
+### Database and DAZ CMS integration audit — focused fixes on Testing
+- [x] Read-only source audit completed before changes; findings were reported before implementation.
+- [x] Prevent installer-only startup preload, status checks and manual refresh from querying DAZ CMS.
+- [x] Validate MariaDB port settings at the database connection boundary, including malformed values and the valid 1–65535 range.
+- [x] Preserve manually managed tag-vocabulary entries when metadata storage opens, while continuing to remove unwanted legacy vocabulary entries.
+- [x] Added regression tests for the above behaviours.
+- [x] User pulled Testing and ran `python -m unittest discover -s tests -v` on 30 December 2026: all 17 tests passed in 1.067 seconds.
+- [x] Changes remain on Testing; Main was not modified.
+- [ ] Remaining architectural caveat: updates to the metadata sidecar and main catalogue tags are not atomic. No failure was observed; assess separately if future evidence shows a real consistency problem.
+- [ ] Installer-only mode, main-catalogue SQLite architecture and packaging remain incomplete and must not be marked done by this audit.
 
 ### Prompt for resuming the next session
 
