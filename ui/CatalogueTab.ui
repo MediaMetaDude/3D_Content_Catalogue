@@ -22,11 +22,11 @@
         </sizepolicy>
        </property>
        <property name="minimumSize">
-   <size>
-    <width>1280</width>
-    <height>720</height>
-   </size>
-  </property>
+        <size>
+         <width>600</width>
+         <height>20</height>
+        </size>
+       </property>
        <property name="placeholderText">
         <string>Search name, creator, store, tags, ID or archive path…</string>
        </property>
@@ -227,6 +227,13 @@
       </widget>
      </item>
      <item>
+      <widget class="QLabel" name="recordCountLabel">
+       <property name="text">
+        <string>Product(s) Found</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <spacer name="buttonSpacer">
        <property name="orientation">
         <enum>Qt::Orientation::Horizontal</enum>
@@ -241,13 +248,6 @@
         </size>
        </property>
       </spacer>
-     </item>
-     <item>
-      <widget class="QLabel" name="recordCountLabel">
-       <property name="text">
-        <string>Product(s) Found</string>
-       </property>
-      </widget>
      </item>
     </layout>
    </item>
