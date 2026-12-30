@@ -590,6 +590,10 @@ def find_layout_item(layout, target):
 
 def _validate_mariadb_port(value):
     """Validate the configured MariaDB port before passing it to the driver."""
+    if isinstance(value, bool) or (
+        isinstance(value, float) and not value.is_integer()
+    ):
+        raise ValueError("MariaDB port must be an integer between 1 and 65535.")
     try:
         port = int(value)
     except (TypeError, ValueError) as exc:
