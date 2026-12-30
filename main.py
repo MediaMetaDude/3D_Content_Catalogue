@@ -1721,56 +1721,16 @@ class MainWindow:
                     QPushButton:hover { background: #d1d9e3; }
                     QTabBar::tab { padding: 8px 12px; }
                 """
-        # QDarkStyle's defaults are compact and its light palette is very bright.
-        # Apply small catalogue-specific overrides after the library stylesheet so these
-        # usability adjustments take precedence without maintaining a second full theme.
-        shared_overrides = """
-            QTabBar::tab {
-                padding: 10px 18px;
-                min-width: 90px;
-                min-height: 30px;
-                margin-right: 3px;
-            }
-        """
-        if selected_theme == "Light":
-            shared_overrides += """
-                QWidget {
-                    background-color: #f0f2f5;
-                    color: #303846;
-                }
-                QMainWindow, QDialog, QTabWidget::pane, QGroupBox {
-                    background-color: #f0f2f5;
-                }
-                QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox,
-                QComboBox, QDateEdit, QTimeEdit, QDateTimeEdit,
-                QTableView, QTableWidget, QTreeView, QTreeWidget, QListView, QListWidget {
-                    background-color: #fafbfc;
-                    color: #303846;
-                    selection-background-color: #c9d9ee;
-                    selection-color: #202a38;
-                }
-                QPushButton {
-                    background-color: #e1e7ef;
-                    color: #263448;
-                    border: 1px solid #bdc8d6;
-                }
-                QPushButton:hover {
-                    background-color: #d3deec;
-                    color: #202d40;
-                }
-                QPushButton:pressed {
-                    background-color: #c3d2e5;
-                }
-                QTabBar::tab {
-                    background-color: #e4e8ee;
-                    color: #394454;
-                }
-                QTabBar::tab:selected {
-                    background-color: #fafbfc;
-                    color: #202b3a;
-                }
-            """
-        stylesheet += "\\n\\n/* Catalogue readability and spacing overrides */\\n" + shared_overrides
+        # Keep the catalogue's theme-specific tweaks in editable QSS files.
+        # QDarkStyle supplies the base palette; these files hold only our overrides.
+        styles_dir = Path(__file__).resolve().parent / "styles"
+        override_path = styles_dir / ("Light.qss" if selected_theme == "Light" else "Dark.qss")
+        try:
+            theme_overrides = override_path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as exc:
+            warning = f"Could not read {override_path.name}: {exc}"
+            theme_overrides = ""
+        stylesheet += "\\n\\n/* Catalogue theme overrides */\\n" + theme_overrides
         self.ui.setStyleSheet(stylesheet)
         self.apply_catalogue_header_styles()
         if warning and hasattr(self.ui, "statusLabel"):
