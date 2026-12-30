@@ -1686,14 +1686,44 @@ class MainWindow:
         )
 
     def collect_settings(self):
-        return {"theme": self.ui.themeCombo.currentText(), "backend": self.ui.backendCombo.currentText(),
-                "sqlite_path": self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB),
-                "maria_host": self.ui.mariaHostEdit.text().strip() or "localhost",
-                "maria_port": self.maria_port_value(), "maria_user": self.ui.mariaUserEdit.text().strip(),
-                "maria_password": self.ui.mariaPasswordEdit.text(),
-                "maria_database": self.ui.mariaDatabaseEdit.text().strip() or "3d_content_catalogue",
-                "catalogue_mode": str(self.ui.catalogueModeCombo.currentData() or "cms_and_installers") if hasattr(self.ui, "catalogueModeCombo") else str(self.settings.get("catalogue_mode", "cms_and_installers")),
-                "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", "")}
+        # Some .ui loaders do not reliably expose per-item userData. Fall back to
+        # the visible label so "Installer files only" cannot silently save the
+        # default mode when currentData() is empty.
+        mode = self.settings.get("catalogue_mode", "cms_and_installers")
+        if hasattr(self.ui, "catalogueModeCombo"):
+            mode_data = self.ui.catalogueModeCombo.currentData()
+            if mode_data:
+                mode = str(mode_data)
+            else:
+                selected_label = self.ui.catalogueModeCombo.currentText().strip().casefold()
+                mode = "installer_only" if selected_label == "installer files only" else "cms_and_installers"
+
+        return {
+            "theme": self.ui.themeCombo.currentText(),
+            "backend": self.ui.backendCombo.currentText(),
+            "sqlite_path": self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB),
+            "maria_host": self.ui.mariaHostEdit.text().strip() or "localhost",
+            "maria_port": self.maria_port_value(),
+            "maria_user": self.ui.mariaUserEdit.text().strip(),
+            "maria_password": self.ui.mariaPasswordEdit.text(),
+            "maria_database": self.ui.mariaDatabaseEdit.text().strip() or "3d_content_catalogue",
+            "catalogue_mode": mode,
+            "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", ""),
+        }
+
+    @staticmethod
+    def _write_settings_file(settings):
+        """Replace the saved settings atomically, preserving the old file on failure."""
+        temporary = SETTINGS_FILE.with_name(SETTINGS_FILE.name + ".tmp")
+        try:
+            temporary.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+            temporary.replace(SETTINGS_FILE)
+        except Exception:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     def apply_theme(self, *_):
         """Apply the selected theme from its standalone stylesheet."""
@@ -2057,33 +2087,80 @@ class MainWindow:
             )
 
     def save_settings(self):
-        new = self.collect_settings()
+        # This button saves ordinary application preferences only. Database
+        # options are committed exclusively by Save & Test DB.
+        collected = self.collect_settings()
+        database_keys = {
+            "backend", "sqlite_path", "maria_host", "maria_port",
+            "maria_user", "maria_password", "maria_database",
+        }
+        new = dict(self.settings)
+        new.update({key: value for key, value in collected.items() if key not in database_keys})
         try:
-            SETTINGS_FILE.write_text(json.dumps(new, indent=2), encoding="utf-8")
-            self.settings = new
-            thumbnail_cache_directory.cache_clear()
-            self.ui.statusLabel.setText("Settings saved. Use Test / Connect to switch database.")
-            QMessageBox.information(self.ui, "Settings saved", "Settings saved. Database changes take effect after Test / Connect.")
+            self._write_settings_file(new)
         except Exception as exc:
             QMessageBox.critical(self.ui, "Could not save settings", str(exc))
+            return
+
+        self.settings = new
+        thumbnail_cache_directory.cache_clear()
+        self.ui.statusLabel.setText("Application settings saved.")
+        QMessageBox.information(
+            self.ui, "Settings saved",
+            "Theme, catalogue data source and other application settings have been saved. "
+            "Database options are saved separately with Save & Test DB."
+        )
 
     def test_connection(self):
-        new = self.collect_settings()
+        # Save/test database configuration only; preserve the last saved theme,
+        # catalogue mode and other application preferences.
+        collected = self.collect_settings()
+        database_keys = (
+            "backend", "sqlite_path", "maria_host", "maria_port",
+            "maria_user", "maria_password", "maria_database",
+        )
+        new = dict(self.settings)
+        new.update({key: collected[key] for key in database_keys})
+        new_db = None
         try:
+            # Do not replace the live connection or persist anything until the
+            # candidate connection and settings-file write have both succeeded.
             new_db = Database(new)
-            old_db = self.db
-            self.db = new_db
-            self.settings = new
+            self._write_settings_file(new)
+        except Exception as exc:
+            if new_db is not None:
+                try:
+                    new_db.close()
+                except Exception:
+                    pass
+            QMessageBox.critical(self.ui, "Connection failed", str(exc))
+            return
+
+        old_db = self.db
+        self.db = new_db
+        self.settings = new
+        try:
             old_db.close()
-            SETTINGS_FILE.write_text(json.dumps(new, indent=2), encoding="utf-8")
-            thumbnail_cache_directory.cache_clear()
+        except Exception:
+            pass
+        thumbnail_cache_directory.cache_clear()
+        try:
             self.refresh_all()
             self.refresh_stores()
             self.backend_changed()
-            self.ui.statusLabel.setText("Connected successfully. Note: databases are not automatically migrated.")
-            QMessageBox.information(self.ui, "Connection successful", "Connected to the selected database. Existing records in another backend are not copied.")
         except Exception as exc:
-            QMessageBox.critical(self.ui, "Connection failed", str(exc))
+            QMessageBox.critical(
+                self.ui, "Database connected; refresh failed",
+                "The database connection and database settings were saved, but the UI refresh failed. "
+                "Please report this message.\n\n" + str(exc)
+            )
+            return
+
+        self.ui.statusLabel.setText("Database options saved and connection successful. Existing records are not migrated.")
+        QMessageBox.information(
+            self.ui, "Database connection successful",
+            "Database options saved and connected successfully. Existing records in another backend are not copied."
+        )
 
     def setup_table(self, table):
         table.setColumnCount(len(self.HEADERS))
