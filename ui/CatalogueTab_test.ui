@@ -22,11 +22,11 @@
         </sizepolicy>
        </property>
        <property name="minimumSize">
-        <size>
-         <width>680</width>
-         <height>0</height>
-        </size>
-       </property>
+   <size>
+    <width>1280</width>
+    <height>720</height>
+   </size>
+  </property>
        <property name="placeholderText">
         <string>Search name, creator, store, tags, ID or archive path…</string>
        </property>
