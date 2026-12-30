@@ -304,6 +304,13 @@ class TagsTabController:
                 item.setData(Qt.ItemDataRole.UserRole, int(product["id"]))
                 self.product_table.setItem(row_index, column, item)
         self.product_table.setSortingEnabled(True)
+        # When thumbnails are active, refresh the grid after search/filter changes.
+        if (
+            hasattr(self.main, "view_stacks")
+            and "tags" in self.main.view_stacks
+            and self.main.view_stacks["tags"][0].currentIndex() == 1
+        ):
+            self.main.populate_thumbnail_grid("tags")
 
     def copy_selected_row(self):
         """Copy the selected visible product row as tab-separated text."""
