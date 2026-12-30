@@ -1,4 +1,5 @@
 """Regression tests for read-only bundled reference data."""
+import hashlib
 import sqlite3
 import tempfile
 import unittest
@@ -45,6 +46,17 @@ class ReferenceDataTests(unittest.TestCase):
         missing = Path(self.temp_dir.name) / "missing.sqlite3"
         with self.assertRaisesRegex(ReferenceDataError, "Restore data/reference.sqlite3"):
             ReferenceData(missing)
+
+    def test_loading_reference_data_does_not_modify_database(self):
+        before = hashlib.sha256(self.db_path.read_bytes()).hexdigest()
+        ReferenceData(self.db_path)
+        after = hashlib.sha256(self.db_path.read_bytes()).hexdigest()
+        self.assertEqual(before, after)
+
+    def test_corrupt_database_is_rejected_with_recovery_message(self):
+        self.db_path.write_bytes(b"not a SQLite database")
+        with self.assertRaisesRegex(ReferenceDataError, "could not be read or validated"):
+            ReferenceData(self.db_path)
 
     def test_unsupported_schema_is_rejected(self):
         connection = sqlite3.connect(self.db_path)
