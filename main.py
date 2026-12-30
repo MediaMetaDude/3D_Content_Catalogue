@@ -2751,7 +2751,7 @@ class MainWindow:
         tab_specs = (
             ("catalogueTab", "CatalogueTab.ui", "Catalogue"),
             ("advancedSearchTab", "AdvancedSearchTab.ui", "Advanced Search"),
-            ("browseTab", "BrowseByTypeTab.ui", "Browse by Type"),
+            ("browseTab", "BrowseByTypeTab.ui", "Category Browser"),
             ("settingsTab", "SettingsTab.ui", "Settings"),
         )
         selected_index = self.ui.mainTabs.currentIndex()
@@ -4757,6 +4757,25 @@ class MainWindow:
                 lambda index, k=key: self.populate_thumbnail_grid(k) if index == 1 else None
             )
             self.view_stacks[key] = (stack, grid, mode)
+
+        # Tags uses the same batched thumbnail loader and persistent cache as the other result tabs.
+        tags_controller = getattr(self, "tags_tab_controller", None)
+        if tags_controller is not None:
+            stack = tags_controller.ui.tagsProductResultsStack
+            grid = tags_controller.ui.tagsThumbnailGrid
+            mode = tags_controller.ui.tagsViewModeCombo
+            grid.setViewMode(QListWidget.ViewMode.IconMode)
+            grid.setResizeMode(QListWidget.ResizeMode.Adjust)
+            grid.setMovement(QListWidget.Movement.Static)
+            grid.setIconSize(QSize(120, 120))
+            grid.setGridSize(QSize(170, 175))
+            mode.currentIndexChanged.connect(stack.setCurrentIndex)
+            mode.currentIndexChanged.connect(
+                lambda index: self.populate_thumbnail_grid("tags") if index == 1 else None
+            )
+            self.view_stacks["tags"] = (stack, grid, mode)
+            self.result_rows["tags"] = tags_controller._visible_products
+            grid.itemClicked.connect(tags_controller._open_clicked_thumbnail)
 
         # Table double-click handlers are installed in __init__; thumbnail grids are wired below.
         for key, (_, grid, _) in self.view_stacks.items():
