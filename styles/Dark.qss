@@ -11,7 +11,7 @@ QTabWidget QTabBar::tab {
     min-width: 100px;
     background: #2a3436;
     color: #bdccca;
-    padding: 10px 16px;
+    padding: 10px 24px;
     margin-right: 3px;
     border: 1px solid #3c4a4b;
     border-bottom: none;
