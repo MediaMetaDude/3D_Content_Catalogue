@@ -127,5 +127,26 @@ class MetadataStoreReferenceSafetyTests(unittest.TestCase):
             store.close()
 
 
+    def test_manual_vocabulary_survives_reopen_while_legacy_vocabulary_is_removed(self):
+        store = MetadataStore(self.metadata_path)
+        store.add_vocabulary_tags(["My Custom Tag"])
+        store.close()
+
+        connection = sqlite3.connect(self.metadata_path)
+        connection.execute(
+            "INSERT INTO tag_vocabulary (tag, source) VALUES ('Legacy Tag', 'Old source')"
+        )
+        connection.commit()
+        connection.close()
+
+        store = MetadataStore(self.metadata_path)
+        try:
+            vocabulary = {tag.casefold() for tag in store.get_tag_vocabulary()}
+            self.assertIn("my custom tag", vocabulary)
+            self.assertNotIn("legacy tag", vocabulary)
+        finally:
+            store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
