@@ -104,6 +104,62 @@ class SettingsPersistenceTests(unittest.TestCase):
         self.assertEqual(saved["sqlite_path"], "old.sqlite3")
         self.assertEqual(saved["maria_host"], "old-host")
 
+    def test_successful_database_connection_saves_database_options_only(self):
+        class FakeDatabase:
+            def __init__(self, settings):
+                self.settings = dict(settings)
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        old_database = FakeDatabase({})
+        original_settings = {
+            "theme": "Light",
+            "catalogue_mode": "cms_and_installers",
+            "installer_root": "D:/OldInstallers",
+            "backend": "SQLite",
+            "sqlite_path": "old.sqlite3",
+            "maria_host": "localhost",
+            "maria_port": 3306,
+            "maria_user": "",
+            "maria_password": "",
+            "maria_database": "catalogue",
+        }
+        collected = dict(original_settings)
+        collected.update({
+            "theme": "Dark",
+            "catalogue_mode": "installer_only",
+            "installer_root": "D:/NewInstallers",
+            "backend": "MariaDB",
+            "maria_host": "new-host",
+        })
+        persisted = []
+        window = SimpleNamespace(
+            settings=dict(original_settings),
+            db=old_database,
+            ui=SimpleNamespace(statusLabel=FakeLabel()),
+            collect_settings=lambda: collected,
+            _write_settings_file=lambda settings: persisted.append(dict(settings)),
+            refresh_all=lambda: None,
+            refresh_stores=lambda: None,
+            backend_changed=lambda: None,
+        )
+
+        with patch.object(main, "Database", FakeDatabase), \
+             patch.object(main.QMessageBox, "information"), \
+             patch.object(main.QMessageBox, "critical"):
+            MainWindow.test_connection(window)
+
+        self.assertEqual(len(persisted), 1)
+        self.assertEqual(persisted[0]["backend"], "MariaDB")
+        self.assertEqual(persisted[0]["maria_host"], "new-host")
+        self.assertEqual(persisted[0]["theme"], "Light")
+        self.assertEqual(persisted[0]["catalogue_mode"], "cms_and_installers")
+        self.assertEqual(persisted[0]["installer_root"], "D:/OldInstallers")
+        self.assertEqual(window.settings, persisted[0])
+        self.assertTrue(old_database.closed)
+
     def test_failed_database_connection_does_not_save_or_replace_live_connection(self):
         old_database = object()
         original_settings = {
