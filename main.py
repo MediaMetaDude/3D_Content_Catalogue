@@ -1692,48 +1692,35 @@ class MainWindow:
                 "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", "")}
 
     def apply_theme(self, *_):
-        """Apply the selected QSS theme, falling back safely if it cannot be read."""
+        """Apply the selected built-in Light or Dark QSS theme directly."""
         if not hasattr(self, "ui"):
             return
 
         selected_theme = self.ui.themeCombo.currentText() or "Light"
+        styles_dir = Path(__file__).resolve().parent / "styles"
+        theme_name = "Light.qss" if selected_theme == "Light" else "Dark.qss"
+        theme_path = styles_dir / theme_name
         warning = ""
         try:
-            import qdarkstyle
-            palette = qdarkstyle.LightPalette if selected_theme == "Light" else qdarkstyle.DarkPalette
-            stylesheet = qdarkstyle.load_stylesheet(qt_api="pyside6", palette=palette)
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            warning = f"QDarkStyleSheet could not load ({exc}); using the built-in {selected_theme.lower()} fallback."
-            styles_dir = Path(__file__).resolve().parent / "styles"
-            fallback_name = "Mint.qss" if selected_theme == "Light" else "Dark Mint.qss"
-            fallback_path = styles_dir / fallback_name
-            try:
-                stylesheet = fallback_path.read_text(encoding="utf-8-sig")
-            except (OSError, UnicodeError):
-                stylesheet = """
-                    QWidget { background: #f7f8f6; color: #30383a; }
-                    QLineEdit, QPlainTextEdit, QTableWidget, QSpinBox, QComboBox {
-                        background: white; color: #30383a;
-                        border: 1px solid #cbd4d2; padding: 5px 8px; border-radius: 7px;
-                    }
-                    QPushButton { background: #e1e5eb; color: #26313d;
-                        padding: 7px 12px; border: 1px solid #c2cad4; border-radius: 8px; }
-                    QPushButton:hover { background: #d1d9e3; }
-                    QTabBar::tab { padding: 8px 12px; }
-                """
-        # Keep the catalogue's theme-specific tweaks in editable QSS files.
-        # QDarkStyle supplies the base palette; these files hold only our overrides.
-        styles_dir = Path(__file__).resolve().parent / "styles"
-        override_path = styles_dir / ("Light.qss" if selected_theme == "Light" else "Dark.qss")
-        try:
-            theme_overrides = override_path.read_text(encoding="utf-8-sig")
+            stylesheet = theme_path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeError) as exc:
-            warning = f"Could not read {override_path.name}: {exc}"
-            theme_overrides = ""
-        stylesheet += "\\n\\n/* Catalogue theme overrides */\\n" + theme_overrides
+            warning = f"Could not read {theme_name}: {exc}"
+            # Keep a small, usable fallback if the selected theme file is missing.
+            if selected_theme == "Light":
+                stylesheet = """
+                    QWidget { background: #f5f7f6; color: #293536; }
+                    QTabBar::tab { padding: 9px 14px; }
+                    QPushButton { padding: 7px 12px; }
+                """
+            else:
+                stylesheet = """
+                    QWidget { background: #202729; color: #e7eeee; }
+                    QTabBar::tab { padding: 9px 14px; }
+                    QPushButton { padding: 7px 12px; }
+                """
+
         self.ui.setStyleSheet(stylesheet)
-        # Spread the main navigation tabs across the available width instead of
-        # leaving them bunched at the left. The bar adapts to the current window size.
+        # Spread the main navigation tabs across the available width.
         main_tab_bar = self.ui.mainTabs.tabBar() if hasattr(self.ui, "mainTabs") else None
         if main_tab_bar is not None:
             main_tab_bar.setExpanding(True)
