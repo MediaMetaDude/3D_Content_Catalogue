@@ -1496,58 +1496,27 @@ class MainWindow:
         QTimer.singleShot(0, self.preload_cms_installation_cache)
 
     def populate_theme_combo(self):
-        """Offer built-in themes plus every compatible local QSS file in styles/."""
+        """Offer only the supported QDarkStyle light and dark palettes."""
         combo = getattr(self.ui, "themeCombo", None)
         if combo is None:
             return
 
-        styles_dir = Path(__file__).resolve().parent / "styles"
+        # QDarkStyleSheet supplies matched light and dark palettes for Qt/PySide6.
+        # Keep the selector deliberately small; other local QSS files remain available
+        # in the repository for development but are not offered to users.
         self._theme_paths = {
-            "Mint (recommended)": styles_dir / "Mint.qss",
-            "Dark Mint": styles_dir / "Dark Mint.qss",
+            "Light": "qdarkstyle-light",
+            "Dark": "qdarkstyle-dark",
         }
-        # BreezeStyleSheets is optional: its compiled Qt resources are generated
-        # by tools\\build_breeze_theme.bat. Keep the existing themes available
-        # when the resource bundle has not been built or cannot be imported.
-        self._breeze_resource_module = None
-        breeze_resource = styles_dir / "breeze_pyside6.py"
-        if breeze_resource.is_file():
-            try:
-                import importlib.util
-                spec = importlib.util.spec_from_file_location(
-                    "_catalogue_breeze_resources", breeze_resource
-                )
-                if spec is not None and spec.loader is not None:
-                    module = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(module)
-                    self._breeze_resource_module = module
-                    self._theme_paths["Breeze Light"] = ":/light/stylesheet.qss"
-                    self._theme_paths["Breeze Dark"] = ":/dark/stylesheet.qss"
-            except (ImportError, OSError, RuntimeError, ValueError) as exc:
-                print(f"Could not load optional BreezeStyleSheets resources: {exc}")
         combo.blockSignals(True)
         try:
             combo.clear()
-            combo.addItems(["Mint (recommended)", "Dark Mint"])
-            # Add optional resource-backed themes as explicit choices; they are not .qss files.
-            for name in ("Breeze Light", "Breeze Dark"):
-                if name in self._theme_paths:
-                    combo.addItem(name)
-            reserved_labels = {name.casefold() for name in self._theme_paths}
-            for theme_path in sorted(styles_dir.glob("*.qss"), key=lambda path: path.name.casefold()):
-                # The two built-in choices keep their friendly labels above.
-                if theme_path.stem.casefold() in {"Mint", "Dark Mint"}:
-                    continue
-                label = theme_path.stem
-                if label.casefold() in reserved_labels or combo.findText(label) >= 0:
-                    continue
-                combo.addItem(label)
-                self._theme_paths[label] = theme_path
+            combo.addItems(["Light", "Dark"])
         finally:
             combo.blockSignals(False)
 
     def load_settings(self):
-        defaults = {"backend": "SQLite", "theme": "Mint (recommended)", "sqlite_path": str(DEFAULT_DB),
+        defaults = {"backend": "SQLite", "theme": "Light", "sqlite_path": str(DEFAULT_DB),
                     "installer_root": "", "catalogue_mode": "cms_and_installers",
                     "installer_type_mappings": {
                         "Characters": {"type": "Figures", "subtype": ""},
@@ -1681,9 +1650,12 @@ class MainWindow:
             pass
 
     def fill_settings(self):
-        saved_theme = str(self.settings.get("theme", "Light (recommended)"))
-        if self.ui.themeCombo.findText(saved_theme) < 0:
-            saved_theme = "Light (recommended)"
+        saved_theme = str(self.settings.get("theme", "Light"))
+        # Migrate previous theme names to the new two-choice selector.
+        if saved_theme in ("Dark Mint", "Breeze Dark", "Dark", "Dark Grey", "Elegant Grey Dark"):
+            saved_theme = "Dark"
+        elif saved_theme not in ("Light", "Dark"):
+            saved_theme = "Light"
         self.ui.themeCombo.setCurrentText(saved_theme)
         if hasattr(self.ui, "catalogueModeCombo"):
             saved_mode = str(self.settings.get("catalogue_mode", "cms_and_installers"))
@@ -1724,32 +1696,17 @@ class MainWindow:
         if not hasattr(self, "ui"):
             return
 
-        selected_theme = self.ui.themeCombo.currentText() or "Light (recommended)"
-        theme_paths = getattr(self, "_theme_paths", {})
-        theme_path = theme_paths.get(selected_theme)
-        if theme_path is None:
-            theme_path = Path(__file__).resolve().parent / "styles" / "light.qss"
-
+        selected_theme = self.ui.themeCombo.currentText() or "Light"
         warning = ""
         try:
-            if selected_theme in ("Breeze Light", "Breeze Dark"):
-                # Importing the generated module registers its Qt resources.
-                if self._breeze_resource_module is None:
-                    raise RuntimeError("The Breeze resource bundle is unavailable.")
-                resource_file = QFile(str(theme_path))
-                if not resource_file.open(
-                    QFile.OpenModeFlag.ReadOnly | QFile.OpenModeFlag.Text
-                ):
-                    raise OSError(f"Could not open Qt resource {theme_path}")
-                try:
-                    stylesheet = bytes(resource_file.readAll()).decode("utf-8")
-                finally:
-                    resource_file.close()
-            else:
-                stylesheet = theme_path.read_text(encoding="utf-8-sig")
-        except (OSError, RuntimeError, UnicodeError, ValueError) as exc:
-            warning = f"Theme '{selected_theme}' could not be loaded ({exc}); using the Light theme instead."
-            fallback_path = Path(__file__).resolve().parent / "styles" / "light.qss"
+            import qdarkstyle
+            palette = qdarkstyle.LightPalette if selected_theme == "Light" else qdarkstyle.DarkPalette
+            stylesheet = qdarkstyle.load_stylesheet(qt_api="pyside6", palette=palette)
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            warning = f"QDarkStyleSheet could not load ({exc}); using the built-in {selected_theme.lower()} fallback."
+            styles_dir = Path(__file__).resolve().parent / "styles"
+            fallback_name = "Light Grey.qss" if selected_theme == "Light" else "Dark Mint.qss"
+            fallback_path = styles_dir / fallback_name
             try:
                 stylesheet = fallback_path.read_text(encoding="utf-8-sig")
             except (OSError, UnicodeError):
@@ -1759,9 +1716,9 @@ class MainWindow:
                         background: white; color: #30383a;
                         border: 1px solid #cbd4d2; padding: 5px 8px; border-radius: 7px;
                     }
-                    QPushButton { background: #dcebe8; color: #244646;
-                        padding: 7px 12px; border: 1px solid #b9d1cc; border-radius: 8px; }
-                    QPushButton:hover { background: #c9e0dc; }
+                    QPushButton { background: #e1e5eb; color: #26313d;
+                        padding: 7px 12px; border: 1px solid #c2cad4; border-radius: 8px; }
+                    QPushButton:hover { background: #d1d9e3; }
                     QTabBar::tab { padding: 8px 12px; }
                 """
         self.ui.setStyleSheet(stylesheet)
