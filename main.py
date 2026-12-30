@@ -1705,7 +1705,7 @@ class MainWindow:
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             warning = f"QDarkStyleSheet could not load ({exc}); using the built-in {selected_theme.lower()} fallback."
             styles_dir = Path(__file__).resolve().parent / "styles"
-            fallback_name = "Light Grey.qss" if selected_theme == "Light" else "Dark Mint.qss"
+            fallback_name = "Mint.qss" if selected_theme == "Light" else "Dark Mint.qss"
             fallback_path = styles_dir / fallback_name
             try:
                 stylesheet = fallback_path.read_text(encoding="utf-8-sig")
