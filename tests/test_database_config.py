@@ -12,7 +12,7 @@ class MariaDBPortValidationTests(unittest.TestCase):
         self.assertEqual(_validate_mariadb_port(65535), 65535)
 
     def test_rejects_invalid_port_values(self):
-        for value in (0, 65536, "not-a-port", None):
+        for value in (0, 65536, "not-a-port", None, 3306.5, True):
             with self.subTest(value=value):
                 with self.assertRaisesRegex(
                     ValueError, "between 1 and 65535"
