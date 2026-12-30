@@ -5,9 +5,9 @@ QTabWidget::pane {
     border-radius: 8px;
     top: 0px;
 }
-QTabBar::tab {
-    font-size: 10pt;
-    min-height: 30px;
+QTabWidget QTabBar::tab {
+    font-size: 12pt;
+    min-height: 34px;
     min-width: 100px;
     background: #e7eeeb;
     color: #405452;
