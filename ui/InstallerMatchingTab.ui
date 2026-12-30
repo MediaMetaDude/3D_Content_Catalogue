@@ -156,6 +156,16 @@ Please note: this program is designed to HELP you organise and identify your 3D 
       </widget>
      </item>
      <item>
+      <widget class="QPushButton" name="manageTypeMappingsButton">
+       <property name="toolTip">
+        <string>Map installer-folder names to catalogue Types and optional subtypes.</string>
+       </property>
+       <property name="text">
+        <string>Manage Type Mappings…</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <spacer name="installerActionsSpacer">
        <property name="orientation">
         <enum>Qt::Orientation::Horizontal</enum>
