@@ -1726,13 +1726,10 @@ class MainWindow:
         # usability adjustments take precedence without maintaining a second full theme.
         shared_overrides = """
             QTabBar::tab {
-                padding: 9px 16px;
-                min-height: 24px;
-                margin-right: 2px;
-            }
-            QPushButton {
-                padding: 7px 13px;
-                min-height: 28px;
+                padding: 10px 18px;
+                min-width: 90px;
+                min-height: 30px;
+                margin-right: 3px;
             }
         """
         if selected_theme == "Light":
