@@ -163,6 +163,12 @@ Please note: this program is designed to HELP you organise and identify your 3D 
      </item>
      <item>
       <widget class="QPushButton" name="manageTypeMappingsButton">
+       <property name="minimumSize">
+        <size>
+         <width>175</width>
+         <height>0</height>
+        </size>
+       </property>
        <property name="toolTip">
         <string>Map installer-folder names to catalogue Types and optional subtypes.</string>
        </property>
