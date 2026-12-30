@@ -198,3 +198,34 @@ See `ROADMAP_ADDENDUM.md` for the full current plan and copy/paste handover prom
 - Later, investigate optional read-only DAZ account product-information import (no downloads/installations) only after the current catalogue work. Verify an officially supported authentication method and product-information interface first. Do not store passwords by default; if persistent credentials are necessary, use Windows-protected credential storage, not hashing a password that must be recovered for login.
 - The user's future DIM-style program is a separate project responsible for account login, downloading and installing products.
 - Keep changes on `Testing`; leave `Main` untouched until the user tests and approves.
+
+## Session update — 30 December 2026
+
+This section supersedes older “next session” instructions above where they conflict with the current status.
+
+### Completed this session
+- [x] Fixed Tags text/table interaction: a single click selects a product; a double-click opens its tag editor. The thumbnail view was already behaving correctly and was left unchanged.
+- [x] Removed unused experimental UI file `ui/CatalogueTab_test.ui`; the active `ui/CatalogueTab.ui` remains.
+- [x] Corrected stylesheet filenames in `ui/README.md` to `styles/Light.qss` and `styles/Dark.qss`.
+- [x] Pulled the latest Testing changes locally and ran `python -m unittest discover -s tests -v`: all 11 tests passed.
+- [x] Local Git status checked: Testing matches `origin/Testing`; only generated `__pycache__/` and `tests/__pycache__/` folders were untracked. These are disposable Python test caches, not source changes.
+- [x] No changes made to Main.
+
+### Next task — database and DAZ CMS integration audit (read-only first)
+- [ ] Inspect the current Testing branch's database connection setup, SQLite/MariaDB configuration and port validation, DAZ CMS connection/status checks, refresh behaviour, and interactions between CMS data, reference data, and user-managed tags.
+- [ ] Start with source inspection and report concrete findings before proposing or making changes.
+- [ ] Do not guess at root causes or make speculative fixes. Keep any later changes small and scoped, and run relevant tests where possible.
+- [ ] Keep all work on Testing. Main remains untouched unless the user explicitly approves a merge after testing.
+- [ ] The user is taking a break; resume this audit next session. Do not treat the deferred audit as already completed.
+
+### Prompt for resuming the next session
+
+> We are continuing the DAZ 3D Content Catalogue in `MediaMetaDude/3D_Content_Catalogue`. Work on the `Testing` branch only; **do not modify Main**.
+>
+> First read the latest session update in `TODO_ROADMAP.md` and inspect the current Testing source. The Tags text-table interaction is fixed: single-click selects and double-click opens the tag editor. The unused `ui/CatalogueTab_test.ui` was removed, the UI README stylesheet paths were corrected, and all 11 tests passed locally after pulling the latest changes. My local branch was synced with `origin/Testing`; only generated Python `__pycache__` folders were untracked.
+>
+> **Immediate task: perform a read-only audit of database and DAZ CMS integration.** Inspect database connection setup and error handling, SQLite/MariaDB configuration and port validation, DAZ CMS connection and installation-status checks, refresh behaviour, and the boundaries between CMS data, the bundled read-only reference database, and user-managed tags.
+>
+> Report concrete findings and evidence before suggesting code changes. Do not guess, launch a broad refactor, or claim tests passed unless they were actually run. If a problem is confirmed, propose a small scoped fix and wait for the appropriate go-ahead before risky changes. Keep Main untouched; I will test changes myself.
+>
+> Other roadmap work remains pending as recorded. Installer-only mode and its SQLite architecture/packaging work have not been declared complete; do not mark them done as part of this audit.
