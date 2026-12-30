@@ -60,6 +60,62 @@ class SettingsPersistenceTests(unittest.TestCase):
 
         self.assertEqual(collected["catalogue_mode"], "installer_only")
 
+
+    def test_runtime_catalogue_mode_falls_back_to_visible_installer_only_label(self):
+        window = SimpleNamespace(
+            settings={"catalogue_mode": "cms_and_installers"},
+            ui=SimpleNamespace(
+                catalogueModeCombo=FakeCombo("Installer files only", 1),
+            ),
+        )
+
+        self.assertEqual(MainWindow._catalogue_mode(window), "installer_only")
+
+    def test_fill_settings_restores_installer_only_by_visible_label(self):
+        class RestoringCombo(FakeCombo):
+            def __init__(self, text="", data=None):
+                super().__init__(text, data)
+                self.index = 0
+                self.selected_text = text
+
+            def findData(self, value):
+                return -1
+
+            def findText(self, value, flags=None):
+                return 1 if value == "Installer files only" else 0
+
+            def setCurrentIndex(self, index):
+                self.index = index
+
+            def setCurrentText(self, value):
+                self.selected_text = value
+
+            def setText(self, value):
+                self.selected_text = value
+
+        window = SimpleNamespace(
+            settings={
+                "theme": "Light",
+                "catalogue_mode": "installer_only",
+                "backend": "SQLite",
+                "sqlite_path": "catalogue.sqlite3",
+                "maria_host": "localhost",
+                "maria_port": 3306,
+            },
+            ui=SimpleNamespace(
+                themeCombo=RestoringCombo(),
+                catalogueModeCombo=RestoringCombo("Installer files + DAZ CMS", "1"),
+                backendCombo=RestoringCombo(),
+                sqlitePathEdit=RestoringCombo(),
+                mariaHostEdit=RestoringCombo(),
+                mariaPortSpin=RestoringCombo(),
+            ),
+        )
+
+        MainWindow.fill_settings(window)
+
+        self.assertEqual(window.ui.catalogueModeCombo.index, 1)
+
     def test_save_settings_persists_preferences_but_preserves_database_options(self):
         original_settings = {
             "theme": "Light",
