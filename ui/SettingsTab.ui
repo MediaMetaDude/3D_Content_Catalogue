@@ -259,29 +259,37 @@
       <widget class="QComboBox" name="catalogueModeCombo">
        <item>
         <property name="text">
-         <string>Installer files + DAZ CMS</string>
+         <string>CMS Only</string>
         </property>
         <property name="userData">
-         <string>cms_and_installers</string>
+         <string>cms_only</string>
         </property>
        </item>
        <item>
         <property name="text">
-         <string>Installer files only</string>
+         <string>Installer Files Only</string>
         </property>
         <property name="userData">
          <string>installer_only</string>
         </property>
        </item>
+       <item>
+        <property name="text">
+         <string>Installer Files &amp; CMS</string>
+        </property>
+        <property name="userData">
+         <string>cms_and_installers</string>
+        </property>
+       </item>
        <property name="toolTip">
-        <string>Choose whether to use DAZ CMS metadata or rely on installer files and folder organisation.</string>
+        <string>Select whether the catalogue uses DAZ CMS data, installer files, or both. The selected mode's scan and cleanup behaviour will be configured separately.</string>
        </property>
       </widget>
      </item>
      <item row="1" column="0" colspan="2">
       <widget class="QLabel" name="catalogueModeHelpLabel">
        <property name="text">
-        <string>Installer files + DAZ CMS uses DAZ-supplied category and metadata information where available. Installer files only avoids importing DAZ CMS classifications, for users who organise their own installer folders.</string>
+        <string>These options select the catalogue's data sources. The detailed import, update, and removal behaviour for each mode will be handled separately.</string>
        </property>
        <property name="wordWrap">
         <bool>true</bool>
