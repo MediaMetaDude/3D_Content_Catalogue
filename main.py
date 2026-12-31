@@ -1684,8 +1684,8 @@ class MainWindow:
         mode_group = QFrame(dialog)
         mode_form = QFormLayout(mode_group)
         catalogue_mode = QComboBox(dialog)
-        catalogue_mode.addItem("Installer files + DAZ CMS", "cms_and_installers")
-        catalogue_mode.addItem("Installer files only", "installer_only")
+        catalogue_mode.addItem("Installer Files & CMS", "cms_and_installers")
+        catalogue_mode.addItem("Installer Files Only", "installer_only")
         saved_mode = str(self.settings.get("catalogue_mode", "cms_and_installers"))
         mode_index = catalogue_mode.findData(saved_mode)
         catalogue_mode.setCurrentIndex(mode_index if mode_index >= 0 else 0)
@@ -1755,9 +1755,9 @@ class MainWindow:
                 # QUiLoader may expose Designer userData as an item index/value
                 # rather than the stored string, so restore by the visible label.
                 saved_label = (
-                    "Installer files only"
+                    "Installer Files Only"
                     if saved_mode == "installer_only"
-                    else "Installer files + DAZ CMS"
+                    else "Installer Files & CMS"
                 )
                 mode_index = combo.findText(saved_label, Qt.MatchFlag.MatchFixedString)
             combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
