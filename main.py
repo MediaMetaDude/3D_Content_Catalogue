@@ -866,28 +866,15 @@ class ProductDialog(QDialog):
         return APP_DIR / "metadata.sqlite3"
 
     def _merge_existing_product_tags(self, catalogue_tags, product_name, creator, token):
-        """Prepopulate Edit Product with the product's existing CMS and manual tags."""
+        """Prepopulate Edit Product with active catalogue, CMS and manual tags."""
         from metadata import MetadataStore
         values = []
         seen = set()
-
-        def add(value):
-            tag = " ".join(str(value or "").split()).strip()
-            if not tag:
-                return
-            folded = tag.casefold()
-            if (folded in seen or folded in {"default", "artist", "documents", str(creator or "").strip().casefold()}
-                    or folded == str(product_name or "").strip().casefold()
-                    or re.search(r"\.[a-z0-9]{1,5}$", folded)):
-                return
-            seen.add(folded)
-            values.append(tag)
-
-        for value in re.split(r"[,;]", str(catalogue_tags or "")):
-            add(value)
         token = str(token or "").strip()
         key = MetadataStore.daz_product_key(token) if token else f"catalogue:{self.product_id}"
         store = None
+        rejected = set()
+        metadata = {"cms_keywords": [], "user_tags": []}
         try:
             store = MetadataStore(self._metadata_store_path())
             if token and not store.connection.execute(
@@ -895,16 +882,39 @@ class ProductDialog(QDialog):
             ).fetchone():
                 key = f"catalogue:{self.product_id}"
             metadata = store.get_product_metadata(key)
-            for value in metadata.get("cms_keywords", []):
-                add(value)
-            for value in metadata.get("user_tags", []):
-                add(value)
+            rejected = {
+                str(row[0]).casefold()
+                for row in store.connection.execute(
+                    "SELECT tag FROM tag_review_decisions WHERE product_key=? AND decision='rejected'",
+                    (key,),
+                ).fetchall()
+            }
         except (OSError, sqlite3.Error, ValueError):
             # Editing must remain available even if the optional metadata DB is absent.
             pass
         finally:
             if store is not None:
                 store.close()
+
+        def add(value):
+            tag = " ".join(str(value or "").split()).strip()
+            if not tag:
+                return
+            folded = tag.casefold()
+            if (folded in rejected or folded in seen
+                    or folded in {"default", "artist", "documents", str(creator or "").strip().casefold()}
+                    or folded == str(product_name or "").strip().casefold()
+                    or re.search(r"\\.[a-z0-9]{1,5}$", folded)):
+                return
+            seen.add(folded)
+            values.append(tag)
+
+        for value in re.split(r"[,;]", str(catalogue_tags or "")):
+            add(value)
+        for value in metadata.get("cms_keywords", []):
+            add(value)
+        for value in metadata.get("user_tags", []):
+            add(value)
         return ", ".join(values)
 
     def setup_tag_autocomplete(self):
