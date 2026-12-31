@@ -31,6 +31,23 @@ from PySide6.QtWidgets import (
 )
 
 
+def small_thumbnail_source(row):
+    """Resolve a usable image for small-thumbnail views, never for large artwork."""
+    try:
+        keys = row.keys()
+        thumbnail_path = str(row["thumbnail_path"] or "").strip() if "thumbnail_path" in keys else ""
+        cms_thumbnail_path = str(row["cms_thumbnail_path"] or "").strip() if "cms_thumbnail_path" in keys else ""
+    except (AttributeError, KeyError, TypeError):
+        return ""
+
+    # Installer/custom artwork is preferred for small views; CMS Support artwork is
+    # an acceptable small-only fallback when that image is missing or unavailable.
+    for candidate in (thumbnail_path, cms_thumbnail_path):
+        if candidate and Path(candidate).is_file():
+            return candidate
+    return ""
+
+
 class ThumbnailBatchSignals(QObject):
     finished = Signal(int, int, object)
 
@@ -111,10 +128,7 @@ class ThumbnailBatchWorker(QRunnable):
     def run(self):
         images = []
         for row in self.rows:
-            try:
-                path = str(row["thumbnail_path"] or "").strip()
-            except Exception:
-                path = ""
+            path = small_thumbnail_source(row)
             images.append(self.load_thumbnail(path, self.size, self.radius) if path else QImage())
         self.signals.finished.emit(self.generation, self.start, images)
 
@@ -365,10 +379,7 @@ class ThumbnailCacheWorker(QRunnable):
             if self.mode == "clean":
                 expected = set()
                 for index, row in enumerate(self.rows, 1):
-                    try:
-                        source = str(row["thumbnail_path"] or "").strip()
-                    except Exception:
-                        source = ""
+                    source = small_thumbnail_source(row)
                     cache_path = thumbnail_cache_path_for_source(source)
                     if cache_path is not None:
                         expected.add(str(cache_path.resolve()).casefold())
@@ -395,11 +406,8 @@ class ThumbnailCacheWorker(QRunnable):
 
             ready = 0
             for index, row in enumerate(self.rows, 1):
-                try:
-                    source = str(row["thumbnail_path"] or "").strip()
-                except Exception:
-                    source = ""
-                if not source or not Path(source).is_file():
+                source = small_thumbnail_source(row)
+                if not source:
                     missing += 1
                 else:
                     image = ThumbnailBatchWorker.load_thumbnail(source)
@@ -1280,7 +1288,8 @@ class ProductDetailsDialog:
         status = str(product["store_url_status"] or "").strip()
         self.ui.storeUrlStatusLabel.setText(status or ("Saved URL" if saved_url else "No URL saved"))
 
-        image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
+        # Large-image panels must never fall back to small CMS thumbnails.
+        image_path = str(product["detail_image_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
             if hasattr(self.image_label, "set_source_pixmap"):
@@ -4814,7 +4823,8 @@ class MainWindow:
         creator = str(product["creator"] or "").strip()
         self.productDetailsHint.setText(store + (f"  ·  {creator}" if creator else ""))
 
-        image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
+        # Large-image panels must never fall back to small CMS thumbnails.
+        image_path = str(product["detail_image_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
             self.productDetailsImage.set_source_pixmap(QPixmap())
@@ -4912,7 +4922,7 @@ class MainWindow:
         try:
             # Exclude the synthetic CMS LOCAL USER row from thumbnail checks.
             rows = self.db.rows(
-                "SELECT id, name, thumbnail_path FROM products "
+                "SELECT id, name, thumbnail_path, cms_thumbnail_path FROM products "
                 "WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
             )
         except Exception as exc:
