@@ -1789,11 +1789,16 @@ class MainWindow:
         mode = self.settings.get("catalogue_mode", "cms_and_installers")
         if hasattr(self.ui, "catalogueModeCombo"):
             mode_data = self.ui.catalogueModeCombo.currentData()
-            if str(mode_data or "") in ("installer_only", "cms_and_installers"):
+            if str(mode_data or "") in ("cms_only", "installer_only", "cms_and_installers"):
                 mode = str(mode_data)
             else:
                 selected_label = self.ui.catalogueModeCombo.currentText().strip().casefold()
-                mode = "installer_only" if selected_label == "installer files only" else "cms_and_installers"
+                if selected_label == "cms only":
+                    mode = "cms_only"
+                elif selected_label == "installer files only":
+                    mode = "installer_only"
+                elif selected_label == "installer files & cms":
+                    mode = "cms_and_installers"
 
         return {
             "theme": self.ui.themeCombo.currentText(),
@@ -3574,10 +3579,10 @@ class MainWindow:
             event_loop.quit()
 
     def import_cms_products(self, update_only=False):
-        if str(self.settings.get("catalogue_mode", "cms_and_installers")) == "installer_only":
+        if self._catalogue_mode() == "installer_only":
             QMessageBox.information(
                 self.ui, "DAZ CMS Disabled",
-                "This catalogue is set to Installer files only. DAZ CMS import is disabled in this mode. "
+                "This catalogue is set to Installer Files Only. DAZ CMS import is disabled in this mode. "
                 "Change Catalogue data sources in Settings to use DAZ CMS metadata."
             )
             return
@@ -4455,6 +4460,11 @@ class MainWindow:
 
     def refresh_images_from_saved_archive_paths(self, show_message=True):
         """Find sibling artwork for archive paths already stored in the catalogue, without rematching installers."""
+        if self._catalogue_mode() == "cms_only":
+            self.installerSummary.setText(
+                "Installer files are not scanned in CMS Only mode."
+            )
+            return "Skipped: CMS Only mode does not inspect installer files."
         image_exts = {".jpg", ".jpeg", ".png", ".webp"}
         archive_rows = self.db.rows("SELECT product_id, path FROM archives ORDER BY product_id, path")
         if not archive_rows:
@@ -4519,6 +4529,16 @@ class MainWindow:
         return summary
 
     def scan_installers(self, update_only=False):
+        if self._catalogue_mode() == "cms_only":
+            self.installerSummary.setText(
+                "Installer files are not scanned in CMS Only mode."
+            )
+            QMessageBox.information(
+                self.ui, "CMS Only",
+                "This catalogue is set to CMS Only. Scan Installers is disabled in this mode."
+            )
+            return
+
         root_text = self.installerRootEdit.text().strip()
         root = Path(root_text).expanduser() if root_text else None
         if root is None or not root.is_dir():
