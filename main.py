@@ -4985,6 +4985,129 @@ class MainWindow:
         self.thumbnailCacheUpdateButton.clicked.connect(self.update_thumbnail_cache)
         self.thumbnailCacheCleanButton.clicked.connect(self.clean_thumbnail_cache)
 
+        # Large product artwork is managed separately from the small thumbnail cache.
+        self.largeArtworkScanButton = QPushButton("Scan Folder for Large Product Artwork", self.thumbnailCacheTab)
+        self.largeArtworkScanButton.setToolTip(
+            "Recursively scan a folder and match image filenames to products. "
+            "Only fills missing large-artwork assignments; it does not change small thumbnails."
+        )
+        layout = self.thumbnailCacheTab.layout()
+        if layout is not None:
+            layout.addWidget(self.largeArtworkScanButton)
+        self.largeArtworkScanButton.clicked.connect(self.scan_large_product_artwork)
+
+    def scan_large_product_artwork(self):
+        """Match large artwork by supported product-ID and exact product-name filename patterns."""
+        folder = QFileDialog.getExistingDirectory(
+            self.ui, "Choose folder containing large product artwork", str(Path.home())
+        )
+        if not folder:
+            return
+
+        root = Path(folder)
+        image_exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+        try:
+            self.thumbnailCacheStatus.setText("Scanning artwork folder…")
+            QApplication.processEvents()
+            image_files = [
+                path for path in root.rglob("*")
+                if path.is_file() and path.suffix.casefold() in image_exts
+            ]
+        except (OSError, PermissionError) as exc:
+            QMessageBox.warning(self.ui, "Large Artwork Scan", f"Could not scan the selected folder.\\n\\n{exc}")
+            return
+
+        products = self.db.rows(
+            "SELECT id, name, store_product_id, detail_image_path FROM products "
+            "WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+        )
+        by_number = {}
+        by_name = {}
+        for product in products:
+            number = self.numeric_product_id(product["store_product_id"])
+            if number:
+                by_number.setdefault(number, []).append(product)
+            name_key = self.filename_key(product["name"])
+            if name_key:
+                by_name.setdefault(name_key, []).append(product)
+
+        matched = skipped_existing = ambiguous = unmatched = 0
+        report = []
+        for index, image_path in enumerate(image_files, 1):
+            if index == 1 or index % 100 == 0:
+                self.thumbnailCacheStatus.setText(
+                    f"Checking artwork filenames: {index:,} of {len(image_files):,}…"
+                )
+                QApplication.processEvents()
+
+            stem = image_path.stem
+            # Pattern 1: IM00092894-01_The Streets Of Utopia
+            id_match = re.match(r"^[A-Za-z]+0*(\\d+)-\\d+_(.+)$", stem)
+            # Pattern 3: 92894 (filename contains only the product number)
+            number_only_match = re.match(r"^0*(\\d+)$", stem)
+            candidate_products = []
+            if id_match:
+                number = str(int(id_match.group(1)))
+                filename_name_key = self.filename_key(id_match.group(2))
+                numbered = by_number.get(number, [])
+                if filename_name_key:
+                    candidate_products = [
+                        product for product in numbered
+                        if self.filename_key(product["name"]) == filename_name_key
+                    ]
+                    # A number + name is strong evidence, but allow a unique ID match
+                    # when the vendor's filename name differs slightly from catalogue text.
+                    if not candidate_products and len(numbered) == 1:
+                        candidate_products = numbered
+                elif len(numbered) == 1:
+                    candidate_products = numbered
+            elif number_only_match:
+                candidate_products = by_number.get(str(int(number_only_match.group(1))), [])
+            else:
+                # Pattern 2: product name only, matched exactly after punctuation/spacing
+                # normalization. Do not use fuzzy matching for automatic assignments.
+                candidate_products = by_name.get(self.filename_key(stem), [])
+
+            if len(candidate_products) != 1:
+                if len(candidate_products) > 1:
+                    ambiguous += 1
+                    report.append(f"Ambiguous: {image_path.name}")
+                else:
+                    unmatched += 1
+                    report.append(f"Unmatched: {image_path.name}")
+                continue
+
+            product = candidate_products[0]
+            current_path = str(product["detail_image_path"] or "").strip()
+            if current_path:
+                skipped_existing += 1
+                continue
+
+            self.db.execute(
+                "UPDATE products SET detail_image_path=? WHERE id=?",
+                (str(image_path.resolve()), product["id"])
+            )
+            matched += 1
+
+        self.refresh_all()
+        summary = (
+            f"Large artwork scan complete.\\n\\n"
+            f"Images found: {len(image_files):,}\\n"
+            f"Products assigned large artwork: {matched:,}\\n"
+            f"Existing large-artwork assignments preserved: {skipped_existing:,}\\n"
+            f"Ambiguous filenames: {ambiguous:,}\\n"
+            f"Unmatched filenames: {unmatched:,}"
+        )
+        if report:
+            summary += "\\n\\nFirst unmatched/ambiguous filenames:\\n" + "\\n".join(report[:20])
+            if len(report) > 20:
+                summary += f"\\n…and {len(report) - 20:,} more."
+        self.thumbnailCacheStatus.setText(
+            f"Large artwork scan: {matched:,} assigned; {skipped_existing:,} existing assignments preserved; "
+            f"{ambiguous:,} ambiguous; {unmatched:,} unmatched."
+        )
+        QMessageBox.information(self.ui, "Large Artwork Scan", summary)
+
     def _start_thumbnail_cache_operation(self, mode):
         if getattr(self, "_thumbnail_cache_worker_active", False):
             return
