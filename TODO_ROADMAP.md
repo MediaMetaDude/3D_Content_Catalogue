@@ -281,3 +281,42 @@ This section supersedes older “next session” instructions above where they c
 > Main remaining priority: complete installer-only scanning/classification from the configured installer archive folder hierarchy, with the archive root kept distinct from installed-content paths. The CMS import guard alone does not complete this feature. Then investigate the separate main-catalogue SQLite architecture (do not assume `metadata.sqlite3` is the main catalogue), preserve PostgreSQL/CMS and optional MariaDB support, and later do standalone Windows packaging/clean-VM tests. Do not ask for full-content testing until the feature is ready and I am back on my main machine.
 >
 > Keep Main untouched, avoid broad refactors, and update the roadmap with evidence rather than assumptions.
+
+
+## Session update — 31 December 2026 (end-of-day handover)
+
+### Confirmed today
+- [x] The large product artwork folder scanner was tested by the user and **works**. It scans supported image files recursively and fills missing large-artwork assignments without overwriting existing large artwork or small thumbnails.
+- [x] “Scan Installers” being blocked while **CMS Only** is selected is intentional and correct; do not treat that guard as a bug.
+- [x] The catalogue mode setting persists across restart for “Installer files only” and “Installer files + DAZ CMS”; the installer-only guard prevents CMS import. This confirms the guard, **not completion of the full installer-only feature**.
+- [ ] User plans to adjust a few UI files directly, including removing a redundant Edit button from a page where the product panel already has its own Edit button. Wait for the user to finish those UI edits before inspecting layout behaviour or editing the same UI files.
+
+### Next session — focused fixes, inspect first
+1. [ ] **Remove/Delete Product button does not work.** Trace the UI signal/slot, selected-product identity, confirmation flow, database deletion path and subsequent table/detail refresh. Establish the failure with code evidence before changing it. Check whether “Remove” and “Delete” represent the same intended action or different behaviours; do not assume.
+2. [ ] **Lilith is moving into neighbouring territory.** Investigate the reported UI/layout movement after the user's UI-file edits are ready. Identify the exact widget/page, what moves, and the resize/layout conditions. Inspect the relevant .ui layout, size policies, stretch factors and any runtime geometry changes. Do not guess which widget is at fault or make broad layout changes.
+3. [ ] **Large Artwork Scan results dialog readability.** The scanner works, but the results/information box should be larger and handle long directory paths and filenames better. Inspect the current dialog implementation; prefer a suitably sized/resizable results dialog with readable, selectable text if needed. Preserve the existing matching rules and do not alter thumbnail assignments.
+4. [ ] **Installer-only status clarification.** The CMS import block and mode persistence are verified, but installer-only scanning/classification from the configured installer archive folder hierarchy remains incomplete in the roadmap. Do not mark the full feature complete just because CMS scanning/import is blocked. Continue to keep the installer archive root separate from installed-content paths.
+5. [ ] After any code change, report the exact files and behaviour changed. Add or update focused tests where practical, but do not claim tests passed unless actually run. The user will perform manual UI testing.
+
+### Working rules
+- Work on `Testing` only. **Do not modify Main** unless the user explicitly authorises it.
+- The user is adjusting some UI files; avoid overwriting those edits. Inspect current branch/files and the user's changes before editing.
+- Be cautious and evidence-led: reproduce/trace the issue before proposing a fix, keep changes small, and let the user test.
+- Keep the artwork scanner's existing behaviour: supported image formats include JPG/JPEG, PNG, WebP, BMP, GIF, TIF/TIFF; match by product ID or normalized exact product name; fill only missing `detail_image_path`; never overwrite `thumbnail_path` or existing large-artwork assignments.
+- No broad refactor or unrelated cleanup during these focused fixes.
+
+### Copy/paste prompt for tomorrow
+
+> Continue the DAZ 3D Content Catalogue project in `MediaMetaDude/3D_Content_Catalogue`, working on the `Testing` branch only. **Do not modify Main.**
+>
+> First read the latest session update and the relevant roadmap sections in `TODO_ROADMAP.md`, then inspect the current Testing code and UI files before making changes. I am adjusting a few UI files myself, including removing a redundant Edit button; do not overwrite those changes.
+>
+> **First priority: fix the Remove/Delete Product button.** Trace its signal/slot, selected product, confirmation, database operation and UI refresh. Establish why it fails from the code/evidence before changing anything. Do not assume Remove and Delete are interchangeable without checking intended behaviour.
+>
+> **Second priority: investigate Lilith's UI territorial invasion.** A widget/layout is moving into another area's space. Once my UI-file edits are ready, identify the exact page/widget and reproduce the movement. Inspect layouts, size policies, stretch factors and any runtime geometry changes. Do not guess or apply a broad layout fix.
+>
+> **Third priority: enlarge/improve the Large Artwork Scan results dialog** so long paths and filenames are readable. The scanner itself has been tested by me and works. Preserve matching behaviour: scan supported image formats recursively, match product IDs or normalized exact names, fill only missing `detail_image_path`, and never overwrite small `thumbnail_path` values or existing large-artwork assignments.
+>
+> Keep the mode distinction clear: selecting **CMS Only** and being prevented from scanning/importing installer files is intentional. The installer-only CMS-import guard and mode persistence are confirmed working, but the complete installer-only feature is not done; folder-derived Type/subtype, Browse by Type/filter integration and independence from CMS still remain outstanding.
+>
+> Make small, evidence-led changes only. Tell me which files/logic you intend to change and why; I do the manual testing. Do not claim tests passed unless you ran them. Preserve my UI edits, avoid broad cleanup, and leave Main untouched.
