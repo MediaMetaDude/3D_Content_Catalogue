@@ -39,6 +39,68 @@ class FakeLabel:
 
 
 class SettingsPersistenceTests(unittest.TestCase):
+    def test_collect_settings_preserves_cms_only_mode(self):
+        window = SimpleNamespace(
+            settings={"catalogue_mode": "cms_and_installers"},
+            ui=SimpleNamespace(
+                themeCombo=FakeCombo("Dark"),
+                backendCombo=FakeCombo("SQLite"),
+                sqlitePathEdit=FakeField("catalogue.sqlite3"),
+                mariaHostEdit=FakeField("localhost"),
+                mariaUserEdit=FakeField(""),
+                mariaPasswordEdit=FakeField(""),
+                mariaDatabaseEdit=FakeField("catalogue"),
+                catalogueModeCombo=FakeCombo("CMS Only", "cms_only"),
+            ),
+            installerRootEdit=FakeField("D:/Installers"),
+        )
+        window.maria_port_value = MethodType(lambda self: 3306, window)
+
+        collected = MainWindow.collect_settings(window)
+
+        self.assertEqual(collected["catalogue_mode"], "cms_only")
+
+    def test_runtime_catalogue_mode_recognises_cms_only_label(self):
+        window = SimpleNamespace(
+            settings={"catalogue_mode": "cms_and_installers"},
+            ui=SimpleNamespace(catalogueModeCombo=FakeCombo("CMS Only", None)),
+        )
+
+        self.assertEqual(MainWindow._catalogue_mode(window), "cms_only")
+
+    def test_scan_installers_does_not_inspect_files_in_cms_only_mode(self):
+        window = SimpleNamespace(
+            settings={"catalogue_mode": "cms_only"},
+            ui=SimpleNamespace(catalogueModeCombo=FakeCombo("CMS Only", "cms_only")),
+            installerSummary=FakeLabel(),
+        )
+        window._catalogue_mode = MethodType(MainWindow._catalogue_mode, window)
+
+        with patch.object(main.QMessageBox, "information"):
+            MainWindow.scan_installers(window)
+
+        self.assertEqual(
+            window.installerSummary.value,
+            "Installer files are not scanned in CMS Only mode.",
+        )
+        self.assertFalse(hasattr(window, "installerRootEdit"))
+
+    def test_refresh_saved_installer_images_skips_in_cms_only_mode(self):
+        window = SimpleNamespace(
+            settings={"catalogue_mode": "cms_only"},
+            ui=SimpleNamespace(catalogueModeCombo=FakeCombo("CMS Only", "cms_only")),
+            installerSummary=FakeLabel(),
+        )
+        window._catalogue_mode = MethodType(MainWindow._catalogue_mode, window)
+
+        result = MainWindow.refresh_images_from_saved_archive_paths(window)
+
+        self.assertIn("does not inspect installer files", result)
+        self.assertEqual(
+            window.installerSummary.value,
+            "Installer files are not scanned in CMS Only mode.",
+        )
+
     def test_collect_settings_falls_back_to_visible_installer_only_label(self):
         window = SimpleNamespace(
             settings={"catalogue_mode": "cms_and_installers"},
