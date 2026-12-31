@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 
 def small_thumbnail_source(row):
-    """Resolve a usable image for small-thumbnail views, never for large artwork."""
+    """Resolve installer artwork first, then CMS Support artwork for small views only."""
     try:
         keys = row.keys()
         thumbnail_path = str(row["thumbnail_path"] or "").strip() if "thumbnail_path" in keys else ""
@@ -40,11 +40,12 @@ def small_thumbnail_source(row):
     except (AttributeError, KeyError, TypeError):
         return ""
 
-    # Installer/custom artwork is preferred for small views; CMS Support artwork is
-    # an acceptable small-only fallback when that image is missing or unavailable.
+    # Installer/custom artwork remains preferred. CMS Support paths are often relative
+    # (for example Runtime/Support/name.png), so resolve them against DAZ CMS base roots.
     for candidate in (thumbnail_path, cms_thumbnail_path):
-        if candidate and Path(candidate).is_file():
-            return candidate
+        resolved = resolve_catalogue_image_path(candidate)
+        if resolved:
+            return str(resolved)
     return ""
 
 
@@ -536,6 +537,61 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 
 # Fixed user-facing taxonomy for Browse by Type. This is deliberately curated:
 # dropdown choices never come from product names, filenames, or arbitrary CMS keywords.
+@lru_cache(maxsize=1)
+def configured_cms_content_roots():
+    """Read the last successfully queried DAZ CMS base roots from local settings."""
+    try:
+        settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8")) if SETTINGS_FILE.is_file() else {}
+    except (OSError, ValueError, TypeError):
+        settings = {}
+    roots = []
+    seen = set()
+    for value in settings.get("cms_content_roots", []):
+        text = str(value or "").strip()
+        if not text:
+            continue
+        key = text.replace("\\\\", "/").rstrip("/").casefold()
+        if key and key not in seen:
+            roots.append(Path(text).expanduser())
+            seen.add(key)
+    return tuple(roots)
+
+
+def resolve_catalogue_image_path(value):
+    """Resolve an image path directly or relative to registered DAZ CMS content roots."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+
+    # Absolute paths and paths relative to the process working directory get first chance.
+    direct = Path(text).expanduser()
+    try:
+        if direct.is_file():
+            return direct
+    except (OSError, ValueError):
+        pass
+
+    # Normalize DAZ's Windows-style paths regardless of the current platform.
+    normalized = text.replace("\\\\", "/").lstrip("/")
+    match = re.search(r"(?:^|/)(Runtime/Support/.*)$", normalized, flags=re.IGNORECASE)
+    if match:
+        relative = Path(*match.group(1).split("/"))
+    else:
+        # Some CMS records may contain only the artwork filename.
+        if "/" in normalized or "\\\\" in text:
+            return None
+        relative = Path("Runtime") / "Support" / normalized
+
+    for root in configured_cms_content_roots():
+        candidate = root / relative
+        try:
+            if candidate.is_file():
+                return candidate
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 @lru_cache(maxsize=1)
 def thumbnail_cache_directory():
     """Return the persistent thumbnail cache under the configured catalogue folder."""
@@ -3469,6 +3525,19 @@ class MainWindow:
             raise RuntimeError(
                 f"DAZ CMS table '{schema}.{table_name}' contains no content roots."
             )
+
+        # Persist the last successfully read roots for thumbnail workers, which must
+        # not open their own CMS database connections. This is local app configuration;
+        # the DAZ CMS itself remains read-only.
+        try:
+            self.settings["cms_content_roots"] = roots
+            SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+            configured_cms_content_roots.cache_clear()
+        except (OSError, TypeError, ValueError):
+            # A settings-write failure must not interrupt CMS import or connection tests.
+            pass
+
         return [Path(root).expanduser() for root in roots]
 
     def get_cms_product_base_categories(self, conn, schema):
