@@ -2471,6 +2471,11 @@ class MainWindow:
         )
 
     def refresh_all(self):
+        # Keep the details pane tied to the same product while the table is rebuilt.
+        # Re-populating the table can clear its selection, so the selection-change
+        # signal alone is not enough to refresh the pane after tag edits.
+        selected_details_id = getattr(self, "current_details_product_id", None)
+
         # A refresh may follow CMS import or tag edits; reload the sidecar metadata once.
         self._catalogue_tag_cache = None
         rows = self.all_products()
@@ -2492,6 +2497,13 @@ class MainWindow:
         tags_controller = getattr(self, "tags_tab_controller", None)
         if tags_controller is not None:
             tags_controller.refresh_products()
+
+        # Reload the details from the database/cache even if the same product remains
+        # selected (or table rebuilding cleared the selection event).
+        if selected_details_id is not None and any(
+            str(row["id"]) == str(selected_details_id) for row in rows
+        ):
+            self.show_product_details(selected_details_id)
 
     def _metadata_search_keys(self, term):
         """Return metadata product keys whose CMS categories/keywords or manual tags match."""
