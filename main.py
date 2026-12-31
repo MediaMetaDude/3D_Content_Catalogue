@@ -1296,7 +1296,7 @@ class ProductDetailsDialog:
                 self.image_label.set_source_pixmap(QPixmap())
             else:
                 self.image_label.setPixmap(QPixmap())
-            self.image_label.setText("No thumbnail available")
+            self.image_label.setText("No large artwork available")
         else:
             self.image_label.setText("")
             if hasattr(self.image_label, "set_source_pixmap"):
@@ -4828,7 +4828,7 @@ class MainWindow:
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
             self.productDetailsImage.set_source_pixmap(QPixmap())
-            self.productDetailsImage.setText("No thumbnail available")
+            self.productDetailsImage.setText("No large artwork available")
         else:
             self.productDetailsImage.setText("")
             self.productDetailsImage.set_source_pixmap(pixmap)
