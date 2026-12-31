@@ -87,7 +87,7 @@
       </widget>
       <widget class="QWidget" name="installerMatchingTab">
        <attribute name="title">
-        <string>Installer Matching</string>
+        <string>Scan Installers</string>
        </attribute>
       </widget>
       <widget class="QWidget" name="thumbnailCacheTab">
