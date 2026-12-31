@@ -1361,6 +1361,7 @@ class ProductDetailsDialog:
         finally:
             store.close()
         self.controller._catalogue_tag_cache = None
+        self.controller.refresh_all()
         self.refresh_details()
 
     def remove_manual_tag(self):
@@ -1387,6 +1388,7 @@ class ProductDetailsDialog:
         finally:
             store.close()
         self.controller._catalogue_tag_cache = None
+        self.controller.refresh_all()
         self.refresh_details()
 
     def copy_all_details(self):
