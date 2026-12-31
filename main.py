@@ -1755,11 +1755,11 @@ class MainWindow:
             if mode_index < 0:
                 # QUiLoader may expose Designer userData as an item index/value
                 # rather than the stored string, so restore by the visible label.
-                saved_label = (
-                    "Installer Files Only"
-                    if saved_mode == "installer_only"
-                    else "Installer Files & CMS"
-                )
+                saved_label = {
+                    "cms_only": "CMS Only",
+                    "installer_only": "Installer Files Only",
+                    "cms_and_installers": "Installer Files & CMS",
+                }.get(saved_mode, "Installer Files & CMS")
                 mode_index = combo.findText(saved_label, Qt.MatchFlag.MatchFixedString)
             combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
         self.ui.backendCombo.setCurrentText(self.settings.get("backend", "SQLite"))
@@ -3266,12 +3266,14 @@ class MainWindow:
         combo = getattr(self.ui, "catalogueModeCombo", None)
         if combo is not None:
             selected = str(combo.currentData() or "")
-            if selected in ("installer_only", "cms_and_installers"):
+            if selected in ("cms_only", "installer_only", "cms_and_installers"):
                 return selected
             label = combo.currentText().strip().casefold()
+            if label == "cms only":
+                return "cms_only"
             if label == "installer files only":
                 return "installer_only"
-            if label == "installer files + daz cms":
+            if label == "installer files & cms":
                 return "cms_and_installers"
         return str(self.settings.get("catalogue_mode", "cms_and_installers"))
 
