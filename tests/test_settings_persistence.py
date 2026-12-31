@@ -82,7 +82,7 @@ class SettingsPersistenceTests(unittest.TestCase):
                 return -1
 
             def findText(self, value, flags=None):
-                return 1 if value == "Installer files only" else 0
+                return 1 if value == "Installer Files Only" else 0
 
             def setCurrentIndex(self, index):
                 self.index = index
@@ -104,7 +104,7 @@ class SettingsPersistenceTests(unittest.TestCase):
             },
             ui=SimpleNamespace(
                 themeCombo=RestoringCombo(),
-                catalogueModeCombo=RestoringCombo("Installer files + DAZ CMS", "1"),
+                catalogueModeCombo=RestoringCombo("Installer Files & CMS", "cms_and_installers"),
                 backendCombo=RestoringCombo(),
                 sqlitePathEdit=RestoringCombo(),
                 mariaHostEdit=RestoringCombo(),
