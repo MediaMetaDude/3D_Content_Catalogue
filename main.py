@@ -5014,7 +5014,7 @@ class MainWindow:
                 if path.is_file() and path.suffix.casefold() in image_exts
             ]
         except (OSError, PermissionError) as exc:
-            QMessageBox.warning(self.ui, "Large Artwork Scan", f"Could not scan the selected folder.\\n\\n{exc}")
+            QMessageBox.warning(self.ui, "Large Artwork Scan", f"Could not scan the selected folder.\n\n{exc}")
             return
 
         products = self.db.rows(
@@ -5042,9 +5042,9 @@ class MainWindow:
 
             stem = image_path.stem
             # Pattern 1: IM00092894-01_The Streets Of Utopia
-            id_match = re.match(r"^[A-Za-z]+0*(\\d+)-\\d+_(.+)$", stem)
+            id_match = re.match(r"^[A-Za-z]+0*(\d+)-\d+_(.+)$", stem)
             # Pattern 3: 92894 (filename contains only the product number)
-            number_only_match = re.match(r"^0*(\\d+)$", stem)
+            number_only_match = re.match(r"^0*(\d+)$", stem)
             candidate_products = []
             if id_match:
                 number = str(int(id_match.group(1)))
@@ -5091,17 +5091,17 @@ class MainWindow:
 
         self.refresh_all()
         summary = (
-            f"Large artwork scan complete.\\n\\n"
-            f"Images found: {len(image_files):,}\\n"
-            f"Products assigned large artwork: {matched:,}\\n"
-            f"Existing large-artwork assignments preserved: {skipped_existing:,}\\n"
-            f"Ambiguous filenames: {ambiguous:,}\\n"
+            f"Large artwork scan complete.\n\n"
+            f"Images found: {len(image_files):,}\n"
+            f"Products assigned large artwork: {matched:,}\n"
+            f"Existing large-artwork assignments preserved: {skipped_existing:,}\n"
+            f"Ambiguous filenames: {ambiguous:,}\n"
             f"Unmatched filenames: {unmatched:,}"
         )
         if report:
-            summary += "\\n\\nFirst unmatched/ambiguous filenames:\\n" + "\\n".join(report[:20])
+            summary += "\n\nFirst unmatched/ambiguous filenames:\n" + "\n".join(report[:20])
             if len(report) > 20:
-                summary += f"\\n…and {len(report) - 20:,} more."
+                summary += f"\n…and {len(report) - 20:,} more."
         self.thumbnailCacheStatus.setText(
             f"Large artwork scan: {matched:,} assigned; {skipped_existing:,} existing assignments preserved; "
             f"{ambiguous:,} ambiguous; {unmatched:,} unmatched."
