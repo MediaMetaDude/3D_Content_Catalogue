@@ -4832,12 +4832,14 @@ class MainWindow:
 
         # These optional controls live in CatalogueTab.ui so they can be moved or
         # removed in Designer without this method constructing extra widgets.
+        self.sortByNameButton = self.ui.catalogueTab.findChild(QPushButton, "sortByName")
         self.sortByStoreButton = self.ui.catalogueTab.findChild(QPushButton, "sortByStore")
-        self.sortByVendorButton = self.ui.catalogueTab.findChild(QPushButton, "sortByVendor")
-        if self.sortByStoreButton is not None:
+        self.sortByCreatorButton = self.ui.catalogueTab.findChild(QPushButton, "sortByCreator")
             self.sortByStoreButton.clicked.connect(lambda: self.sort_catalogue_results("store"))
-        if self.sortByVendorButton is not None:
-            self.sortByVendorButton.clicked.connect(lambda: self.sort_catalogue_results("vendor"))
+        if self.sortByCreatorButton is not None:
+            self.sortByCreatorButton.clicked.connect(lambda: self.sort_catalogue_results("creator"))
+        if self.sortByNameButton is not None:
+            self.sortByNameButton.clicked.connect(lambda: self.sort_catalogue_results("name"))
 
         self.current_details_product_id = None
 
@@ -4850,15 +4852,18 @@ class MainWindow:
         if sort_by == "store":
             rows.sort(key=lambda row: (
                 self.display_product_store(row, store_maps).casefold(),
-                str(row["name"] or "").casefold(),
+                str(row["store"] or "").casefold(),
             ))
             description = "store"
         else:
             rows.sort(key=lambda row: (
                 str(row["creator"] or "").casefold(),
+            ))
+            description = "creator"
+            rows.sort(key=lambda row: (
                 str(row["name"] or "").casefold(),
             ))
-            description = "vendor"
+            description = "name"
         self.display_results("catalogue", rows)
         self.ui.statusLabel.setText(f"Catalogue sorted by {description} (A–Z).")
 
