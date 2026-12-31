@@ -550,7 +550,7 @@ def configured_cms_content_roots():
         text = str(value or "").strip()
         if not text:
             continue
-        key = text.replace("\\\\", "/").rstrip("/").casefold()
+        key = text.replace("\\", "/").rstrip("/").casefold()
         if key and key not in seen:
             roots.append(Path(text).expanduser())
             seen.add(key)
@@ -572,13 +572,13 @@ def resolve_catalogue_image_path(value):
         pass
 
     # Normalize DAZ's Windows-style paths regardless of the current platform.
-    normalized = text.replace("\\\\", "/").lstrip("/")
+    normalized = text.replace("\\", "/").lstrip("/")
     match = re.search(r"(?:^|/)(Runtime/Support/.*)$", normalized, flags=re.IGNORECASE)
     if match:
         relative = Path(*match.group(1).split("/"))
     else:
         # Some CMS records may contain only the artwork filename.
-        if "/" in normalized or "\\\\" in text:
+        if "/" in normalized:
             return None
         relative = Path("Runtime") / "Support" / normalized
 
