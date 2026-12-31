@@ -1081,10 +1081,14 @@ class ProductDialog(QDialog):
             self.ui.thumbnailPathEdit.text().strip(), self.ui.descriptionEdit.toPlainText().strip()
         )
         if self.product_id:
+            # Capture the metadata key before editing the product identity fields.
+            old_rows = self.db.rows("SELECT store_product_id FROM products WHERE id=?", (self.product_id,))
+            old_token = str(old_rows[0]["store_product_id"] or "").strip() if old_rows else ""
             self.db.execute("""UPDATE products SET name=?,creator=?,store=?,store_product_id=?,
                 store_prefix=?,category=?,tags=?,thumbnail_path=?,description=? WHERE id=?""", values + (self.product_id,))
             self.db.execute("DELETE FROM archives WHERE product_id=?", (self.product_id,))
             pid = self.product_id
+            self._sync_saved_product_tags(pid, old_token, values[6])
         else:
             if self.check_duplicate(name, values[2], values[3]):
                 answer = QMessageBox.question(self, "Possible duplicate", "A product with a matching store/product ID or similar name may already exist. Save anyway?")
@@ -1104,6 +1108,58 @@ class ProductDialog(QDialog):
                 self.main_window.refresh_all()
         else:
             self.ui.accept()
+
+    def _sync_saved_product_tags(self, product_id, old_token, tags_text):
+        """Persist Edit Product tag removals against CMS and user-tag sources."""
+        from metadata import MetadataStore
+
+        selected = {tag.casefold(): tag for tag in normalize_user_tags(tags_text).split(",") if tag.strip()}
+        key = MetadataStore.daz_product_key(old_token) if old_token else f"catalogue:{product_id}"
+        store = None
+        try:
+            store = MetadataStore(self._metadata_store_path())
+            if old_token and not store.connection.execute(
+                "SELECT 1 FROM product_metadata WHERE product_key=?", (key,)
+            ).fetchone():
+                key = f"catalogue:{product_id}"
+            cms_tags = [
+                str(row[0]) for row in store.connection.execute(
+                    "SELECT keyword FROM cms_keywords WHERE product_key=?", (key,)
+                ).fetchall()
+            ]
+            manual_tags = [
+                str(row[0]) for row in store.connection.execute(
+                    "SELECT tag FROM user_tags WHERE product_key=?", (key,)
+                ).fetchall()
+            ]
+            cms_folded = {tag.casefold() for tag in cms_tags}
+            with store.connection:
+                for tag in cms_tags:
+                    if tag.casefold() in selected:
+                        store.connection.execute(
+                            "DELETE FROM tag_review_decisions WHERE product_key=? AND tag=? COLLATE NOCASE",
+                            (key, tag),
+                        )
+                    else:
+                        store.connection.execute(
+                            """INSERT INTO tag_review_decisions (product_key, tag, decision)
+                               VALUES (?, ?, 'rejected')
+                               ON CONFLICT(product_key, tag) DO UPDATE SET
+                                 decision='rejected', updated_at=CURRENT_TIMESTAMP""",
+                            (key, tag),
+                        )
+                for tag in manual_tags:
+                    if tag.casefold() not in selected:
+                        store.connection.execute(
+                            "DELETE FROM user_tags WHERE product_key=? AND tag=? COLLATE NOCASE",
+                            (key, tag),
+                        )
+                for tag in selected.values():
+                    if tag.casefold() not in cms_folded:
+                        store.add_user_tag(key, tag)
+        finally:
+            if store is not None:
+                store.close()
 
     def exec(self):
         return self.ui.exec()
