@@ -1691,8 +1691,8 @@ class MainWindow:
         mode_index = catalogue_mode.findData(saved_mode)
         catalogue_mode.setCurrentIndex(mode_index if mode_index >= 0 else 0)
         mode_help = QLabel(
-            "Choose whether the catalogue should use DAZ CMS metadata as well as installer files, "
-            "or rely on installer files and your own folder organisation. You can change this later in Settings."
+            "Choose which data sources the catalogue should use. The detailed import, update, and removal "
+            "behaviour for each mode will be configured separately. You can change this later in Settings."
         )
         mode_help.setWordWrap(True)
         mode_form.addRow("Catalogue data sources", catalogue_mode)
