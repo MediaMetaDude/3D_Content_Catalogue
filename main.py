@@ -1594,7 +1594,6 @@ class MainWindow:
         self.ui.catalogueSearchEdit.returnPressed.connect(self.search_catalogue)
         self.ui.clearSearchButton.clicked.connect(self.clear_catalogue_search)
         self.ui.addProductButton.clicked.connect(self.add_product)
-        self.ui.editProductButton.clicked.connect(self.edit_product)
         self.ui.deleteProductButton.clicked.connect(self.delete_product)
         # Use the row-based cellDoubleClicked signal so opening a product does
         # not depend on currentIndex/currentRow being updated in time.

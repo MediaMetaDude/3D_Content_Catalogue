@@ -6,7 +6,7 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>1180</width>
+    <width>1280</width>
     <height>760</height>
    </rect>
   </property>
@@ -40,9 +40,22 @@
     </widget>
    </item>
    <item>
+    <widget class="Line" name="line">
+     <property name="orientation">
+      <enum>Qt::Orientation::Horizontal</enum>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QLabel" name="tagsDisclaimer">
      <property name="frameShape">
       <enum>QFrame::Shape::StyledPanel</enum>
+     </property>
+     <property name="frameShadow">
+      <enum>QFrame::Shadow::Sunken</enum>
+     </property>
+     <property name="lineWidth">
+      <number>0</number>
      </property>
      <property name="text">
       <string>Tags suggested by DAZ CMS can be incomplete or misleading. Select the tags that genuinely describe each product. Unselected CMS tags will be rejected for that product; your selections are saved separately from the source CMS metadata.</string>
@@ -75,56 +88,113 @@
        </item>
        <item>
         <layout class="QHBoxLayout" name="tagsViewModeLayout">
-         <item><widget class="QLabel" name="tagsViewModeLabel"><property name="text"><string>Results view:</string></property></widget></item>
-         <item><widget class="QComboBox" name="tagsViewModeCombo"><item><property name="text"><string>Text</string></property></item><item><property name="text"><string>Thumbnails</string></property></item></widget></item>
-         <item><spacer name="tagsViewModeSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+         <item>
+          <widget class="QLabel" name="tagsViewModeLabel">
+           <property name="text">
+            <string>Results view:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="tagsViewModeCombo">
+           <item>
+            <property name="text">
+             <string>Text</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>Thumbnails</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+         <item>
+          <spacer name="tagsViewModeSpacer">
+           <property name="orientation">
+            <enum>Qt::Orientation::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
         </layout>
        </item>
        <item>
         <widget class="QStackedWidget" name="tagsProductResultsStack">
          <widget class="QWidget" name="tagsTablePage">
           <layout class="QVBoxLayout" name="tagsTablePageLayout">
-           <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
-           <item><widget class="QTableWidget" name="tagsProductTable">
-         <property name="editTriggers">
-          <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
-         </property>
-         <property name="alternatingRowColors">
-          <bool>true</bool>
-         </property>
-         <property name="selectionMode">
-          <enum>QAbstractItemView::SelectionMode::SingleSelection</enum>
-         </property>
-         <property name="selectionBehavior">
-          <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
-         </property>
-         <column>
-          <property name="text">
-           <string>Product</string>
-          </property>
-         </column>
-         <column>
-          <property name="text">
-           <string>Creator</string>
-          </property>
-         </column>
-         <column>
-          <property name="text">
-           <string>Store</string>
-          </property>
-         </column>
-         <column>
-          <property name="text">
-           <string>Tags</string>
-          </property>
-         </column>
-        </widget></item>
+           <property name="leftMargin">
+            <number>0</number>
+           </property>
+           <property name="topMargin">
+            <number>0</number>
+           </property>
+           <property name="rightMargin">
+            <number>0</number>
+           </property>
+           <property name="bottomMargin">
+            <number>0</number>
+           </property>
+           <item>
+            <widget class="QTableWidget" name="tagsProductTable">
+             <property name="editTriggers">
+              <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
+             </property>
+             <property name="alternatingRowColors">
+              <bool>true</bool>
+             </property>
+             <property name="selectionMode">
+              <enum>QAbstractItemView::SelectionMode::SingleSelection</enum>
+             </property>
+             <property name="selectionBehavior">
+              <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
+             </property>
+             <column>
+              <property name="text">
+               <string>Product</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>Creator</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>Store</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>Tags</string>
+              </property>
+             </column>
+            </widget>
+           </item>
           </layout>
          </widget>
          <widget class="QWidget" name="tagsThumbnailPage">
           <layout class="QVBoxLayout" name="tagsThumbnailPageLayout">
-           <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
-           <item><widget class="QListWidget" name="tagsThumbnailGrid"/></item>
+           <property name="leftMargin">
+            <number>0</number>
+           </property>
+           <property name="topMargin">
+            <number>0</number>
+           </property>
+           <property name="rightMargin">
+            <number>0</number>
+           </property>
+           <property name="bottomMargin">
+            <number>0</number>
+           </property>
+           <item>
+            <widget class="QListWidget" name="tagsThumbnailGrid"/>
+           </item>
           </layout>
          </widget>
         </widget>

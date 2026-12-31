@@ -43,12 +43,26 @@
     </widget>
    </item>
    <item>
+    <widget class="Line" name="line_2">
+     <property name="orientation">
+      <enum>Qt::Orientation::Horizontal</enum>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QLabel" name="thumbnailCacheDescription">
      <property name="text">
       <string>Prepare thumbnails here before switching to thumbnail view. The cache is stored in the configured catalogue folder under cache/thumbnails. Build/Update reuses valid cached images and generates only missing or changed thumbnails. Cleanup removes cached images that are no longer referenced by products in this catalogue.</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="Line" name="line">
+     <property name="orientation">
+      <enum>Qt::Orientation::Horizontal</enum>
      </property>
     </widget>
    </item>
