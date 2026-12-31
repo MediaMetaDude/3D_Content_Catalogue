@@ -3814,7 +3814,7 @@ class MainWindow:
                 if not name:
                     skipped += 1
                     continue
-                # Do not assign DAZ Runtime/Support thumbnails. Installer Matching is
+                # Do not assign DAZ Runtime/Support thumbnails. Scan Installers is
                 # the sole automatic source of product artwork; unmatched products stay blank.
                 resolved_thumb = ""
                 status = "Awaiting installer image match"
@@ -3962,7 +3962,7 @@ class MainWindow:
                 f"DAZ CMS connection remained read-only. "
                 + "Main Types, subtypes and CMS keywords are restricted to the user's supplied allowlists. "
                 + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
-                + "Runtime/Support artwork is not assigned; run Installer Matching to locate suitable product images."
+                + "Runtime/Support artwork is not assigned; run Scan Installers to locate suitable product images."
             )
             QMessageBox.information(self.ui, "CMS catalogue operation complete", self.cmsSummary.text())
         except Exception as exc:
@@ -4150,21 +4150,21 @@ class MainWindow:
         return {"name": store["name"], "prefix": store["prefix"]}
 
     def add_installer_tab(self):
-        """Load the Designer-built Installer Matching tab and connect its behaviour."""
+        """Load the Designer-built Scan Installers tab and connect its behaviour."""
         # Replace the Designer placeholder instead of appending a duplicate tab.
         placeholder = self.ui.installerMatchingTab
         index = self.ui.mainTabs.indexOf(placeholder)
         if index < 0:
-            raise RuntimeError("MainWindow.ui is missing the Installer Matching tab placeholder.")
+            raise RuntimeError("MainWindow.ui is missing the Scan Installers tab placeholder.")
         self.installerTab = load_ui("InstallerMatchingTab.ui")
         self.ui.mainTabs.removeTab(index)
-        self.ui.mainTabs.insertTab(index, self.installerTab, "Installer Matching")
+        self.ui.mainTabs.insertTab(index, self.installerTab, "Scan Installers")
         placeholder.deleteLater()
         self.ui.installerMatchingTab = self.installerTab
         def widget(widget_type, name):
             result = self.installerTab.findChild(widget_type, name)
             if result is None:
-                raise RuntimeError(f"InstallerMatchingTab.ui is missing required widget: {name}")
+                raise RuntimeError(f"Scan Installers UI is missing required widget: {name}")
             return result
 
         self.installerRootEdit = widget(QLineEdit, "installerRootEdit")
@@ -4457,7 +4457,7 @@ class MainWindow:
         if not archive_rows:
             QMessageBox.information(
                 self.ui, "Refresh installer images",
-                "No saved archive paths were found. Run Installer Matching once to record archive paths first."
+                "No saved archive paths were found. Run Scan Installers once to record archive paths first."
             )
             return
 
