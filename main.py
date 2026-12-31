@@ -1279,12 +1279,19 @@ class ProductDetailsDialog:
             f"Archive: {archive_status}",
         ])
         self.metadata.setPlainText("\n".join(metadata_lines))
-        manual_tags, cms_keywords, vocabulary = self._load_product_tag_data(product)
+        manual_tags, cms_keywords, vocabulary, rejected_tags = self._load_product_tag_data(product)
+        rejected_folded = {tag.casefold() for tag in rejected_tags}
+        # A rejection saved in the Tags tab applies across every display source.
+        # The catalogue's legacy tags field can retain old copies, so filter it too.
+        cms_keywords = [tag for tag in cms_keywords if tag.casefold() not in rejected_folded]
+        catalogue_tags = [
+            tag for tag in self.controller._split_product_tags(product["tags"])
+            if tag.casefold() not in rejected_folded
+        ]
         tag_lines = []
         if cms_keywords:
             tag_lines.append("DAZ CMS keywords:")
             tag_lines.extend(f"  • {tag}" for tag in cms_keywords)
-        catalogue_tags = self.controller._split_product_tags(product["tags"])
         if catalogue_tags:
             if tag_lines:
                 tag_lines.append("")
@@ -1296,7 +1303,7 @@ class ProductDetailsDialog:
             tag_lines.append("Your manual tags:")
             tag_lines.extend(f"  • {tag}" for tag in manual_tags)
         if not tag_lines:
-            tag_lines.append(display_value(product["tags"]))
+            tag_lines.append("—")
         self.tags.setPlainText("\n".join(tag_lines))
         self.tag_picker.blockSignals(True)
         current_tag = self.tag_picker.currentText()
@@ -1330,7 +1337,18 @@ class ProductDetailsDialog:
             ).fetchone():
                 key = f"catalogue:{self.product_id}"
             metadata = store.get_product_metadata(key)
-            return metadata.get("user_tags", []), metadata.get("cms_keywords", []), store.get_tag_vocabulary()
+            rejected = [
+                str(row[0]) for row in store.connection.execute(
+                    "SELECT tag FROM tag_review_decisions WHERE product_key=? AND decision='rejected'",
+                    (key,),
+                ).fetchall()
+            ]
+            return (
+                metadata.get("user_tags", []),
+                metadata.get("cms_keywords", []),
+                store.get_tag_vocabulary(),
+                rejected,
+            )
         finally:
             store.close()
 
