@@ -37,6 +37,9 @@ class FakeLabel:
     def setText(self, value):
         self.value = value
 
+    def text(self):
+        return self.value
+
 
 class SettingsPersistenceTests(unittest.TestCase):
     def test_load_settings_migrates_retired_combined_mode_to_cms_only(self):
