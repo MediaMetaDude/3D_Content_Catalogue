@@ -2620,6 +2620,16 @@ class MainWindow:
         self._dim_manifest_number_cache = numbers
         return numbers
 
+    def _has_dim_manifest(self, product):
+        """Check whether a DAZ 3D CMS product has its matching DIM manifest."""
+        store_id = str(product["cms_store_id"] or "").strip() if "cms_store_id" in product.keys() else ""
+        if store_id != "1":
+            return True
+        token = self.numeric_product_id(
+            product["store_product_id"] if "store_product_id" in product.keys() else ""
+        )
+        return bool(token and token in self._dim_manifest_numbers())
+
     def product_is_installed_for_collection(self, product):
         """Classify a retained product for Catalogue versus Product Collection."""
         mode = self._catalogue_mode()
@@ -2643,12 +2653,8 @@ class MainWindow:
         if status != "✓ Installed":
             return False
 
-        # DIM's IM*.dsx manifests are the installation evidence for DAZ 3D products.
-        store_id = str(product["cms_store_id"] or "").strip() if "cms_store_id" in product.keys() else ""
-        if store_id == "1":
-            token = self.numeric_product_id(product["store_product_id"] if "store_product_id" in product.keys() else "")
-            return bool(token and token in self._dim_manifest_numbers())
-        return True
+        # DIM's IM*.dsx manifests are installation evidence for DAZ 3D products.
+        return self._has_dim_manifest(product)
 
     def installed_products(self):
         return [row for row in self.all_products() if self.product_is_installed_for_collection(row)]
@@ -3618,7 +3624,10 @@ class MainWindow:
         if mode == "cms_and_installers" and not is_cms_product:
             manual = self.get_manual_installation_status(product)
             return "✓ Manually set by user — Installed" if manual == 1 else "✗ Manually set by user — Uninstalled" if manual == 0 else "✗ Not marked installed"
-        return self.cms_installation_status(str(product["name"] or ""))
+        status = self.cms_installation_status(str(product["name"] or ""))
+        if status == "✓ Installed" and not self._has_dim_manifest(product):
+            return "✗ Not installed — DIM manifest missing"
+        return status
 
     def cms_installation_status(self, product_name):
         """Return installation status using DAZ CMS tblProduct.fldProductName.
