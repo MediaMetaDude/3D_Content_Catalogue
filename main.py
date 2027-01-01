@@ -1060,7 +1060,15 @@ class ProductDialog(QDialog):
         manual_allowed = mode == "installer_only" or (
             mode == "cms_and_installers" and not is_cms_product
         )
-        saved = owner.get_manual_installation_status(product) if owner is not None and product is not None and hasattr(owner, "get_manual_installation_status") else None
+        # A stored manual choice is irrelevant in modes where CMS is authoritative.
+        # Show Automatic in the selector without deleting the saved choice, so it can
+        # take effect again if the user switches back to a manual-status mode.
+        saved = (
+            owner.get_manual_installation_status(product)
+            if manual_allowed and owner is not None and product is not None
+            and hasattr(owner, "get_manual_installation_status")
+            else None
+        )
         self.ui.manualInstallationChoice.blockSignals(True)
         self.ui.manualInstallationChoice.setCurrentIndex(
             max(0, self.ui.manualInstallationChoice.findData("" if saved is None else str(saved)))
