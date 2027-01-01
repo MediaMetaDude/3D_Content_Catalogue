@@ -3820,7 +3820,7 @@ class MainWindow:
                             store_id_text = str(row[2] or "").strip()
                             token_text = self.numeric_product_id(row[3])
                             # Store 1 is DAZ 3D in the CMS data observed by the user.
-                            # Leave other stores and records without numeric tokens alone.
+                            # Other stores are not assumed to use DIM manifest filenames.
                             if store_id_text == "1" and (not token_text or token_text not in manifest_numbers):
                                 continue
                             filtered_rows.append(row)
@@ -3831,11 +3831,10 @@ class MainWindow:
                 elif self._catalogue_mode() in ("cms_only", "cms_and_installers"):
                     # A missing manifest directory cannot prove a DAZ DIM product is
                     # installed. Apply the same fail-closed rule as an empty manifest
-                    # directory for DAZ products with numeric DIM product IDs.
+                    # directory for DAZ CMS products.
                     filtered_rows = []
                     for row in cms_rows:
                         store_id_text = str(row[2] or "").strip()
-                        token_text = self.numeric_product_id(row[3])
                         if store_id_text == "1":
                             continue
                         filtered_rows.append(row)
