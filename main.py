@@ -2903,7 +2903,6 @@ class MainWindow:
             except sqlite3.Error:
                 paths_by_token = {}
                 paths_by_name = {}
-                product_name_labels = set()
             finally:
                 if connection is not None:
                     connection.close()
