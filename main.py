@@ -3845,6 +3845,16 @@ class MainWindow:
                     dim_manifest_check_note = (
                         f" DIM manifest check skipped because the folder was not found: {dim_manifest_root}."
                     )
+                # Record eligible CMS identities after the DIM manifest filter, before
+                # Update Catalogue narrows the rows that need metadata backfilling.
+                eligible_cms_guids = {
+                    str(row[6] or "").strip() for row in cms_rows if str(row[6] or "").strip()
+                }
+                eligible_cms_name_tokens = {
+                    (" ".join(str(row[1] or "").split()).casefold(), str(row[3] or "").strip())
+                    for row in cms_rows if str(row[1] or "").strip()
+                }
+
                 # Best-effort mapping of numeric store IDs to names, using only verified table/column names.
                 store_map = {}
                 cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=%s AND table_type='BASE TABLE'", (schema,))
@@ -4136,16 +4146,23 @@ class MainWindow:
                     existing = self.db.rows("SELECT id FROM products WHERE lower(name)=lower(?) AND store_product_id=? LIMIT 1", (name, str(token)))
                 if existing:
                     skipped += 1
+                    existing_id = int(existing[0]["id"])
+                    # Refresh the CMS identity even when the product was originally
+                    # matched by name/token and had no GUID stored in the catalogue.
+                    self.db.execute(
+                        "UPDATE products SET cms_guid=?, cms_store_id=? WHERE id=?",
+                        (str(guid or ""), str(store_id or ""), existing_id),
+                    )
                     # Installer-folder Type is authoritative whenever a matched archive exists.
                     installer_type = self._installer_type_for_product(existing[0]["id"])
                     if installer_type:
                         category, subtype = installer_type
                         self.db.execute(
                             "UPDATE products SET category=?, category_subtype=? WHERE id=?",
-                            (category, subtype, existing[0]["id"])
+                            (category, subtype, existing_id)
                         )
                     # CMS may enrich metadata but must not overwrite installer-folder Types.
-                    current = self.db.rows("SELECT category,category_subtype,store,store_prefix,tags FROM products WHERE id=?", (existing[0]["id"],))
+                    current = self.db.rows("SELECT category,category_subtype,store,store_prefix,tags FROM products WHERE id=?", (existing_id,))
                     if current:
                         updates = {}
                         if category and not installer_type and (
@@ -4166,7 +4183,7 @@ class MainWindow:
                             prefixes_assigned += 1
                         if updates:
                             assignments = ", ".join(f"{column}=?" for column in updates)
-                            self.db.execute(f"UPDATE products SET {assignments} WHERE id=?", tuple(updates.values()) + (existing[0]["id"],))
+                            self.db.execute(f"UPDATE products SET {assignments} WHERE id=?", tuple(updates.values()) + (existing_id,))
                 else:
                     # Import only into the catalogue DB. No SQL writes are sent to the DAZ CMS.
                     self.db.execute("""INSERT INTO products
@@ -4190,36 +4207,34 @@ class MainWindow:
             self.cmsReport.resizeRowsToContents()
             self.cmsReport.setSortingEnabled(True)
 
-            # Remove existing CMS-linked DAZ entries whose DIM manifest is missing
-            # in either CMS-backed mode; otherwise a prior catalogue entry would remain
-            # visible even though the current CMS rows were filtered out.
-            removed_stale = 0
-            if self._catalogue_mode() in ("cms_only", "cms_and_installers") and missing_dim_manifest_guids:
-                stale_rows = self.db.rows(
-                    "SELECT id, cms_guid FROM products WHERE cms_guid IS NOT NULL AND TRIM(cms_guid)<>''"
-                )
-                for stale_row in stale_rows:
-                    stale_guid = str(stale_row["cms_guid"] or "").strip()
-                    if stale_guid in missing_dim_manifest_guids:
-                        stale_id = int(stale_row["id"])
-                        self.db.execute("DELETE FROM archives WHERE product_id=?", (stale_id,))
-                        self.db.execute("DELETE FROM products WHERE id=?", (stale_id,))
-                        removed_stale += 1
-
-            # CMS Only treats DAZ CMS as the authority for CMS-linked product existence.
-            # Reconcile only records with a known CMS GUID; never delete based on a missing
-            # token alone because installer/manual products may also have tokens.
+            # CMS Only is a view of products currently installed/eligible in DAZ Studio.
+            # Preserve catalogue rows and archives: a persistent flag controls visibility
+            # in this mode only. A product qualifies only if it remains in CMS and passes
+            # the applicable DIM manifest check above.
             if self._catalogue_mode() == "cms_only":
-                stale_rows = self.db.rows(
-                    "SELECT id, cms_guid FROM products WHERE cms_guid IS NOT NULL AND TRIM(cms_guid)<>''"
+                visibility_rows = self.db.rows(
+                    "SELECT id, name, store_product_id, cms_guid FROM products"
                 )
-                for stale_row in stale_rows:
-                    stale_guid = str(stale_row["cms_guid"] or "").strip()
-                    if stale_guid and stale_guid not in current_cms_guids:
-                        stale_id = int(stale_row["id"])
-                        self.db.execute("DELETE FROM archives WHERE product_id=?", (stale_id,))
-                        self.db.execute("DELETE FROM products WHERE id=?", (stale_id,))
-                        removed_stale += 1
+                hidden_count = 0
+                for product_row in visibility_rows:
+                    product_guid = str(product_row["cms_guid"] or "").strip()
+                    product_identity = (
+                        " ".join(str(product_row["name"] or "").split()).casefold(),
+                        str(product_row["store_product_id"] or "").strip(),
+                    )
+                    eligible = (
+                        bool(product_guid and product_guid in eligible_cms_guids)
+                        or product_identity in eligible_cms_name_tokens
+                    )
+                    hidden = 0 if eligible else 1
+                    self.db.execute(
+                        "UPDATE products SET hide_in_cms_mode=? WHERE id=?",
+                        (hidden, int(product_row["id"])),
+                    )
+                    hidden_count += hidden
+            else:
+                hidden_count = 0
+
 
             self.refresh_all()
             self.refresh_stores()
@@ -4229,8 +4244,7 @@ class MainWindow:
                 f"already present/skipped: {skipped:,}; stores assigned/filled: {stores_assigned:,}; "
                 f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
-                + (f"Removed stale CMS-linked catalogue entries: {removed_stale:,}. " if self._catalogue_mode() == "cms_only" else "")
-                + (f"Removed CMS-linked DAZ products with missing DIM manifests: {removed_stale:,}. " if self._catalogue_mode() == "cms_and_installers" else "")
+                + (f"Products hidden in CMS Only mode: {hidden_count:,}. " if self._catalogue_mode() == "cms_only" else "")
                 + dim_manifest_check_note
                 + f"DAZ CMS connection remained read-only. "
                 + "Main Types, subtypes and CMS keywords are restricted to the user's supplied allowlists. "
