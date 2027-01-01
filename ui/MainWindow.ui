@@ -60,6 +60,11 @@
         <string>Catalogue</string>
        </attribute>
       </widget>
+      <widget class="QWidget" name="productCollectionTab">
+       <attribute name="title">
+        <string>Product Collection</string>
+       </attribute>
+      </widget>
       <widget class="QWidget" name="advancedSearchTab">
        <attribute name="title">
         <string>Advanced Search</string>
