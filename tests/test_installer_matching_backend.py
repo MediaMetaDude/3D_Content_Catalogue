@@ -168,6 +168,7 @@ class InstallerArtworkMatchingTests(unittest.TestCase):
                 _catalogue_mode=lambda: "installer_only",
                 filename_key=MainWindow.filename_key,
                 numeric_product_id=MainWindow.numeric_product_id,
+                read_installer_archive_metadata=MainWindow.read_installer_archive_metadata,
                 _installer_type_for_product=lambda product_id: None,
                 refresh_all=lambda: None,
                 refresh_stores=lambda: None,
