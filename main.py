@@ -910,8 +910,8 @@ class ProductDialog(QDialog):
         self.ui.addArchiveButton.clicked.connect(self.add_archives)
         self.ui.storeProductIdEdit.textChanged.connect(self.auto_fill_store_fields)
         self.ui.manualInstallationChoice.addItem("Automatic / no manual choice", "")
-        self.ui.manualInstallationChoice.addItem("Manually mark as Installed", "1")
-        self.ui.manualInstallationChoice.addItem("Manually mark as Uninstalled", "0")
+        self.ui.manualInstallationChoice.addItem("Manually set by user — Installed", "1")
+        self.ui.manualInstallationChoice.addItem("Manually set by user — Uninstalled", "0")
         self.ui.manualInstallationChoice.setToolTip(
             "Used in Installer Files Only, or for products not represented in CMS in Installer Files & CMS."
         )
