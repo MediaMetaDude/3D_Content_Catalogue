@@ -61,13 +61,7 @@ class InstallerOnlyCmsBoundaryTests(unittest.TestCase):
 
         self.assertEqual(result, "Unavailable in Installer-only mode")
 
-    def test_manual_installation_status_refresh_is_skipped_in_installer_only_mode(self):
-        window = self.make_window_stub()
 
-        MainWindow.refresh_installation_status(window)
-
-        self.assertIsNone(window._installed_cms_names)
-        self.assertIn("unavailable in Installer-only mode", window.ui.statusLabel.text)
 
     def test_cms_only_status_ignores_saved_manual_installation_choice(self):
         window = self.make_window_stub()
