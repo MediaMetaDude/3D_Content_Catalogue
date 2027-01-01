@@ -77,5 +77,37 @@ class InstallerOnlyCmsBoundaryTests(unittest.TestCase):
         self.assertEqual(result, "✓ Installed")
 
 
+
+class CmsOnlyVisibilityTests(unittest.TestCase):
+    def make_window_stub(self, mode):
+        window = SimpleNamespace(
+            ui=SimpleNamespace(catalogueModeCombo=FakeCombo(mode)),
+            db=FakeDb(),
+        )
+        window._catalogue_mode = MethodType(MainWindow._catalogue_mode, window)
+        return window
+
+    def test_cms_only_catalogue_query_excludes_persistently_hidden_products(self):
+        window = self.make_window_stub("cms_only")
+
+        MainWindow.all_products(window)
+
+        self.assertIn("COALESCE(hide_in_cms_mode, 0)=0", window.db.sql[0])
+
+    def test_combined_mode_does_not_filter_hidden_flag(self):
+        window = self.make_window_stub("cms_and_installers")
+
+        MainWindow.all_products(window)
+
+        self.assertNotIn("hide_in_cms_mode", window.db.sql[0])
+
+    def test_installer_only_mode_does_not_filter_hidden_flag(self):
+        window = self.make_window_stub("installer_only")
+
+        MainWindow.all_products(window)
+
+        self.assertNotIn("hide_in_cms_mode", window.db.sql[0])
+
+
 if __name__ == "__main__":
     unittest.main()
