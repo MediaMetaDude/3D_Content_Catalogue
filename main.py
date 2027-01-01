@@ -4820,7 +4820,10 @@ class MainWindow:
             token = parsed_name["number"]
         store = first(product_values, "store", "storename", "vendor")
         creator = first(product_values, "artist", "artists", "creator")
-        description = first(product_values, "description", "longdescription")
+        description = (
+            first(product_values, "description", "longdescription")
+            or first(supplement_values, "description", "longdescription")
+        )
         global_id = first(product_values, "globalid", "globalguid", "guid")
 
         return {
@@ -4847,7 +4850,12 @@ class MainWindow:
                 QMessageBox.information(self.ui, "Installer Files Import", summary)
             return summary
 
-        root_value = root if root is not None else self.settings.get("installer_root", "")
+        if root is not None:
+            root_value = root
+        elif hasattr(self, "installerRootEdit"):
+            root_value = self.installerRootEdit.text().strip()
+        else:
+            root_value = self.settings.get("installer_root", "")
         root_path = Path(str(root_value or "").strip()).expanduser()
         if not str(root_value or "").strip() or not root_path.is_dir():
             summary = "Choose an existing installer folder before importing installer archives."
@@ -4856,16 +4864,19 @@ class MainWindow:
             return summary
 
         self.settings["installer_root"] = str(root_path)
-        self.save_installer_root()
+        if root is None and hasattr(self, "installerRootEdit"):
+            self.save_installer_root()
         archives = sorted(
             (path for path in root_path.rglob("*") if path.is_file() and path.suffix.casefold() == ".zip"),
             key=lambda path: str(path).casefold()
         )
-        products = self.db.rows(
-            "SELECT id, name, store, store_product_id, store_prefix, creator, category, "
-            "category_subtype, description, installer_global_id FROM products "
-            "WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
-        )
+        products = [
+            dict(row) for row in self.db.rows(
+                "SELECT id, name, store, store_product_id, store_prefix, creator, category, "
+                "category_subtype, description, installer_global_id FROM products "
+                "WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+            )
+        ]
         stores = self.db.rows("SELECT name, prefix FROM stores")
         store_prefix_by_name = {
             self.filename_key(row["name"]): str(row["prefix"] or "").strip().upper()
@@ -4904,7 +4915,9 @@ class MainWindow:
                 same_store = not store_key or not existing_store or store_key == existing_store
                 if token_key and existing_token == token_key and same_store:
                     candidates.append((2 if existing_name == name_key else 1, product))
-                elif not token_key and existing_name == name_key and same_store:
+                elif existing_name == name_key and same_store and (
+                    not token_key or not existing_token
+                ):
                     candidates.append((1, product))
 
             candidates.sort(key=lambda item: item[0], reverse=True)
