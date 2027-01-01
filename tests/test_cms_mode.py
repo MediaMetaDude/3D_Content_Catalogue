@@ -104,7 +104,7 @@ class ProductCollectionClassificationTests(unittest.TestCase):
         return window
 
     def test_all_products_retains_records_in_every_mode(self):
-        for mode in ("cms_only", "cms_and_installers", "installer_only"):
+        for mode in ("cms_only", "installer_only"):
             with self.subTest(mode=mode):
                 window = self.make_window_stub(mode)
                 MainWindow.all_products(window)
@@ -134,12 +134,9 @@ class ProductCollectionClassificationTests(unittest.TestCase):
         no_guid = dict(daz_product, cms_guid="")
         self.assertFalse(MainWindow.product_is_installed_for_collection(window, no_guid))
 
-    def test_combined_mode_uses_manual_status_for_non_cms_products(self):
+    def test_legacy_combined_mode_is_treated_as_cms_only(self):
         window = self.make_window_stub("cms_and_installers")
-        window.get_manual_installation_status = lambda product: 1
-        product = {"name": "Manual Product", "cms_guid": "", "cms_store_id": "",
-                   "store_product_id": "abc"}
-        self.assertTrue(MainWindow.product_is_installed_for_collection(window, product))
+        self.assertEqual(MainWindow._catalogue_mode(window), "cms_only")
 
 
 if __name__ == "__main__":
