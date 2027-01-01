@@ -106,6 +106,17 @@ class InstallerArtworkMatchingTests(unittest.TestCase):
         self.assertFalse(metadata["has_product_metadata"])
         self.assertTrue(metadata["has_supplement_metadata"])
 
+    def test_non_im_prefix_uses_parsed_product_number_as_fallback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive_path = Path(folder) / "RO00117831-01_Lilith9.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("Content/Runtime/Support/Other.dsx", "<Product/>")
+
+            metadata = MainWindow.read_installer_archive_metadata(archive_path)
+
+        self.assertEqual(metadata["name"], "Lilith9")
+        self.assertEqual(metadata["store_product_id"], "117831")
+
     def test_installer_import_creates_catalogue_record_without_cms_identity(self):
         class FakeReport:
             def __init__(self):
