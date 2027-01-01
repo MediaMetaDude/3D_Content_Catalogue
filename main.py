@@ -2686,8 +2686,9 @@ class MainWindow:
         # signal alone is not enough to refresh the pane after tag edits.
         selected_details_id = getattr(self, "current_details_product_id", None)
 
-        # A refresh may follow CMS import or tag edits; reload the sidecar metadata once.
+        # Refresh sidecar metadata and manual-status cache once per full page refresh.
         self._catalogue_tag_cache = None
+        self._manual_installation_status_cache = None
         rows = self.installed_products()
         self.fill_table(self.ui.productsTable, rows)
         self.display_results("catalogue", rows)
@@ -3571,22 +3572,31 @@ class MainWindow:
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
     def get_manual_installation_status(self, product):
-        rows = self.db.rows(
-            "SELECT status FROM user_installation_status WHERE product_key=?",
-            (self._installation_status_key(product),),
-        )
-        return int(rows[0]["status"]) if rows else None
+        cache = getattr(self, "_manual_installation_status_cache", None)
+        if cache is None:
+            cache = {
+                str(row["product_key"]): int(row["status"])
+                for row in self.db.rows("SELECT product_key, status FROM user_installation_status")
+            }
+            self._manual_installation_status_cache = cache
+        return cache.get(self._installation_status_key(product))
 
     def set_manual_installation_status(self, product, status):
         key = self._installation_status_key(product)
         if status is None:
             self.db.execute("DELETE FROM user_installation_status WHERE product_key=?", (key,))
+            cache = getattr(self, "_manual_installation_status_cache", None)
+            if cache is not None:
+                cache.pop(key, None)
             return
         self.db.execute("DELETE FROM user_installation_status WHERE product_key=?", (key,))
         self.db.execute(
             "INSERT INTO user_installation_status (product_key, status) VALUES (?, ?)",
             (key, int(status)),
         )
+        cache = getattr(self, "_manual_installation_status_cache", None)
+        if cache is not None:
+            cache[key] = int(status)
 
     def installation_status_for_product(self, product):
         """Apply the selected mode's CMS/manual installation-status rules."""
