@@ -2,43 +2,394 @@
 <ui version="4.0">
  <class>TagsTabForm</class>
  <widget class="QWidget" name="TagsTabForm">
-  <property name="geometry"><rect><x>0</x><y>0</y><width>1180</width><height>760</height></rect></property>
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1280</width>
+    <height>760</height>
+   </rect>
+  </property>
+  <property name="minimumSize">
+   <size>
+    <width>1280</width>
+    <height>720</height>
+   </size>
+  </property>
   <layout class="QVBoxLayout" name="tagsRootLayout">
-   <property name="leftMargin"><number>12</number></property><property name="topMargin"><number>12</number></property><property name="rightMargin"><number>12</number></property><property name="bottomMargin"><number>12</number></property>
-   <item><widget class="QLabel" name="tagsHeading"><property name="text"><string>Product Tags</string></property><property name="styleSheet"><string notr="true">font-size: 18px; font-weight: 600;</string></property></widget></item>
-   <item><widget class="QLabel" name="tagsDisclaimer"><property name="text"><string>Tags suggested by DAZ CMS can be incomplete or misleading. Select the tags that genuinely describe each product. Unselected CMS tags will be rejected for that product; your selections are saved separately from the source CMS metadata.</string></property><property name="wordWrap"><bool>true</bool></property><property name="frameShape"><enum>QFrame::Shape::StyledPanel</enum></property></widget></item>
-   <item><widget class="QStackedWidget" name="tagsPages">
-    <property name="currentIndex"><number>0</number></property>
-    <widget class="QWidget" name="productListPage">
-     <layout class="QVBoxLayout" name="productListLayout">
-      <item><widget class="QLabel" name="productListIntro"><property name="text"><string>Select or double-click a product to edit its tags.</string></property></widget></item>
-      <item><widget class="QLineEdit" name="productSearchEdit"><property name="placeholderText"><string>Search products by name, creator, store, or product ID…</string></property></widget></item>
-      <item><widget class="QTableWidget" name="tagsProductTable">
-       <property name="selectionBehavior"><enum>QAbstractItemView::SelectionBehavior::SelectRows</enum></property><property name="selectionMode"><enum>QAbstractItemView::SelectionMode::SingleSelection</enum></property><property name="editTriggers"><set>QAbstractItemView::EditTrigger::NoEditTriggers</set></property><property name="alternatingRowColors"><bool>true</bool></property>
-       <column><property name="text"><string>Product</string></property></column><column><property name="text"><string>Creator</string></property></column><column><property name="text"><string>Store</string></property></column><column><property name="text"><string>Tags</string></property></column>
-      </widget></item>
-      <item><widget class="QLabel" name="productListStatus"><property name="text"><string>Ready to scan local catalogue products.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-     </layout>
+   <property name="leftMargin">
+    <number>12</number>
+   </property>
+   <property name="topMargin">
+    <number>12</number>
+   </property>
+   <property name="rightMargin">
+    <number>12</number>
+   </property>
+   <property name="bottomMargin">
+    <number>12</number>
+   </property>
+   <item>
+    <widget class="QLabel" name="tagsHeading">
+     <property name="styleSheet">
+      <string notr="true">font-size: 18px; font-weight: 600;</string>
+     </property>
+     <property name="text">
+      <string>Product Tags</string>
+     </property>
     </widget>
-    <widget class="QWidget" name="tagEditorPage">
-     <layout class="QVBoxLayout" name="tagEditorLayout">
-      <item><layout class="QHBoxLayout" name="tagEditorTopLayout">
-       <item><widget class="QPushButton" name="tagEditorBackButton"><property name="text"><string>← Back to products</string></property></widget></item>
-       <item><widget class="QLabel" name="tagEditorProductName"><property name="text"><string>Product name</string></property><property name="styleSheet"><string notr="true">font-size: 16px; font-weight: 600;</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      </layout></item>
-      <item><widget class="QLabel" name="tagEditorProductDetails"><property name="text"><string>Creator · Store · Product ID</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><widget class="QLabel" name="tagSelectionHint"><property name="text"><string>Click tags to select or deselect them. Selected tags are highlighted. Search filters the buttons without clearing selections.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-      <item><widget class="QLineEdit" name="tagSearchEdit"><property name="placeholderText"><string>Search available tags…</string></property></widget></item>
-      <item><widget class="QScrollArea" name="tagButtonsScrollArea"><property name="widgetResizable"><bool>true</bool></property><widget class="QWidget" name="tagButtonsContainer"><layout class="QGridLayout" name="tagButtonsGrid"><property name="leftMargin"><number>6</number></property><property name="topMargin"><number>6</number></property><property name="rightMargin"><number>6</number></property><property name="bottomMargin"><number>6</number></property><property name="spacing"><number>7</number></property></layout></widget></widget></item>
-      <item><widget class="QLabel" name="tagEditorStatus"><property name="text"><string>No product selected.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-     </layout>
+   </item>
+   <item>
+    <widget class="Line" name="line">
+     <property name="orientation">
+      <enum>Qt::Orientation::Horizontal</enum>
+     </property>
     </widget>
-   </widget></item>
-   <item><layout class="QHBoxLayout" name="tagsBottomButtonsLayout">
-    <item><spacer name="tagsBottomSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
-    <item><widget class="QPushButton" name="scanAllProductsButton"><property name="text"><string>Scan All Products</string></property></widget></item>
-    <item><widget class="QPushButton" name="saveTagsButton"><property name="text"><string>Save Tags</string></property><property name="default"><bool>true</bool></property></widget></item>
-   </layout></item>
+   </item>
+   <item>
+    <widget class="QLabel" name="tagsDisclaimer">
+     <property name="frameShape">
+      <enum>QFrame::Shape::StyledPanel</enum>
+     </property>
+     <property name="frameShadow">
+      <enum>QFrame::Shadow::Sunken</enum>
+     </property>
+     <property name="lineWidth">
+      <number>0</number>
+     </property>
+     <property name="text">
+      <string>Tags suggested by DAZ CMS can be incomplete or misleading. Select the tags that genuinely describe each product. Unselected CMS tags will be rejected for that product; your selections are saved separately from the source CMS metadata.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QStackedWidget" name="tagsPages">
+     <property name="currentIndex">
+      <number>0</number>
+     </property>
+     <widget class="QWidget" name="productListPage">
+      <layout class="QVBoxLayout" name="productListLayout">
+       <item>
+        <widget class="QLabel" name="productListIntro">
+         <property name="text">
+          <string>Select a product to edit its tags. Choose Text or Thumbnails to change how products are displayed.</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLineEdit" name="productSearchEdit">
+         <property name="placeholderText">
+          <string>Search products by name, creator, store, or product ID…</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="tagsViewModeLayout">
+         <item>
+          <widget class="QLabel" name="tagsViewModeLabel">
+           <property name="text">
+            <string>Results view:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="tagsViewModeCombo">
+           <item>
+            <property name="text">
+             <string>Text</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>Thumbnails</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+         <item>
+          <spacer name="tagsViewModeSpacer">
+           <property name="orientation">
+            <enum>Qt::Orientation::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QStackedWidget" name="tagsProductResultsStack">
+         <widget class="QWidget" name="tagsTablePage">
+          <layout class="QVBoxLayout" name="tagsTablePageLayout">
+           <property name="leftMargin">
+            <number>0</number>
+           </property>
+           <property name="topMargin">
+            <number>0</number>
+           </property>
+           <property name="rightMargin">
+            <number>0</number>
+           </property>
+           <property name="bottomMargin">
+            <number>0</number>
+           </property>
+           <item>
+            <widget class="QTableWidget" name="tagsProductTable">
+             <property name="editTriggers">
+              <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
+             </property>
+             <property name="alternatingRowColors">
+              <bool>true</bool>
+             </property>
+             <property name="selectionMode">
+              <enum>QAbstractItemView::SelectionMode::SingleSelection</enum>
+             </property>
+             <property name="selectionBehavior">
+              <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
+             </property>
+             <column>
+              <property name="text">
+               <string>Product</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>Creator</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>Store</string>
+              </property>
+             </column>
+             <column>
+              <property name="text">
+               <string>Tags</string>
+              </property>
+             </column>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+         <widget class="QWidget" name="tagsThumbnailPage">
+          <layout class="QVBoxLayout" name="tagsThumbnailPageLayout">
+           <property name="leftMargin">
+            <number>0</number>
+           </property>
+           <property name="topMargin">
+            <number>0</number>
+           </property>
+           <property name="rightMargin">
+            <number>0</number>
+           </property>
+           <property name="bottomMargin">
+            <number>0</number>
+           </property>
+           <item>
+            <widget class="QListWidget" name="tagsThumbnailGrid"/>
+           </item>
+          </layout>
+         </widget>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="copyTagProductRowButton">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+           <horstretch>0</horstretch>
+           <verstretch>0</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="minimumSize">
+          <size>
+           <width>125</width>
+           <height>0</height>
+          </size>
+         </property>
+         <property name="maximumSize">
+          <size>
+           <width>125</width>
+           <height>16777215</height>
+          </size>
+         </property>
+         <property name="toolTip">
+          <string>Copy the selected product row to the clipboard.</string>
+         </property>
+         <property name="text">
+          <string>Copy Row</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="productListStatus">
+         <property name="text">
+          <string>Ready to scan local catalogue products.</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="tagEditorPage">
+      <layout class="QVBoxLayout" name="tagEditorLayout">
+       <item>
+        <layout class="QHBoxLayout" name="tagEditorTopLayout">
+         <item>
+          <widget class="QPushButton" name="tagEditorBackButton">
+           <property name="text">
+            <string>← Back to products</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="tagEditorProductName">
+           <property name="styleSheet">
+            <string notr="true">font-size: 16px; font-weight: 600;</string>
+           </property>
+           <property name="text">
+            <string>Product name</string>
+           </property>
+           <property name="wordWrap">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QLabel" name="tagEditorProductDetails">
+         <property name="text">
+          <string>Creator · Store · Product ID</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="tagSelectionHint">
+         <property name="text">
+          <string>Click tags to select or deselect them. Selected tags are highlighted. Search filters the buttons without clearing selections.</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLineEdit" name="tagSearchEdit">
+         <property name="placeholderText">
+          <string>Search available tags…</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QScrollArea" name="tagButtonsScrollArea">
+         <property name="widgetResizable">
+          <bool>true</bool>
+         </property>
+         <widget class="QWidget" name="tagButtonsContainer">
+          <layout class="QGridLayout" name="tagButtonsGrid">
+           <property name="leftMargin">
+            <number>6</number>
+           </property>
+           <property name="topMargin">
+            <number>6</number>
+           </property>
+           <property name="rightMargin">
+            <number>6</number>
+           </property>
+           <property name="bottomMargin">
+            <number>6</number>
+           </property>
+           <property name="spacing">
+            <number>7</number>
+           </property>
+          </layout>
+         </widget>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="tagEditorStatus">
+         <property name="text">
+          <string>No product selected.</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="tagsBottomButtonsLayout">
+     <item>
+      <spacer name="tagsBottomSpacer">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="scanAllProductsButton">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="minimumSize">
+        <size>
+         <width>125</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>150</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Scan All Products</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="saveTagsButton">
+       <property name="minimumSize">
+        <size>
+         <width>125</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Save Tags</string>
+       </property>
+       <property name="default">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
   </layout>
  </widget>
  <resources/>

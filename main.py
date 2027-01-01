@@ -1,11 +1,14 @@
+import sys
+sys.dont_write_bytecode = True
+
 import json
 import hashlib
 import sqlite3
-import sys
 import re
 import traceback
 import difflib
 import os
+import zipfile
 import shlex
 import subprocess
 import time
@@ -14,13 +17,9 @@ from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from metadata.classification import (
-    BROWSE_TAXONOMY, BROWSE_MAIN_TYPE_ALIASES, BROWSE_SUBTYPE_ALIASES,
-    classify_default_load_type, primary_default_load_type, cms_category_levels,
-)
 
 from PySide6.QtCore import QFile, Qt, QSize, QTimer, QEventLoop, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl, QStringListModel
-from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices, QIntValidator
+from PySide6.QtGui import QIcon, QPixmap, QImage, QImageReader, QPainter, QPainterPath, QDesktopServices, QIntValidator
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView, QCompleter,
@@ -29,6 +28,35 @@ from PySide6.QtWidgets import (
     QComboBox, QListWidgetItem, QProgressBar,
     QSplitter, QScrollArea, QFrame, QSizePolicy, QToolButton,
 )
+
+
+def _xml_values_from_tree(root):
+    """Read XML attributes into a case-folded tag map, ignoring namespaces."""
+    result = {}
+    for node in root.iter():
+        tag = node.tag.rsplit("}", 1)[-1].casefold() if isinstance(node.tag, str) else ""
+        value = node.attrib.get("VALUE", node.attrib.get("Value", ""))
+        if value and tag and tag not in result:
+            result[tag] = value.strip()
+    return result
+
+
+def small_thumbnail_source(row):
+    """Resolve installer artwork first, then CMS Support artwork for small views only."""
+    try:
+        keys = row.keys()
+        thumbnail_path = str(row["thumbnail_path"] or "").strip() if "thumbnail_path" in keys else ""
+        cms_thumbnail_path = str(row["cms_thumbnail_path"] or "").strip() if "cms_thumbnail_path" in keys else ""
+    except (AttributeError, KeyError, TypeError):
+        return ""
+
+    # Installer/custom artwork remains preferred. CMS Support paths are often relative
+    # (for example Runtime/Support/name.png), so resolve them against DAZ CMS base roots.
+    for candidate in (thumbnail_path, cms_thumbnail_path):
+        resolved = resolve_catalogue_image_path(candidate)
+        if resolved:
+            return str(resolved)
+    return ""
 
 
 class ThumbnailBatchSignals(QObject):
@@ -111,10 +139,7 @@ class ThumbnailBatchWorker(QRunnable):
     def run(self):
         images = []
         for row in self.rows:
-            try:
-                path = str(row["thumbnail_path"] or "").strip()
-            except Exception:
-                path = ""
+            path = small_thumbnail_source(row)
             images.append(self.load_thumbnail(path, self.size, self.radius) if path else QImage())
         self.signals.finished.emit(self.generation, self.start, images)
 
@@ -256,13 +281,7 @@ class SupportMetadataScanWorker(QRunnable):
 
     @staticmethod
     def _xml_values(root):
-        result = {}
-        for node in root.iter():
-            tag = node.tag.rsplit("}", 1)[-1].casefold() if isinstance(node.tag, str) else ""
-            value = node.attrib.get("VALUE", node.attrib.get("Value", ""))
-            if value and tag and tag not in result:
-                result[tag] = value.strip()
-        return result
+        return _xml_values_from_tree(root)
 
     @staticmethod
     def _path_category(install_path):
@@ -365,10 +384,7 @@ class ThumbnailCacheWorker(QRunnable):
             if self.mode == "clean":
                 expected = set()
                 for index, row in enumerate(self.rows, 1):
-                    try:
-                        source = str(row["thumbnail_path"] or "").strip()
-                    except Exception:
-                        source = ""
+                    source = small_thumbnail_source(row)
                     cache_path = thumbnail_cache_path_for_source(source)
                     if cache_path is not None:
                         expected.add(str(cache_path.resolve()).casefold())
@@ -395,11 +411,8 @@ class ThumbnailCacheWorker(QRunnable):
 
             ready = 0
             for index, row in enumerate(self.rows, 1):
-                try:
-                    source = str(row["thumbnail_path"] or "").strip()
-                except Exception:
-                    source = ""
-                if not source or not Path(source).is_file():
+                source = small_thumbnail_source(row)
+                if not source:
                     missing += 1
                 else:
                     image = ThumbnailBatchWorker.load_thumbnail(source)
@@ -529,6 +542,61 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 # Fixed user-facing taxonomy for Browse by Type. This is deliberately curated:
 # dropdown choices never come from product names, filenames, or arbitrary CMS keywords.
 @lru_cache(maxsize=1)
+def configured_cms_content_roots():
+    """Read the last successfully queried DAZ CMS base roots from local settings."""
+    try:
+        settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8")) if SETTINGS_FILE.is_file() else {}
+    except (OSError, ValueError, TypeError):
+        settings = {}
+    roots = []
+    seen = set()
+    for value in settings.get("cms_content_roots", []):
+        text = str(value or "").strip()
+        if not text:
+            continue
+        key = text.replace("\\", "/").rstrip("/").casefold()
+        if key and key not in seen:
+            roots.append(Path(text).expanduser())
+            seen.add(key)
+    return tuple(roots)
+
+
+def resolve_catalogue_image_path(value):
+    """Resolve an image path directly or relative to registered DAZ CMS content roots."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+
+    # Absolute paths and paths relative to the process working directory get first chance.
+    direct = Path(text).expanduser()
+    try:
+        if direct.is_file():
+            return direct
+    except (OSError, ValueError):
+        pass
+
+    # Normalize DAZ's Windows-style paths regardless of the current platform.
+    normalized = text.replace("\\", "/").lstrip("/")
+    match = re.search(r"(?:^|/)(Runtime/Support/.*)$", normalized, flags=re.IGNORECASE)
+    if match:
+        relative = Path(*match.group(1).split("/"))
+    else:
+        # Some CMS records may contain only the artwork filename.
+        if "/" in normalized:
+            return None
+        relative = Path("Runtime") / "Support" / normalized
+
+    for root in configured_cms_content_roots():
+        candidate = root / relative
+        try:
+            if candidate.is_file():
+                return candidate
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+@lru_cache(maxsize=1)
 def thumbnail_cache_directory():
     """Return the persistent thumbnail cache under the configured catalogue folder."""
     try:
@@ -588,6 +656,21 @@ def find_layout_item(layout, target):
     return None
 
 
+def _validate_mariadb_port(value):
+    """Validate the configured MariaDB port before passing it to the driver."""
+    if isinstance(value, bool) or (
+        isinstance(value, float) and not value.is_integer()
+    ):
+        raise ValueError("MariaDB port must be an integer between 1 and 65535.")
+    try:
+        port = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("MariaDB port must be an integer between 1 and 65535.") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("MariaDB port must be an integer between 1 and 65535.")
+    return port
+
+
 class Database:
     def __init__(self, settings):
         self.settings = settings
@@ -604,7 +687,7 @@ class Database:
                 raise RuntimeError("MariaDB needs PyMySQL. Install it with: pip install PyMySQL") from exc
             self.conn = pymysql.connect(
                 host=self.settings.get("maria_host", "localhost"),
-                port=int(self.settings.get("maria_port", 3306)),
+                port=_validate_mariadb_port(self.settings.get("maria_port", 3306)),
                 user=self.settings.get("maria_user", ""),
                 password=self.settings.get("maria_password", ""),
                 database=self.settings.get("maria_database", "3d_content_catalogue"),
@@ -668,6 +751,10 @@ class Database:
             self.execute("""CREATE TABLE IF NOT EXISTS stores (
                 id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL UNIQUE, prefix VARCHAR(64) NOT NULL DEFAULT ''
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+            self.execute("""CREATE TABLE IF NOT EXISTS user_installation_status (
+                product_key CHAR(64) PRIMARY KEY, status TINYINT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
             try:
                 self.execute("ALTER TABLE products MODIFY store_prefix VARCHAR(64)")
             except Exception:
@@ -686,13 +773,17 @@ class Database:
             self.execute("""CREATE TABLE IF NOT EXISTS stores (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL DEFAULT ''
             )""")
+            self.execute("""CREATE TABLE IF NOT EXISTS user_installation_status (
+                product_key TEXT PRIMARY KEY, status INTEGER NOT NULL,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )""")
             self.execute("PRAGMA foreign_keys=ON")
         # Catalogue-only CMS fields. These migrations affect only the catalogue DB,
         # never the DAZ CMS connection.
         migrations = [
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
-            ("category_subtype", "TEXT"),
+            ("category_subtype", "TEXT"), ("installer_global_id", "TEXT"),
             ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
         ]
         # Inspect the schema once, then add only genuinely missing columns.
@@ -822,6 +913,12 @@ class ProductDialog(QDialog):
         self.ui.browseThumbnailButton.clicked.connect(self.browse_thumbnail)
         self.ui.addArchiveButton.clicked.connect(self.add_archives)
         self.ui.storeProductIdEdit.textChanged.connect(self.auto_fill_store_fields)
+        self.ui.manualInstallationChoice.addItem("Automatic", "")
+        self.ui.manualInstallationChoice.addItem("Installed", "1")
+        self.ui.manualInstallationChoice.addItem("Not installed", "0")
+        self.ui.manualInstallationChoice.setToolTip(
+            "Used only when Installer Files is the selected catalogue source."
+        )
         self.setup_tag_autocomplete()
         self.ui.storePrefixEdit.setMaxLength(64)
         for url_widget in (
@@ -851,28 +948,15 @@ class ProductDialog(QDialog):
         return APP_DIR / "metadata.sqlite3"
 
     def _merge_existing_product_tags(self, catalogue_tags, product_name, creator, token):
-        """Prepopulate Edit Product with the product's existing CMS and manual tags."""
+        """Prepopulate Edit Product with active catalogue, CMS and manual tags."""
         from metadata import MetadataStore
         values = []
         seen = set()
-
-        def add(value):
-            tag = " ".join(str(value or "").split()).strip()
-            if not tag:
-                return
-            folded = tag.casefold()
-            if (folded in seen or folded in {"default", "artist", str(creator or "").strip().casefold()}
-                    or folded == str(product_name or "").strip().casefold()
-                    or re.search(r"\.[a-z0-9]{1,5}$", folded)):
-                return
-            seen.add(folded)
-            values.append(tag)
-
-        for value in re.split(r"[,;]", str(catalogue_tags or "")):
-            add(value)
         token = str(token or "").strip()
         key = MetadataStore.daz_product_key(token) if token else f"catalogue:{self.product_id}"
         store = None
+        rejected = set()
+        metadata = {"cms_keywords": [], "user_tags": []}
         try:
             store = MetadataStore(self._metadata_store_path())
             if token and not store.connection.execute(
@@ -880,37 +964,49 @@ class ProductDialog(QDialog):
             ).fetchone():
                 key = f"catalogue:{self.product_id}"
             metadata = store.get_product_metadata(key)
-            for value in metadata.get("cms_keywords", []):
-                add(value)
-            for value in metadata.get("user_tags", []):
-                add(value)
+            rejected = {
+                str(row[0]).casefold()
+                for row in store.connection.execute(
+                    "SELECT tag FROM tag_review_decisions WHERE product_key=? AND decision='rejected'",
+                    (key,),
+                ).fetchall()
+            }
         except (OSError, sqlite3.Error, ValueError):
             # Editing must remain available even if the optional metadata DB is absent.
             pass
         finally:
             if store is not None:
                 store.close()
+
+        def add(value):
+            tag = " ".join(str(value or "").split()).strip()
+            if not tag:
+                return
+            folded = tag.casefold()
+            if (folded in rejected or folded in seen
+                    or folded in {"default", "artist", "documents", str(creator or "").strip().casefold()}
+                    or folded == str(product_name or "").strip().casefold()
+                    or re.search(r"\\.[a-z0-9]{1,5}$", folded)):
+                return
+            seen.add(folded)
+            values.append(tag)
+
+        for value in re.split(r"[,;]", str(catalogue_tags or "")):
+            add(value)
+        for value in metadata.get("cms_keywords", []):
+            add(value)
+        for value in metadata.get("user_tags", []):
+            add(value)
         return ", ".join(values)
 
     def setup_tag_autocomplete(self):
-        """Suggest only approved tags from data/tag_vocabulary.txt."""
-        vocabulary_path = Path(__file__).resolve().parent / "data" / "tag_vocabulary.txt"
-        suggestions = {}
-        try:
-            with vocabulary_path.open("r", encoding="utf-8-sig") as vocabulary_file:
-                for line in vocabulary_file:
-                    value = " ".join(line.split()).strip()
-                    if not value or value.startswith("#"):
-                        continue
-                    # The vocabulary is the source of truth, not filenames or
-                    # values previously stored in catalogue/CMS metadata.
-                    if re.search(r"\.[a-z0-9]{1,5}$", value.casefold()):
-                        continue
-                    suggestions.setdefault(value.casefold(), value)
-        except OSError:
-            # Keep the product dialog usable if the vocabulary file is unavailable.
-            pass
+        """Suggest only approved tags from the validated reference database."""
+        from reference_data import load_reference_data
 
+        suggestions = {
+            value.casefold(): value
+            for value in load_reference_data().tags
+        }
         self._tag_suggestion_values = sorted(suggestions.values(), key=str.casefold)
         self._tag_suggestion_model = QStringListModel(self._tag_suggestion_values, self.ui.tagsEdit)
         self._tag_completer = QCompleter(self._tag_suggestion_model, self.ui.tagsEdit)
@@ -954,10 +1050,37 @@ class ProductDialog(QDialog):
                 )
             widget.setText(str(value))
         self.ui.descriptionEdit.setPlainText(str(get("description")))
+        self.refresh_manual_installation_choice(row)
         self.ui.editStoreUrlEdit.setText(str(get("store_url")))
         self.ui.editStoreUrlStatusLabel.setText(str(get("store_url_status") or ("Saved URL" if get("store_url") else "No URL saved")))
         self.archives = [str(r["path"]) for r in self.db.rows("SELECT path FROM archives WHERE product_id=?", (self.product_id,))]
         self.refresh_archives()
+
+    def refresh_manual_installation_choice(self, product=None):
+        """Restore and enable the manual installation selector according to catalogue mode."""
+        owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
+        mode = owner._catalogue_mode() if owner is not None and hasattr(owner, "_catalogue_mode") else "cms_only"
+        manual_allowed = mode == "installer_only"
+        # A stored manual choice is irrelevant in modes where CMS is authoritative.
+        # Show Automatic in the selector without deleting the saved choice, so it can
+        # take effect again if the user switches back to a manual-status mode.
+        saved = (
+            owner.get_manual_installation_status(product)
+            if manual_allowed and owner is not None and product is not None
+            and hasattr(owner, "get_manual_installation_status")
+            else None
+        )
+        self.ui.manualInstallationChoice.blockSignals(True)
+        self.ui.manualInstallationChoice.setCurrentIndex(
+            max(0, self.ui.manualInstallationChoice.findData("" if saved is None else str(saved)))
+        )
+        self.ui.manualInstallationChoice.blockSignals(False)
+        self.ui.manualInstallationChoice.setEnabled(manual_allowed)
+        self.ui.manualInstallationChoice.setToolTip(
+            "Choose Installed or Not Installed. This choice is saved separately and survives imports."
+            if manual_allowed else
+            "CMS controls installation status in the selected catalogue mode."
+        )
 
     def drop_thumbnail_files(self, paths):
         image_exts = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
@@ -1077,10 +1200,14 @@ class ProductDialog(QDialog):
             self.ui.thumbnailPathEdit.text().strip(), self.ui.descriptionEdit.toPlainText().strip()
         )
         if self.product_id:
+            # Capture the metadata key before editing the product identity fields.
+            old_rows = self.db.rows("SELECT store_product_id FROM products WHERE id=?", (self.product_id,))
+            old_token = str(old_rows[0]["store_product_id"] or "").strip() if old_rows else ""
             self.db.execute("""UPDATE products SET name=?,creator=?,store=?,store_product_id=?,
                 store_prefix=?,category=?,tags=?,thumbnail_path=?,description=? WHERE id=?""", values + (self.product_id,))
             self.db.execute("DELETE FROM archives WHERE product_id=?", (self.product_id,))
             pid = self.product_id
+            self._sync_saved_product_tags(pid, old_token, values[6])
         else:
             if self.check_duplicate(name, values[2], values[3]):
                 answer = QMessageBox.question(self, "Possible duplicate", "A product with a matching store/product ID or similar name may already exist. Save anyway?")
@@ -1093,6 +1220,19 @@ class ProductDialog(QDialog):
             pid = row["id"]
         for path in self.archives:
             self.db.execute("INSERT INTO archives(product_id,path) VALUES (?,?)", (pid, path))
+
+        owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
+        saved_product_rows = self.db.rows("SELECT * FROM products WHERE id=?", (pid,))
+        if owner is not None and saved_product_rows and hasattr(owner, "set_manual_installation_status"):
+            saved_product = saved_product_rows[0]
+            mode = owner._catalogue_mode()
+            manual_allowed = mode == "installer_only"
+            if manual_allowed:
+                selected_status = self.ui.manualInstallationChoice.currentData()
+                owner.set_manual_installation_status(
+                    saved_product, None if selected_status in (None, "") else int(selected_status)
+                )
+
         if getattr(self, "embedded", False):
             QMessageBox.information(self.ui, "Product saved", "Product saved to the catalogue.")
             if hasattr(self, "main_window"):
@@ -1100,6 +1240,58 @@ class ProductDialog(QDialog):
                 self.main_window.refresh_all()
         else:
             self.ui.accept()
+
+    def _sync_saved_product_tags(self, product_id, old_token, tags_text):
+        """Persist Edit Product tag removals against CMS and user-tag sources."""
+        from metadata import MetadataStore
+
+        selected = {tag.casefold(): tag for tag in normalize_user_tags(tags_text).split(",") if tag.strip()}
+        key = MetadataStore.daz_product_key(old_token) if old_token else f"catalogue:{product_id}"
+        store = None
+        try:
+            store = MetadataStore(self._metadata_store_path())
+            if old_token and not store.connection.execute(
+                "SELECT 1 FROM product_metadata WHERE product_key=?", (key,)
+            ).fetchone():
+                key = f"catalogue:{product_id}"
+            cms_tags = [
+                str(row[0]) for row in store.connection.execute(
+                    "SELECT keyword FROM cms_keywords WHERE product_key=?", (key,)
+                ).fetchall()
+            ]
+            manual_tags = [
+                str(row[0]) for row in store.connection.execute(
+                    "SELECT tag FROM user_tags WHERE product_key=?", (key,)
+                ).fetchall()
+            ]
+            cms_folded = {tag.casefold() for tag in cms_tags}
+            with store.connection:
+                for tag in cms_tags:
+                    if tag.casefold() in selected:
+                        store.connection.execute(
+                            "DELETE FROM tag_review_decisions WHERE product_key=? AND tag=? COLLATE NOCASE",
+                            (key, tag),
+                        )
+                    else:
+                        store.connection.execute(
+                            """INSERT INTO tag_review_decisions (product_key, tag, decision)
+                               VALUES (?, ?, 'rejected')
+                               ON CONFLICT(product_key, tag) DO UPDATE SET
+                                 decision='rejected', updated_at=CURRENT_TIMESTAMP""",
+                            (key, tag),
+                        )
+                for tag in manual_tags:
+                    if tag.casefold() not in selected:
+                        store.connection.execute(
+                            "DELETE FROM user_tags WHERE product_key=? AND tag=? COLLATE NOCASE",
+                            (key, tag),
+                        )
+                for tag in selected.values():
+                    if tag.casefold() not in cms_folded:
+                        store.add_user_tag(key, tag)
+        finally:
+            if store is not None:
+                store.close()
 
     def exec(self):
         return self.ui.exec()
@@ -1182,17 +1374,6 @@ class ProductDetailsDialog:
         self.ui.closeProductPageButton.clicked.connect(self.ui.accept)
         self.refresh_details()
 
-    def update_installation_status(self):
-        """Update only the CMS line after the background cache has loaded."""
-        lines = self.metadata.toPlainText().splitlines()
-        name = self.name_label.text()
-        status = self.controller.cms_installation_status(name)
-        for index, line in enumerate(lines):
-            if line.startswith("Installation:"):
-                lines[index] = f"Installation: {status}"
-                self.metadata.setPlainText("\\n".join(lines))
-                return
-
     def refresh_details(self):
         rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
         if not rows:
@@ -1200,7 +1381,7 @@ class ProductDetailsDialog:
             return
         product = rows[0]
         name = str(product["name"] or "Unnamed product")
-        store = self.controller.display_store_name(product["store"]) or "Unknown store"
+        store = self.controller.display_product_store(product) or "Unknown store"
         creator = str(product["creator"] or "").strip()
         self.ui.setWindowTitle(name + " — Product Details")
         self.name_label.setText(name)
@@ -1210,14 +1391,15 @@ class ProductDetailsDialog:
         status = str(product["store_url_status"] or "").strip()
         self.ui.storeUrlStatusLabel.setText(status or ("Saved URL" if saved_url else "No URL saved"))
 
-        image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
+        # Large-image panels must never fall back to small CMS thumbnails.
+        image_path = str(product["detail_image_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
             if hasattr(self.image_label, "set_source_pixmap"):
                 self.image_label.set_source_pixmap(QPixmap())
             else:
                 self.image_label.setPixmap(QPixmap())
-            self.image_label.setText("No thumbnail available")
+            self.image_label.setText("No large artwork available")
         else:
             self.image_label.setText("")
             if hasattr(self.image_label, "set_source_pixmap"):
@@ -1267,20 +1449,26 @@ class ProductDetailsDialog:
             else:
                 archive_status = "? Status unknown"
 
-        # Installation is sourced from the DAZ CMS product list; archive availability
-        # is evaluated independently from the catalogue archive records above.
-        installation_status = self.controller.cms_installation_status(name)
+        # CMS status and user overrides are kept separate from archive availability.
+        installation_status = self.controller.installation_status_for_product(product)
         metadata_lines.extend([
             f"Installation: {installation_status}",
             f"Archive: {archive_status}",
         ])
         self.metadata.setPlainText("\n".join(metadata_lines))
-        manual_tags, cms_keywords, vocabulary = self._load_product_tag_data(product)
+        manual_tags, cms_keywords, vocabulary, rejected_tags = self._load_product_tag_data(product)
+        rejected_folded = {tag.casefold() for tag in rejected_tags}
+        # A rejection saved in the Tags tab applies across every display source.
+        # The catalogue's legacy tags field can retain old copies, so filter it too.
+        cms_keywords = [tag for tag in cms_keywords if tag.casefold() not in rejected_folded]
+        catalogue_tags = [
+            tag for tag in self.controller._split_product_tags(product["tags"])
+            if tag.casefold() not in rejected_folded
+        ]
         tag_lines = []
         if cms_keywords:
             tag_lines.append("DAZ CMS keywords:")
             tag_lines.extend(f"  • {tag}" for tag in cms_keywords)
-        catalogue_tags = self.controller._split_product_tags(product["tags"])
         if catalogue_tags:
             if tag_lines:
                 tag_lines.append("")
@@ -1292,7 +1480,7 @@ class ProductDetailsDialog:
             tag_lines.append("Your manual tags:")
             tag_lines.extend(f"  • {tag}" for tag in manual_tags)
         if not tag_lines:
-            tag_lines.append(display_value(product["tags"]))
+            tag_lines.append("—")
         self.tags.setPlainText("\n".join(tag_lines))
         self.tag_picker.blockSignals(True)
         current_tag = self.tag_picker.currentText()
@@ -1326,7 +1514,18 @@ class ProductDetailsDialog:
             ).fetchone():
                 key = f"catalogue:{self.product_id}"
             metadata = store.get_product_metadata(key)
-            return metadata.get("user_tags", []), metadata.get("cms_keywords", []), store.get_tag_vocabulary()
+            rejected = [
+                str(row[0]) for row in store.connection.execute(
+                    "SELECT tag FROM tag_review_decisions WHERE product_key=? AND decision='rejected'",
+                    (key,),
+                ).fetchall()
+            ]
+            return (
+                metadata.get("user_tags", []),
+                metadata.get("cms_keywords", []),
+                store.get_tag_vocabulary(),
+                rejected,
+            )
         finally:
             store.close()
 
@@ -1357,6 +1556,7 @@ class ProductDetailsDialog:
         finally:
             store.close()
         self.controller._catalogue_tag_cache = None
+        self.controller.refresh_all()
         self.refresh_details()
 
     def remove_manual_tag(self):
@@ -1383,6 +1583,7 @@ class ProductDetailsDialog:
         finally:
             store.close()
         self.controller._catalogue_tag_cache = None
+        self.controller.refresh_all()
         self.refresh_details()
 
     def copy_all_details(self):
@@ -1438,8 +1639,12 @@ class MainWindow:
         self.ui.catalogueSearchButton.clicked.connect(self.search_catalogue)
         self.ui.catalogueSearchEdit.returnPressed.connect(self.search_catalogue)
         self.ui.clearSearchButton.clicked.connect(self.clear_catalogue_search)
+        self.ui.refreshButton.clicked.connect(self.refresh_all)
+        self.ui.collectionSearchButton.clicked.connect(self.search_product_collection)
+        self.ui.collectionSearchEdit.returnPressed.connect(self.search_product_collection)
+        self.ui.collectionClearButton.clicked.connect(self.clear_product_collection_search)
+        self.ui.collectionRefreshButton.clicked.connect(self.refresh_product_collection)
         self.ui.addProductButton.clicked.connect(self.add_product)
-        self.ui.editProductButton.clicked.connect(self.edit_product)
         self.ui.deleteProductButton.clicked.connect(self.delete_product)
         # Use the row-based cellDoubleClicked signal so opening a product does
         # not depend on currentIndex/currentRow being updated in time.
@@ -1478,7 +1683,11 @@ class MainWindow:
         self.add_tags_tab()
         self.setup_product_details_panel()
         self.add_view_switches()
+        self.setup_product_collection_details_panel()
         self.ui.productsTable.itemSelectionChanged.connect(self.update_product_details_from_table)
+        self.ui.collectionProductsTable.itemSelectionChanged.connect(
+            self.update_collection_product_details_from_table
+        )
         self.ui.backendCombo.currentIndexChanged.connect(self.backend_changed)
         self.ui.mariaPortDecreaseButton.clicked.connect(lambda: self.adjust_maria_port(-1))
         self.ui.mariaPortIncreaseButton.clicked.connect(lambda: self.adjust_maria_port(1))
@@ -1496,36 +1705,28 @@ class MainWindow:
         QTimer.singleShot(0, self.preload_cms_installation_cache)
 
     def populate_theme_combo(self):
-        """Offer built-in themes plus every compatible local QSS file in styles/."""
+        """Offer only the supported QDarkStyle light and dark palettes."""
         combo = getattr(self.ui, "themeCombo", None)
         if combo is None:
             return
 
-        styles_dir = Path(__file__).resolve().parent / "styles"
+        # QDarkStyleSheet supplies matched light and dark palettes for Qt/PySide6.
+        # Keep the selector deliberately small; other local QSS files remain available
+        # in the repository for development but are not offered to users.
         self._theme_paths = {
-            "Mint (recommended)": styles_dir / "Mint.qss",
-            "Dark Mint": styles_dir / "Dark Mint.qss",
+            "Light": "qdarkstyle-light",
+            "Dark": "qdarkstyle-dark",
         }
         combo.blockSignals(True)
         try:
             combo.clear()
-            combo.addItems(["Mint (recommended)", "Dark Mint"])
-            reserved_labels = {name.casefold() for name in self._theme_paths}
-            for theme_path in sorted(styles_dir.glob("*.qss"), key=lambda path: path.name.casefold()):
-                # The two built-in choices keep their friendly labels above.
-                if theme_path.stem.casefold() in {"Mint", "Dark Mint"}:
-                    continue
-                label = theme_path.stem
-                if label.casefold() in reserved_labels or combo.findText(label) >= 0:
-                    continue
-                combo.addItem(label)
-                self._theme_paths[label] = theme_path
+            combo.addItems(["Light", "Dark"])
         finally:
             combo.blockSignals(False)
 
     def load_settings(self):
-        defaults = {"backend": "SQLite", "theme": "Mint (recommended)", "sqlite_path": str(DEFAULT_DB),
-                    "installer_root": "", "catalogue_mode": "cms_and_installers",
+        defaults = {"backend": "SQLite", "theme": "Light", "sqlite_path": str(DEFAULT_DB),
+                    "installer_root": "", "catalogue_mode": "cms_only",
                     "installer_type_mappings": {
                         "Characters": {"type": "Figures", "subtype": ""},
                         "Inside Scenes": {"type": "Environments", "subtype": "Interior"},
@@ -1536,6 +1737,8 @@ class MainWindow:
         if SETTINGS_FILE.exists():
             try: defaults.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
             except Exception: pass
+        if str(defaults.get("catalogue_mode", "cms_only")) not in ("cms_only", "installer_only"):
+            defaults["catalogue_mode"] = "cms_only"
         return defaults
 
     def run_first_run_setup(self):
@@ -1602,14 +1805,14 @@ class MainWindow:
         mode_group = QFrame(dialog)
         mode_form = QFormLayout(mode_group)
         catalogue_mode = QComboBox(dialog)
-        catalogue_mode.addItem("Installer files + DAZ CMS", "cms_and_installers")
-        catalogue_mode.addItem("Installer files only", "installer_only")
-        saved_mode = str(self.settings.get("catalogue_mode", "cms_and_installers"))
+        catalogue_mode.addItem("CMS Only", "cms_only")
+        catalogue_mode.addItem("Installer Files Only", "installer_only")
+        saved_mode = str(self.settings.get("catalogue_mode", "cms_only"))
         mode_index = catalogue_mode.findData(saved_mode)
         catalogue_mode.setCurrentIndex(mode_index if mode_index >= 0 else 0)
         mode_help = QLabel(
-            "Choose whether the catalogue should use DAZ CMS metadata as well as installer files, "
-            "or rely on installer files and your own folder organisation. You can change this later in Settings."
+            "Choose which data sources the catalogue should use. The detailed import, update, and removal "
+            "behaviour for each mode will be configured separately. You can change this later in Settings."
         )
         mode_help.setWordWrap(True)
         mode_form.addRow("Catalogue data sources", catalogue_mode)
@@ -1645,7 +1848,7 @@ class MainWindow:
                 "backend": backend.currentText(),
                 "sqlite_path": sqlite_path.text().strip() or str(DEFAULT_DB),
                 "installer_root": installer_path.text().strip(),
-                "catalogue_mode": str(catalogue_mode.currentData() or "cms_and_installers"),
+                "catalogue_mode": ("installer_only" if catalogue_mode.currentData() == "installer_only" else "cms_only"),
                 "maria_host": mariadb_host.text().strip() or "localhost",
                 "maria_port": mariadb_port.value(),
                 "maria_user": mariadb_user.text().strip(),
@@ -1658,14 +1861,24 @@ class MainWindow:
             pass
 
     def fill_settings(self):
-        saved_theme = str(self.settings.get("theme", "Light (recommended)"))
-        if self.ui.themeCombo.findText(saved_theme) < 0:
-            saved_theme = "Light (recommended)"
+        saved_theme = str(self.settings.get("theme", "Light"))
+        # Migrate previous theme names to the new two-choice selector.
+        if saved_theme in ("Light", "Dark"):
+            saved_theme = "Dark"
+        elif saved_theme not in ("Light", "Dark"):
+            saved_theme = "Light"
         self.ui.themeCombo.setCurrentText(saved_theme)
         if hasattr(self.ui, "catalogueModeCombo"):
-            saved_mode = str(self.settings.get("catalogue_mode", "cms_and_installers"))
-            mode_index = self.ui.catalogueModeCombo.findData(saved_mode)
-            self.ui.catalogueModeCombo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
+            combo = self.ui.catalogueModeCombo
+            saved_mode = str(self.settings.get("catalogue_mode", "cms_only"))
+            if saved_mode not in ("cms_only", "installer_only"):
+                saved_mode = "cms_only"
+            mode_index = combo.findData(saved_mode)
+            if mode_index < 0:
+                # QUiLoader may expose Designer userData as an item index/value.
+                saved_label = "Installer Files Only" if saved_mode == "installer_only" else "CMS Only"
+                mode_index = combo.findText(saved_label, Qt.MatchFlag.MatchFixedString)
+            combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
         self.ui.backendCombo.setCurrentText(self.settings.get("backend", "SQLite"))
         self.ui.sqlitePathEdit.setText(self.settings.get("sqlite_path", str(DEFAULT_DB)))
         self.ui.mariaHostEdit.setText(self.settings.get("maria_host", "localhost"))
@@ -1687,47 +1900,68 @@ class MainWindow:
         )
 
     def collect_settings(self):
-        return {"theme": self.ui.themeCombo.currentText(), "backend": self.ui.backendCombo.currentText(),
-                "sqlite_path": self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB),
-                "maria_host": self.ui.mariaHostEdit.text().strip() or "localhost",
-                "maria_port": self.maria_port_value(), "maria_user": self.ui.mariaUserEdit.text().strip(),
-                "maria_password": self.ui.mariaPasswordEdit.text(),
-                "maria_database": self.ui.mariaDatabaseEdit.text().strip() or "3d_content_catalogue",
-                "catalogue_mode": str(self.ui.catalogueModeCombo.currentData() or "cms_and_installers") if hasattr(self.ui, "catalogueModeCombo") else str(self.settings.get("catalogue_mode", "cms_and_installers")),
-                "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", "")}
+        # Some .ui loaders do not reliably expose per-item userData. Fall back to
+        # the visible label so "Installer files only" cannot silently save the
+        # default mode when currentData() is empty.
+        mode = self.settings.get("catalogue_mode", "cms_only")
+        if hasattr(self.ui, "catalogueModeCombo"):
+            mode_data = self.ui.catalogueModeCombo.currentData()
+            if str(mode_data or "") in ("cms_only", "installer_only"):
+                mode = str(mode_data)
+            else:
+                selected_label = self.ui.catalogueModeCombo.currentText().strip().casefold()
+                if selected_label == "cms only":
+                    mode = "cms_only"
+                elif selected_label == "installer files only":
+                    mode = "installer_only"
+
+        return {
+            "theme": self.ui.themeCombo.currentText(),
+            "backend": self.ui.backendCombo.currentText(),
+            "sqlite_path": self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB),
+            "maria_host": self.ui.mariaHostEdit.text().strip() or "localhost",
+            "maria_port": self.maria_port_value(),
+            "maria_user": self.ui.mariaUserEdit.text().strip(),
+            "maria_password": self.ui.mariaPasswordEdit.text(),
+            "maria_database": self.ui.mariaDatabaseEdit.text().strip() or "3d_content_catalogue",
+            "catalogue_mode": mode,
+            "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", ""),
+        }
+
+    @staticmethod
+    def _write_settings_file(settings):
+        """Replace the saved settings atomically, preserving the old file on failure."""
+        temporary = SETTINGS_FILE.with_name(SETTINGS_FILE.name + ".tmp")
+        try:
+            temporary.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+            temporary.replace(SETTINGS_FILE)
+        except Exception:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     def apply_theme(self, *_):
-        """Apply the selected QSS theme, falling back safely if it cannot be read."""
+        """Apply the selected theme from its standalone stylesheet."""
         if not hasattr(self, "ui"):
             return
 
-        selected_theme = self.ui.themeCombo.currentText() or "Light (recommended)"
-        theme_paths = getattr(self, "_theme_paths", {})
-        theme_path = theme_paths.get(selected_theme)
-        if theme_path is None:
-            theme_path = Path(__file__).resolve().parent / "styles" / "light.qss"
-
+        selected_theme = self.ui.themeCombo.currentText() or "Light"
+        styles_dir = Path(__file__).resolve().parent / "styles"
+        theme_name = "Light.qss" if selected_theme == "Light" else "Dark.qss"
+        theme_path = styles_dir / theme_name
         warning = ""
         try:
             stylesheet = theme_path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeError) as exc:
-            warning = f"Theme '{selected_theme}' could not be loaded ({exc}); using the Light theme instead."
-            fallback_path = Path(__file__).resolve().parent / "styles" / "light.qss"
-            try:
-                stylesheet = fallback_path.read_text(encoding="utf-8-sig")
-            except (OSError, UnicodeError):
-                stylesheet = """
-                    QWidget { background: #f7f8f6; color: #30383a; }
-                    QLineEdit, QPlainTextEdit, QTableWidget, QSpinBox, QComboBox {
-                        background: white; color: #30383a;
-                        border: 1px solid #cbd4d2; padding: 5px 8px; border-radius: 7px;
-                    }
-                    QPushButton { background: #dcebe8; color: #244646;
-                        padding: 7px 12px; border: 1px solid #b9d1cc; border-radius: 8px; }
-                    QPushButton:hover { background: #c9e0dc; }
-                    QTabBar::tab { padding: 8px 12px; }
-                """
+            warning = f"Could not read {theme_name}: {exc}"
+            stylesheet = ""
+
         self.ui.setStyleSheet(stylesheet)
+        main_tab_bar = self.ui.mainTabs.tabBar() if hasattr(self.ui, "mainTabs") else None
+        if main_tab_bar is not None:
+            main_tab_bar.setExpanding(True)
         self.apply_catalogue_header_styles()
         if warning and hasattr(self.ui, "statusLabel"):
             self.ui.statusLabel.setText(warning)
@@ -1737,7 +1971,9 @@ class MainWindow:
         if not hasattr(self, "productDetailsTitle") or self.productDetailsTitle is None:
             return
         selected_theme = self.ui.themeCombo.currentText() if hasattr(self, "ui") and hasattr(self.ui, "themeCombo") else ""
-        if selected_theme not in ("Light (recommended)", "Dark"):
+        # Let QDarkStyleSheet provide consistent neutral heading colours in both palettes.
+        # Clear the older Mint-specific inline colours so the green accent does not leak through.
+        if selected_theme in ("Light", "Dark"):
             self.productDetailsTitle.setStyleSheet("")
             if hasattr(self, "productDetailsHint") and self.productDetailsHint is not None:
                 self.productDetailsHint.setStyleSheet("")
@@ -2068,33 +2304,90 @@ class MainWindow:
             )
 
     def save_settings(self):
-        new = self.collect_settings()
+        # This button saves ordinary application preferences only. Database
+        # options are committed exclusively by Save & Test DB.
+        collected = self.collect_settings()
+        database_keys = {
+            "backend", "sqlite_path", "maria_host", "maria_port",
+            "maria_user", "maria_password", "maria_database",
+        }
+        new = dict(self.settings)
+        new.update({key: value for key, value in collected.items() if key not in database_keys})
         try:
-            SETTINGS_FILE.write_text(json.dumps(new, indent=2), encoding="utf-8")
-            self.settings = new
-            thumbnail_cache_directory.cache_clear()
-            self.ui.statusLabel.setText("Settings saved. Use Test / Connect to switch database.")
-            QMessageBox.information(self.ui, "Settings saved", "Settings saved. Database changes take effect after Test / Connect.")
+            self._write_settings_file(new)
         except Exception as exc:
             QMessageBox.critical(self.ui, "Could not save settings", str(exc))
+            return
+
+        mode_changed = str(self.settings.get("catalogue_mode", "cms_only")) != str(
+            new.get("catalogue_mode", "cms_only")
+        )
+        self.settings = new
+        thumbnail_cache_directory.cache_clear()
+        if mode_changed:
+            self._installed_cms_names = None
+            self._dim_manifest_number_cache = None
+            self._manual_installation_status_cache = None
+            self.refresh_all()
+            if self._catalogue_mode() != "installer_only":
+                self.preload_cms_installation_cache()
+        self.ui.statusLabel.setText("Application settings saved.")
+        QMessageBox.information(
+            self.ui, "Settings saved",
+            "Theme, catalogue data source and other application settings have been saved. "
+            "Database options are saved separately with Save & Test DB."
+        )
 
     def test_connection(self):
-        new = self.collect_settings()
+        # Save/test database configuration only; preserve the last saved theme,
+        # catalogue mode and other application preferences.
+        collected = self.collect_settings()
+        database_keys = (
+            "backend", "sqlite_path", "maria_host", "maria_port",
+            "maria_user", "maria_password", "maria_database",
+        )
+        new = dict(self.settings)
+        new.update({key: collected[key] for key in database_keys})
+        new_db = None
         try:
+            # Do not replace the live connection or persist anything until the
+            # candidate connection and settings-file write have both succeeded.
             new_db = Database(new)
-            old_db = self.db
-            self.db = new_db
-            self.settings = new
+            self._write_settings_file(new)
+        except Exception as exc:
+            if new_db is not None:
+                try:
+                    new_db.close()
+                except Exception:
+                    pass
+            QMessageBox.critical(self.ui, "Connection failed", str(exc))
+            return
+
+        old_db = self.db
+        self.db = new_db
+        self.settings = new
+        try:
             old_db.close()
-            SETTINGS_FILE.write_text(json.dumps(new, indent=2), encoding="utf-8")
-            thumbnail_cache_directory.cache_clear()
+        except Exception:
+            pass
+        thumbnail_cache_directory.cache_clear()
+        try:
             self.refresh_all()
             self.refresh_stores()
             self.backend_changed()
-            self.ui.statusLabel.setText("Connected successfully. Note: databases are not automatically migrated.")
-            QMessageBox.information(self.ui, "Connection successful", "Connected to the selected database. Existing records in another backend are not copied.")
         except Exception as exc:
-            QMessageBox.critical(self.ui, "Connection failed", str(exc))
+            QMessageBox.critical(
+                self.ui, "Database connected; refresh failed",
+                "The database connection and database settings were saved, but the UI refresh failed. "
+                "Please report this message.\n\n" + str(exc)
+            )
+            return
+
+        self.ui.statusLabel.setText("Database options saved and connection successful. Existing records are not migrated.")
+        QMessageBox.information(
+            self.ui, "Database connection successful",
+            "Database options saved and connected successfully. Existing records in another backend are not copied."
+        )
 
     def setup_table(self, table):
         table.setColumnCount(len(self.HEADERS))
@@ -2123,17 +2416,11 @@ class MainWindow:
         header.setSortIndicatorShown(True)
 
     def display_store_name(self, value):
-        """Return a human-readable store name when products.store contains a Stores-table ID.
-
-        Older imports may have saved the local numeric store ID in products.store.
-        Keep that value in the database; resolve it only for presentation.
-        """
+        """Resolve a legacy numeric Stores-table ID for presentation only."""
         raw = str(value or "").strip()
         if not raw:
             return ""
-        # Only numeric values are treated as local Stores-table IDs. Real store names
-        # (including names containing digits) are left alone.
-        if raw.isdigit():
+        if raw.lstrip("+-").isdigit():
             try:
                 matches = self.db.rows("SELECT name FROM stores WHERE id=? LIMIT 1", (int(raw),))
                 if matches and matches[0]["name"]:
@@ -2141,6 +2428,46 @@ class MainWindow:
             except Exception:
                 pass
         return raw
+
+    def _store_lookup_maps(self, rows=None):
+        """Build local-ID and prefix lookups without querying once per product."""
+        rows = rows if rows is not None else self.db.rows("SELECT id,name,prefix FROM stores")
+        by_id = {}
+        prefix_candidates = {}
+        for row in rows:
+            name = str(row["name"] or "").strip()
+            if not name:
+                continue
+            by_id[str(row["id"])] = name
+            prefix = normalise_store_text(row["prefix"])
+            if prefix:
+                prefix_candidates.setdefault(prefix, set()).add(name)
+        # A duplicated prefix is ambiguous; do not guess which store owns a product.
+        by_prefix = {
+            prefix: next(iter(names))
+            for prefix, names in prefix_candidates.items()
+            if len(names) == 1
+        }
+        return by_id, by_prefix
+
+    def display_product_store(self, product, lookup_maps=None):
+        """Resolve product store IDs using its configured store prefix when available."""
+        raw = str(product["store"] or "").strip()
+        prefix = normalise_store_text(product["store_prefix"])
+        by_id, by_prefix = lookup_maps or self._store_lookup_maps()
+
+        # A configured prefix is the strongest clue when older imports stored a
+        # numeric store ID instead of the actual store name.
+        is_store_id = bool(raw) and raw.lstrip("+-").isdigit()
+        if prefix and prefix in by_prefix and (not raw or is_store_id):
+            return by_prefix[prefix]
+        if is_store_id:
+            # Use the lookup map first, then query the Stores table directly. This
+            # also handles signed IDs such as the special LOCAL USER store (-10).
+            return by_id.get(raw) or self.display_store_name(raw)
+        if raw:
+            return raw
+        return by_prefix.get(prefix, "")
 
     def _load_catalogue_tag_cache(self):
         """Read all CMS and user tags once for fast main-table rendering."""
@@ -2184,7 +2511,7 @@ class MainWindow:
                     value = " ".join(str(tag or "").split()).strip()
                     # Keep technical CMS labels out of the main catalogue's Tags column.
                     # The same exclusions are applied to tags stored directly on products.
-                    if key and value and value.casefold() not in {"default", "artist", "weblinks", "web links"} and not re.search(r"\.(duf|dsa|dbe|ds|pz2)$", value.casefold()):
+                    if key and value and value.casefold() not in {"default", "artist", "weblinks", "web links", "documents"} and not re.search(r"\.(duf|dsa|dbe|ds|pz2)$", value.casefold()):
                         cache.setdefault(key, []).append(value)
             except sqlite3.Error:
                 # The main catalogue remains usable if optional metadata is unavailable.
@@ -2246,13 +2573,14 @@ class MainWindow:
             )
             archive_counts = {int(item["product_id"]): int(item["archive_count"]) for item in counts}
 
+        store_maps = self._store_lookup_maps()
         for rowdata in rows:
             r = table.rowCount()
             table.insertRow(r)
             pid = int(rowdata["id"])
             archive_count = archive_counts.get(pid, 0)
             display_tags = self._display_tags_for_product(rowdata)
-            values = [pid, rowdata["name"], rowdata["creator"], self.display_store_name(rowdata["store"]),
+            values = [pid, rowdata["name"], rowdata["creator"], self.display_product_store(rowdata, store_maps),
                       rowdata["store_product_id"], rowdata["category"], display_tags,
                       f"{archive_count} file(s)"]
             for c, val in enumerate(values):
@@ -2267,16 +2595,126 @@ class MainWindow:
         table.resizeRowsToContents()
         table.setSortingEnabled(True)
 
+    def _dim_manifest_numbers(self):
+        """Return product numbers from manifests whose prefixes are configured in Stores."""
+        cached = getattr(self, "_dim_manifest_number_cache", None)
+        if cached is not None:
+            return cached
+        root = Path(self.settings.get(
+            "dim_manifest_root",
+            r"C:\Users\Public\Documents\DAZ 3D\InstallManager\ManifestFiles",
+        )).expanduser()
+        # Store prefixes are user-configurable; never assume a particular store prefix.
+        stores = self.db.rows("SELECT prefix FROM stores WHERE TRIM(prefix)<>''")
+        prefixes = {
+            str(row["prefix"] or "").strip().upper()
+            for row in stores
+            if str(row["prefix"] or "").strip()
+        }
+        numbers = set()
+        if root.is_dir() and prefixes:
+            try:
+                for manifest_path in root.glob("*.dsx"):
+                    parsed = self.parse_installer_stem(manifest_path.stem)
+                    if parsed and parsed["prefix"] in prefixes:
+                        numbers.add(parsed["number"])
+            except OSError:
+                numbers = set()
+        self._dim_manifest_number_cache = numbers
+        return numbers
+
+    def _has_dim_manifest(self, product):
+        """Return whether a matching DIM manifest exists for this product.
+
+        In CMS Only mode, the DIM manifest is the installation evidence:
+        DAZ CMS can retain product records after the product has been
+        uninstalled. Products without a matching manifest are not installed.
+        """
+        token = self.numeric_product_id(
+            product["store_product_id"] if "store_product_id" in product.keys() else ""
+        )
+        return bool(token and token in self._dim_manifest_numbers())
+
+    def product_is_installed_for_collection(self, product):
+        """Classify retained product records for Catalogue versus Product Collection."""
+        mode = self._catalogue_mode()
+        if mode == "installer_only":
+            return self.get_manual_installation_status(product) == 1
+
+        has_cms_identity = (
+            bool(str(product["cms_guid"] or "").strip())
+            if "cms_guid" in product.keys() else False
+        )
+        if not has_cms_identity:
+            return False
+
+        # A retained CMS name is not proof of installation. The matching DIM
+        # manifest is the installation signal, regardless of the CMS store row.
+        return self._has_dim_manifest(product)
+
+    def installed_products(self):
+        return [row for row in self.all_products() if self.product_is_installed_for_collection(row)]
+
+    def collection_products(self):
+        return [row for row in self.all_products() if not self.product_is_installed_for_collection(row)]
+
+    def refresh_product_collection(self):
+        rows = self.collection_products()
+        self.fill_table(self.ui.collectionProductsTable, rows)
+        self.ui.collectionRecordCountLabel.setText(f"{len(rows)} products")
+        self._collection_rows = rows
+        self.result_rows["collection"] = list(rows)
+        if self.view_stacks["collection"][0].currentIndex() == 1:
+            self.populate_thumbnail_grid("collection")
+
+    def search_product_collection(self):
+        term = self.ui.collectionSearchEdit.text().strip().casefold()
+        rows = self.collection_products()
+        if term:
+            metadata_keys = self._metadata_search_keys(term)
+            rows = [
+                row for row in rows
+                if term in " ".join(
+                    str(row[key] or "") for key in
+                    ("name", "creator", "store", "store_product_id", "category", "tags")
+                ).casefold()
+                or self._row_matches_metadata_keys(row, metadata_keys)
+            ]
+        self.fill_table(self.ui.collectionProductsTable, rows)
+        self.ui.collectionRecordCountLabel.setText(f"{len(rows)} matching products")
+        self._collection_rows = rows
+        self.result_rows["collection"] = list(rows)
+        if self.view_stacks["collection"][0].currentIndex() == 1:
+            self.populate_thumbnail_grid("collection")
+
+    def clear_product_collection_search(self):
+        self.ui.collectionSearchEdit.clear()
+        self.refresh_product_collection()
+
     def all_products(self):
-        return self.db.rows("SELECT * FROM products ORDER BY name COLLATE NOCASE")
+        # LOCAL USER is a synthetic DAZ CMS entry, not a catalogue product.
+        # Keep every other product record so uninstalling never deletes catalogue data.
+        return self.db.rows(
+            "SELECT * FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+        )
 
     def refresh_all(self):
-        # A refresh may follow CMS import or tag edits; reload the sidecar metadata once.
+        # Keep the details pane tied to the same product while the table is rebuilt.
+        # Re-populating the table can clear its selection, so the selection-change
+        # signal alone is not enough to refresh the pane after tag edits.
+        selected_details_id = getattr(self, "current_details_product_id", None)
+
+        # Refresh sidecar metadata and installation-status caches once per full page refresh.
         self._catalogue_tag_cache = None
-        rows = self.all_products()
+        self._manual_installation_status_cache = None
+        # DIM manifests can be added or removed while the app is running.
+        # Re-read them so Refresh immediately reclassifies installed products.
+        self._dim_manifest_number_cache = None
+        rows = self.installed_products()
         self.fill_table(self.ui.productsTable, rows)
         self.display_results("catalogue", rows)
         self.ui.recordCountLabel.setText(f"{len(rows)} products")
+        self.refresh_product_collection()
         current = self.ui.categoryCombo.currentText()
         self.load_cms_category_cache()
         self.ui.categoryCombo.blockSignals(True)
@@ -2287,10 +2725,27 @@ class MainWindow:
             self.ui.categoryCombo.setCurrentText(current)
         self.ui.categoryCombo.blockSignals(False)
         self.refresh_browse_subtypes(rows)
+        self.refresh_stores()
         self.backend_changed()
         tags_controller = getattr(self, "tags_tab_controller", None)
         if tags_controller is not None:
             tags_controller.refresh_products()
+
+        # Reload the details from the database/cache even if the same product remains
+        # selected (or table rebuilding cleared the selection event).
+        if selected_details_id is not None and any(
+            str(row["id"]) == str(selected_details_id) for row in rows
+        ):
+            self.show_product_details(selected_details_id)
+
+        selected_collection_details_id = getattr(
+            self, "current_collection_details_product_id", None
+        )
+        if selected_collection_details_id is not None and any(
+            str(row["id"]) == str(selected_collection_details_id)
+            for row in self._collection_rows
+        ):
+            self.show_collection_product_details(selected_collection_details_id)
 
     def _metadata_search_keys(self, term):
         """Return metadata product keys whose CMS categories/keywords or manual tags match."""
@@ -2328,17 +2783,21 @@ class MainWindow:
     def search_catalogue(self):
         term = self.ui.catalogueSearchEdit.text().strip()
         if not term:
-            self.display_results("catalogue", self.all_products())
+            rows = self.installed_products()
+            self.display_results("catalogue", rows)
+            self.ui.recordCountLabel.setText(f"{len(rows)} products")
             return
         like = f"%{term}%"
         rows = self.db.rows("""SELECT DISTINCT p.* FROM products p LEFT JOIN archives a ON a.product_id=p.id
-            WHERE p.name LIKE ? OR p.creator LIKE ? OR p.store LIKE ? OR p.category LIKE ?
-            OR p.tags LIKE ? OR p.store_product_id LIKE ? OR a.path LIKE ? ORDER BY p.name COLLATE NOCASE""",
+            WHERE (p.name LIKE ? OR p.creator LIKE ? OR p.store LIKE ? OR p.category LIKE ?
+            OR p.tags LIKE ? OR p.store_product_id LIKE ? OR a.path LIKE ?)
+            ORDER BY p.name COLLATE NOCASE""",
             (like, like, like, like, like, like, like))
+        rows = [row for row in rows if self.product_is_installed_for_collection(row)]
         found_ids = {int(row["id"]) for row in rows}
         metadata_keys = self._metadata_search_keys(term)
         if metadata_keys:
-            for row in self.all_products():
+            for row in self.installed_products():
                 if int(row["id"]) not in found_ids and self._row_matches_metadata_keys(row, metadata_keys):
                     rows.append(row)
                     found_ids.add(int(row["id"]))
@@ -2387,7 +2846,8 @@ class MainWindow:
             return
         sql = "SELECT p.* FROM products p WHERE " + " AND ".join(where)
         sql += " ORDER BY p.name COLLATE NOCASE"
-        self.display_results("advanced", self.db.rows(sql, params))
+        rows = [row for row in self.db.rows(sql, params) if self.product_is_installed_for_collection(row)]
+        self.display_results("advanced", rows)
 
     def clear_advanced(self):
         for name in ("advNameEdit", "advCreatorEdit", "advStoreEdit", "advCategoryEdit", "advTagsEdit", "advProductIdEdit", "advArchiveEdit"):
@@ -2421,29 +2881,21 @@ class MainWindow:
         ) / "metadata.sqlite3"
         paths_by_token = {}
         paths_by_name = {}
-        product_name_labels = set()
         approved_paths = {}
-        root_list = Path(__file__).resolve().parent / "data" / "root_categories.txt"
-        try:
-            for raw_path in root_list.read_text(encoding="utf-8").splitlines():
-                parts = [part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip()]
-                if not parts:
-                    continue
-                label = "/".join(parts)
-                normalised_parts = list(parts)
-                while normalised_parts and normalised_parts[0].casefold() in {"default", "content"}:
-                    normalised_parts.pop(0)
-                approved_paths["/".join(normalised_parts).casefold()] = label
-        except OSError:
-            approved_paths = {}
+        from reference_data import load_reference_data
+        for raw_path in load_reference_data().categories:
+            parts = [part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip()]
+            if not parts:
+                continue
+            label = "/".join(parts)
+            normalised_parts = list(parts)
+            while normalised_parts and normalised_parts[0].casefold() in {"default", "content"}:
+                normalised_parts.pop(0)
+            approved_paths["/".join(normalised_parts).casefold()] = label
         if metadata_db_path.is_file():
             connection = None
             try:
                 connection = sqlite3.connect(str(metadata_db_path))
-                for (product_name,) in connection.execute(
-                    "SELECT product_name FROM product_metadata WHERE product_name IS NOT NULL AND trim(product_name) <> ''"
-                ):
-                    product_name_labels.add(self._browse_normalise_label(product_name))
                 rows = connection.execute(
                     """SELECT pm.cms_token, pm.product_name, cp.category_path
                        FROM product_metadata pm
@@ -2473,7 +2925,6 @@ class MainWindow:
             except sqlite3.Error:
                 paths_by_token = {}
                 paths_by_name = {}
-                product_name_labels = set()
             finally:
                 if connection is not None:
                     connection.close()
@@ -2484,45 +2935,32 @@ class MainWindow:
         self._cms_category_paths_by_name = {
             key: sorted(set(values), key=str.casefold) for key, values in paths_by_name.items()
         }
-        self._cms_product_name_labels = product_name_labels
-
-        # Main types are the user's approved root categories, not DAZ Default Load labels.
-        self._cms_primary_type_by_token = {}
-        self._cms_primary_type_by_name = {}
-        for token, paths in self._cms_category_paths_by_token.items():
-            main_type = self._primary_allowed_category(paths)
-            if main_type:
-                self._cms_primary_type_by_token[token] = main_type
-        for name, paths in self._cms_category_paths_by_name.items():
-            main_type = self._primary_allowed_category(paths)
-            if main_type:
-                self._cms_primary_type_by_name[name] = main_type
         # Browse menus come from the user's complete approved hierarchy, not only
         # categories currently attached to products in the CMS cache.
         self._browse_approved_paths = sorted(set(approved_paths.values()), key=str.casefold)
-        self._cms_main_type_aliases = {
-            self._browse_normalise_label(self._browse_display_main(path.split("/", 1)[0])):
+        self._cms_main_types = sorted(
+            {
                 self._browse_display_main(path.split("/", 1)[0])
-            for path in self._browse_approved_paths
-        }
-        self._cms_main_types = sorted(set(self._cms_main_type_aliases.values()), key=str.casefold)
+                for path in self._browse_approved_paths
+            },
+            key=str.casefold,
+        )
 
         # The user's root list is authoritative for the catalogue's stored Type field too.
         # Clear legacy/imported types that are not one of the approved root categories.
         approved_roots = set()
         # Include roots from the full user list, even if no current product uses one.
-        root_list = Path(__file__).resolve().parent / "data" / "root_categories.txt"
-        try:
-            for raw_path in root_list.read_text(encoding="utf-8").splitlines():
-                cleaned = "/".join(part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip())
-                if cleaned:
-                    root = cleaned.split("/", 1)[0]
-                    approved_roots.add(root.casefold())
-                    # Display aliases such as Wardrobe -> Clothing are also valid
-                    # stored types and must not be blanked during refresh.
-                    approved_roots.add(self._browse_display_main(root).casefold())
-        except OSError:
-            pass
+        from reference_data import load_reference_data
+        for raw_path in load_reference_data().categories:
+            cleaned = "/".join(
+                part.strip() for part in raw_path.replace("\\", "/").split("/") if part.strip()
+            )
+            if cleaned:
+                root = cleaned.split("/", 1)[0]
+                approved_roots.add(root.casefold())
+                # Display aliases such as Wardrobe -> Clothing are also valid
+                # stored types and must not be blanked during refresh.
+                approved_roots.add(self._browse_display_main(root).casefold())
         if approved_roots:
             try:
                 # Installer-matched products may have user-defined folder Types that are
@@ -2693,7 +3131,7 @@ class MainWindow:
         subtype = self.ui.browseSubtypeCombo.currentText()
         third_level = self.ui.browseThirdLevelCombo.currentText()
         term = self.ui.browseSearchEdit.text().strip().casefold()
-        all_rows = self.all_products()
+        all_rows = self.installed_products()
         if cat and cat != "All Categories":
             all_rows = [row for row in all_rows if self._browse_row_matches_main_type(row, cat)]
         if subtype and subtype != "All Types":
@@ -2740,9 +3178,10 @@ class MainWindow:
     def load_designer_tabs(self):
         """Replace main-window placeholders with independently editable Designer forms."""
         tab_specs = (
-            ("catalogueTab", "CatalogueTab.ui", "Catalogue"),
+            ("dazCMSTab", "dazCMSTab.ui", "Daz CMS Installs"),
+            ("productCatalogueTab", "ProductCatalogueTab.ui", "Product Catalogue"),
             ("advancedSearchTab", "AdvancedSearchTab.ui", "Advanced Search"),
-            ("browseTab", "BrowseByTypeTab.ui", "Browse by Type"),
+            ("browseTab", "BrowseByTypeTab.ui", "Category Browser"),
             ("settingsTab", "SettingsTab.ui", "Settings"),
         )
         selected_index = self.ui.mainTabs.currentIndex()
@@ -3051,8 +3490,25 @@ class MainWindow:
         """Normalise product names for case-insensitive, whitespace-tolerant matching."""
         return " ".join(str(value or "").split()).casefold()
 
+    def _catalogue_mode(self):
+        """Return the selected catalogue mode, tolerating unreliable Qt item data."""
+        combo = getattr(self.ui, "catalogueModeCombo", None)
+        if combo is not None:
+            selected = str(combo.currentData() or "")
+            if selected in ("cms_only", "installer_only"):
+                return selected
+            label = combo.currentText().strip().casefold()
+            if label == "cms only":
+                return "cms_only"
+            if label == "installer files only":
+                return "installer_only"
+        return "installer_only" if str(self.settings.get("catalogue_mode", "cms_only")) == "installer_only" else "cms_only"
+
     def preload_cms_installation_cache(self):
         """Queue a non-blocking read of the installed product-name list."""
+        if self._catalogue_mode() == "installer_only":
+            self._installed_cms_names = None
+            return
         if self._cms_installation_cache_loading:
             return
         self._cms_installation_cache_loading = True
@@ -3077,6 +3533,7 @@ class MainWindow:
         self._cms_installation_cache_worker = None
         if names is not None:
             self._installed_cms_names = set(names)
+            self._dim_manifest_number_cache = None
             self.ui.statusLabel.setText(
                 f"DAZ CMS installation status ready ({len(self._installed_cms_names):,} product names cached)."
             )
@@ -3085,26 +3542,59 @@ class MainWindow:
                     dialog.update_installation_status()
                 except RuntimeError:
                     pass
+            self.refresh_all()
         else:
             # Do not cache failures: a later explicit refresh or status request can retry.
             self._installed_cms_names = None
             self.ui.statusLabel.setText(f"DAZ CMS installation-status preload failed: {error}")
 
-    def refresh_installation_status(self):
-        """Invalidate and refresh the DAZ CMS product list in the background."""
-        self._installed_cms_names = None
-        self._cms_installation_cache_loading = False
-        current_id = getattr(self, "current_details_product_id", None)
-        probe_name = ""
-        if current_id is not None:
-            try:
-                rows = self.db.rows("SELECT name FROM products WHERE id=?", (int(current_id),))
-                if rows:
-                    probe_name = str(rows[0]["name"] or "")
-            except Exception:
-                pass
-        self.ui.statusLabel.setText("Refreshing DAZ CMS installation status in the background…")
-        self.preload_cms_installation_cache()
+    @staticmethod
+    def _installation_status_key(product):
+        """Stable identity for manual status, independent of catalogue row IDs."""
+        guid = str(product["cms_guid"] or "").strip() if "cms_guid" in product.keys() else ""
+        store = str(product["store"] or "").strip().casefold()
+        token = str(product["store_product_id"] or "").strip().casefold()
+        name = MainWindow._normalise_product_name(product["name"] if "name" in product.keys() else "")
+        identity = ("cms:" + guid.casefold()) if guid else "|".join((store, token, name))
+        return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    def get_manual_installation_status(self, product):
+        cache = getattr(self, "_manual_installation_status_cache", None)
+        if cache is None:
+            cache = {
+                str(row["product_key"]): int(row["status"])
+                for row in self.db.rows("SELECT product_key, status FROM user_installation_status")
+            }
+            self._manual_installation_status_cache = cache
+        return cache.get(self._installation_status_key(product))
+
+    def set_manual_installation_status(self, product, status):
+        key = self._installation_status_key(product)
+        if status is None:
+            self.db.execute("DELETE FROM user_installation_status WHERE product_key=?", (key,))
+            cache = getattr(self, "_manual_installation_status_cache", None)
+            if cache is not None:
+                cache.pop(key, None)
+            return
+        self.db.execute("DELETE FROM user_installation_status WHERE product_key=?", (key,))
+        self.db.execute(
+            "INSERT INTO user_installation_status (product_key, status) VALUES (?, ?)",
+            (key, int(status)),
+        )
+        cache = getattr(self, "_manual_installation_status_cache", None)
+        if cache is not None:
+            cache[key] = int(status)
+
+    def installation_status_for_product(self, product):
+        """Apply the selected mode's CMS/manual installation-status rules."""
+        mode = self._catalogue_mode()
+        if mode == "installer_only":
+            manual = self.get_manual_installation_status(product)
+            return "✓ Installed" if manual == 1 else "✗ Not Installed" if manual == 0 else "✗ Not marked installed"
+        status = self.cms_installation_status(str(product["name"] or ""))
+        if status == "✓ Installed" and not self._has_dim_manifest(product):
+            return "✗ Not installed — DIM manifest missing"
+        return status
 
     def cms_installation_status(self, product_name):
         """Return installation status using DAZ CMS tblProduct.fldProductName.
@@ -3113,6 +3603,8 @@ class MainWindow:
         Refresh Install Status. A failed CMS connection is not cached, so the
         next request can retry. Individual content files are not inspected.
         """
+        if self._catalogue_mode() == "installer_only":
+            return "Unavailable in Installer-only mode"
         if self._installed_cms_names is None:
             if self._cms_installation_cache_loading:
                 return "… Checking DAZ CMS"
@@ -3218,6 +3710,19 @@ class MainWindow:
             raise RuntimeError(
                 f"DAZ CMS table '{schema}.{table_name}' contains no content roots."
             )
+
+        # Persist the last successfully read roots for thumbnail workers, which must
+        # not open their own CMS database connections. This is local app configuration;
+        # the DAZ CMS itself remains read-only.
+        try:
+            self.settings["cms_content_roots"] = roots
+            SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
+            configured_cms_content_roots.cache_clear()
+        except (OSError, TypeError, ValueError):
+            # A settings-write failure must not interrupt CMS import or connection tests.
+            pass
+
         return [Path(root).expanduser() for root in roots]
 
     def get_cms_product_base_categories(self, conn, schema):
@@ -3337,10 +3842,10 @@ class MainWindow:
             event_loop.quit()
 
     def import_cms_products(self, update_only=False):
-        if str(self.settings.get("catalogue_mode", "cms_and_installers")) == "installer_only":
+        if self._catalogue_mode() == "installer_only":
             QMessageBox.information(
                 self.ui, "DAZ CMS Disabled",
-                "This catalogue is set to Installer files only. DAZ CMS import is disabled in this mode. "
+                "This catalogue is set to Installer Files Only. DAZ CMS import is disabled in this mode. "
                 "Change Catalogue data sources in Settings to use DAZ CMS metadata."
             )
             return
@@ -3363,6 +3868,19 @@ class MainWindow:
                     raise RuntimeError("The CMS product table is missing expected columns: " + ", ".join(missing))
                 cur.execute(f"SELECT id, name, store_id, token, artists, description, guid, thumbnail_path FROM \"{schema}\".\"product\" ORDER BY name")
                 cms_rows = cur.fetchall()
+                # DAZ CMS reserves product ID -10 for the synthetic LOCAL USER entry.
+                # Do not import it as a normal catalogue product.
+                cms_rows = [
+                    row for row in cms_rows
+                    if str(row[0]).strip() != "-10"
+                    and not (
+                        str(row[1] or "").strip().casefold() == "local user"
+                        and str(row[2] or "").strip() == "-10"
+                    )
+                ]
+                # Keep every CMS product record in the catalogue. Installation status is
+                # determined separately when deciding which page displays each product.
+
                 # Best-effort mapping of numeric store IDs to names, using only verified table/column names.
                 store_map = {}
                 cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=%s AND table_type='BASE TABLE'", (schema,))
@@ -3570,7 +4088,7 @@ class MainWindow:
                 if not name:
                     skipped += 1
                     continue
-                # Do not assign DAZ Runtime/Support thumbnails. Installer Matching is
+                # Do not assign DAZ Runtime/Support thumbnails. Scan Installers is
                 # the sole automatic source of product artwork; unmatched products stay blank.
                 resolved_thumb = ""
                 status = "Awaiting installer image match"
@@ -3654,16 +4172,23 @@ class MainWindow:
                     existing = self.db.rows("SELECT id FROM products WHERE lower(name)=lower(?) AND store_product_id=? LIMIT 1", (name, str(token)))
                 if existing:
                     skipped += 1
+                    existing_id = int(existing[0]["id"])
+                    # Refresh the CMS identity even when the product was originally
+                    # matched by name/token and had no GUID stored in the catalogue.
+                    self.db.execute(
+                        "UPDATE products SET cms_guid=?, cms_store_id=? WHERE id=?",
+                        (str(guid or ""), str(store_id or ""), existing_id),
+                    )
                     # Installer-folder Type is authoritative whenever a matched archive exists.
                     installer_type = self._installer_type_for_product(existing[0]["id"])
                     if installer_type:
                         category, subtype = installer_type
                         self.db.execute(
                             "UPDATE products SET category=?, category_subtype=? WHERE id=?",
-                            (category, subtype, existing[0]["id"])
+                            (category, subtype, existing_id)
                         )
                     # CMS may enrich metadata but must not overwrite installer-folder Types.
-                    current = self.db.rows("SELECT category,category_subtype,store,store_prefix,tags FROM products WHERE id=?", (existing[0]["id"],))
+                    current = self.db.rows("SELECT category,category_subtype,store,store_prefix,tags FROM products WHERE id=?", (existing_id,))
                     if current:
                         updates = {}
                         if category and not installer_type and (
@@ -3684,7 +4209,7 @@ class MainWindow:
                             prefixes_assigned += 1
                         if updates:
                             assignments = ", ".join(f"{column}=?" for column in updates)
-                            self.db.execute(f"UPDATE products SET {assignments} WHERE id=?", tuple(updates.values()) + (existing[0]["id"],))
+                            self.db.execute(f"UPDATE products SET {assignments} WHERE id=?", tuple(updates.values()) + (existing_id,))
                 else:
                     # Import only into the catalogue DB. No SQL writes are sent to the DAZ CMS.
                     self.db.execute("""INSERT INTO products
@@ -3707,6 +4232,8 @@ class MainWindow:
                 for c, value in enumerate(record): self.cmsReport.setItem(r, c, QTableWidgetItem(value))
             self.cmsReport.resizeRowsToContents()
             self.cmsReport.setSortingEnabled(True)
+
+            # Product records remain in the database; refresh classifies them into the two pages.
             self.refresh_all()
             self.refresh_stores()
             self.cmsSummary.setText(
@@ -3715,10 +4242,10 @@ class MainWindow:
                 f"already present/skipped: {skipped:,}; stores assigned/filled: {stores_assigned:,}; "
                 f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
-                f"DAZ CMS connection remained read-only. "
+                + f"DAZ CMS connection remained read-only. "
                 + "Main Types, subtypes and CMS keywords are restricted to the user's supplied allowlists. "
                 + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
-                + "Runtime/Support artwork is not assigned; run Installer Matching to locate suitable product images."
+                + "Runtime/Support artwork is not assigned; run Scan Installers to locate suitable product images."
             )
             QMessageBox.information(self.ui, "CMS catalogue operation complete", self.cmsSummary.text())
         except Exception as exc:
@@ -3732,46 +4259,7 @@ class MainWindow:
     @staticmethod
     def xml_values(root):
         """Return XML values keyed by case-folded tag name, ignoring namespaces."""
-        result = {}
-        for node in root.iter():
-            tag = node.tag.rsplit("}", 1)[-1].casefold() if isinstance(node.tag, str) else ""
-            value = node.attrib.get("VALUE", node.attrib.get("Value", ""))
-            if value and tag and tag not in result:
-                result[tag] = value.strip()
-        return result
-
-    @staticmethod
-    def path_category(install_path):
-        # DIM UserInstallPath is commonly a content-library subfolder such as E:/_Daz/Characters.
-        # Use the final folder name as a useful initial product type; users can refine it later.
-        cleaned = str(install_path or "").strip().rstrip("\\/")
-        return Path(cleaned.replace("\\", "/")).name if cleaned else ""
-
-    def support_metadata_for_roots(self, roots):
-        found = {}
-        seen = set()
-        for root_path in roots:
-            root = Path(str(root_path).strip().strip('"'))
-            support = root / "Runtime" / "Support"
-            if not support.is_dir():
-                continue
-            for path in support.rglob("*.dsx"):
-                key = str(path).casefold()
-                if key in seen: continue
-                seen.add(key)
-                try: values = self.xml_values(ET.parse(path).getroot())
-                except (ET.ParseError, OSError): continue
-                product_name = values.get("productname", "").strip()
-                if not product_name: product_name = path.stem
-                install_path = values.get("userinstallpath", "").strip()
-                entry = {"name": product_name, "store_id": values.get("storeid", "").strip(),
-                         "vendor": values.get("vendor", "").strip(),
-                         "product_token": values.get("producttoken", "").strip(),
-                         "category": self.path_category(install_path), "path": str(path),
-                         "support_stem": path.stem}
-                # Match by normalized product name, and retain multiple matches so ambiguity is visible.
-                found.setdefault(product_name.casefold().strip(), []).append(entry)
-        return found
+        return _xml_values_from_tree(root)
 
     def add_store_tab(self):
         """Load the Designer-built Stores tab and connect its existing behaviour."""
@@ -3818,27 +4306,33 @@ class MainWindow:
         self.refresh_stores()
 
     def refresh_stores(self):
-        if not hasattr(self, "storesTable"): return
-        rows = self.db.rows("""
-            SELECT s.id, s.name, s.prefix, COUNT(p.id) AS product_count
-            FROM stores AS s
-            LEFT JOIN products AS p
-              ON lower(trim(COALESCE(p.store, ''))) = lower(trim(s.name))
-            GROUP BY s.id, s.name, s.prefix
-            ORDER BY lower(s.name)
-        """)
+        if not hasattr(self, "storesTable"):
+            return
+        rows = self.db.rows("SELECT id,name,prefix FROM stores ORDER BY lower(name)")
+        store_maps = self._store_lookup_maps(rows)
+        products = self.db.rows("SELECT store,store_prefix FROM products")
+        product_counts = {}
+        for product in products:
+            name = self.display_product_store(product, store_maps)
+            key = normalise_store_text(name)
+            if key:
+                product_counts[key] = product_counts.get(key, 0) + 1
+
         self.storesTable.setSortingEnabled(False)
         self.storesTable.setRowCount(0)
         for record in rows:
-            r = self.storesTable.rowCount(); self.storesTable.insertRow(r)
-            for c, key in enumerate(("id", "name", "prefix", "product_count")):
-                item = SortableTableWidgetItem(str(record[key] or ""))
+            r = self.storesTable.rowCount()
+            self.storesTable.insertRow(r)
+            count = product_counts.get(normalise_store_text(record["name"]), 0)
+            values = (record["id"], record["name"], record["prefix"], count)
+            for c, value in enumerate(values):
+                item = SortableTableWidgetItem(str(value or ""))
                 if c == 0:
-                    item.setData(Qt.ItemDataRole.UserRole, int(record[key] or 0))
-                elif c == 2 and str(record[key] or "").strip().isdigit():
-                    item.setData(Qt.ItemDataRole.UserRole, int(str(record[key]).strip()))
+                    item.setData(Qt.ItemDataRole.UserRole, int(value or 0))
+                elif c == 2 and str(value or "").strip().isdigit():
+                    item.setData(Qt.ItemDataRole.UserRole, int(str(value).strip()))
                 elif c == 3:
-                    item.setData(Qt.ItemDataRole.UserRole, int(record[key] or 0))
+                    item.setData(Qt.ItemDataRole.UserRole, int(value or 0))
                 self.storesTable.setItem(r, c, item)
         self.storesTable.setSortingEnabled(True)
 
@@ -3871,6 +4365,7 @@ class MainWindow:
                     self.db.execute("INSERT INTO stores(name,prefix) VALUES (?,?)", (name, prefix))
         except Exception as exc:
             QMessageBox.warning(self.ui, "Could not save store", str(exc)); return
+        self._dim_manifest_number_cache = None
         self.refresh_stores(); self.clear_store_fields()
         self.ui.statusLabel.setText(f"Store '{name}' saved.")
 
@@ -3882,6 +4377,7 @@ class MainWindow:
         name = self.storesTable.item(row, 1).text()
         if QMessageBox.question(self.ui, "Delete store", f"Delete the store definition '{name}'? Existing product records will not be deleted.") != QMessageBox.StandardButton.Yes: return
         self.db.execute("DELETE FROM stores WHERE id=?", (store_id,))
+        self._dim_manifest_number_cache = None
         self.refresh_stores(); self.clear_store_fields()
 
     def store_match_for_identifier(self, identifier):
@@ -3900,21 +4396,21 @@ class MainWindow:
         return {"name": store["name"], "prefix": store["prefix"]}
 
     def add_installer_tab(self):
-        """Load the Designer-built Installer Matching tab and connect its behaviour."""
+        """Load the Designer-built Scan Installers tab and connect its behaviour."""
         # Replace the Designer placeholder instead of appending a duplicate tab.
         placeholder = self.ui.installerMatchingTab
         index = self.ui.mainTabs.indexOf(placeholder)
         if index < 0:
-            raise RuntimeError("MainWindow.ui is missing the Installer Matching tab placeholder.")
+            raise RuntimeError("MainWindow.ui is missing the Scan Installers tab placeholder.")
         self.installerTab = load_ui("InstallerMatchingTab.ui")
         self.ui.mainTabs.removeTab(index)
-        self.ui.mainTabs.insertTab(index, self.installerTab, "Installer Matching")
+        self.ui.mainTabs.insertTab(index, self.installerTab, "Scan Installers")
         placeholder.deleteLater()
         self.ui.installerMatchingTab = self.installerTab
         def widget(widget_type, name):
             result = self.installerTab.findChild(widget_type, name)
             if result is None:
-                raise RuntimeError(f"InstallerMatchingTab.ui is missing required widget: {name}")
+                raise RuntimeError(f"Scan Installers UI is missing required widget: {name}")
             return result
 
         self.installerRootEdit = widget(QLineEdit, "installerRootEdit")
@@ -3924,9 +4420,7 @@ class MainWindow:
         self.installerSummary = widget(QLabel, "installerSummary")
         self.installerReport = widget(QTableWidget, "installerReport")
         browse = widget(QPushButton, "browseInstallerRootButton")
-        mapping_button = QPushButton("Manage Type Mappings…", self.installerTab)
-        mapping_button.setToolTip("Map installer-folder names to catalogue Types and optional subtypes.")
-        self.installerTab.findChild(QHBoxLayout, "installerActionsLayout").addWidget(mapping_button)
+        mapping_button = widget(QPushButton, "manageTypeMappingsButton")
         mapping_button.clicked.connect(self.manage_installer_type_mappings)
         copy_selected_button = widget(QPushButton, "copySelectedInstallerRowsButton")
         copy_all_button = widget(QPushButton, "copyAllInstallerRowsButton")
@@ -4179,9 +4673,12 @@ class MainWindow:
 
     @staticmethod
     def image_pixel_area(candidate):
-        """Return image pixel area for consistently choosing the largest artwork."""
-        image = QPixmap(str(candidate))
-        return image.width() * image.height()
+        """Read image dimensions without fully decoding large artwork files."""
+        reader = QImageReader(str(candidate))
+        size = reader.size()
+        if not size.isValid():
+            return 0
+        return size.width() * size.height()
 
     @staticmethod
     def filename_key(value):
@@ -4195,223 +4692,512 @@ class MainWindow:
 
     @staticmethod
     def parse_installer_stem(stem):
-        # Typical names: IM00007972-01_DIRECTORsCUTTinPanAlley
+        # Typical names: PREFIX00007972-01_DIRECTORsCUTTinPanAlley
         match = re.match(r"^([A-Za-z]+)(\d+)-\d+_(.+)$", stem)
         if not match:
             return None
         prefix, product_number, product_name = match.groups()
         return {"prefix": prefix.upper(), "number": str(int(product_number)), "name": product_name}
 
-    def refresh_images_from_saved_archive_paths(self, show_message=True):
-        """Find sibling artwork for archive paths already stored in the catalogue, without rematching installers."""
-        image_exts = {".jpg", ".jpeg", ".png", ".webp"}
-        archive_rows = self.db.rows("SELECT product_id, path FROM archives ORDER BY product_id, path")
-        if not archive_rows:
-            QMessageBox.information(
-                self.ui, "Refresh installer images",
-                "No saved archive paths were found. Run Installer Matching once to record archive paths first."
+    @staticmethod
+    def read_installer_archive_metadata(archive_path):
+        """Read product metadata from a ZIP without extracting its contents."""
+        archive_path = Path(archive_path)
+        parsed_name = MainWindow.parse_installer_stem(archive_path.stem)
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            members = [
+                name for name in archive.namelist()
+                if not name.endswith("/")
+            ]
+            normalized_members = [
+                (name, name.replace("\\", "/").casefold().lstrip("/"))
+                for name in members
+            ]
+            product_files = [
+                (name, normalized)
+                for name, normalized in normalized_members
+                if normalized.endswith("/runtime/support/product.dsx")
+                or normalized == "runtime/support/product.dsx"
+            ]
+            supplement_files = [
+                (name, normalized)
+                for name, normalized in normalized_members
+                if normalized == "supplement.dsx"
+                or normalized.endswith("/supplement.dsx")
+            ]
+
+            def choose_member(candidates):
+                if not candidates:
+                    return None
+                # Prefer the shortest path (usually the archive's canonical metadata file).
+                return sorted(candidates, key=lambda item: (item[1].count("/"), len(item[1]), item[1]))[0][0]
+
+            product_member = choose_member(product_files)
+            supplement_member = choose_member(supplement_files)
+            product_values = (
+                MainWindow.xml_values(ET.fromstring(archive.read(product_member)))
+                if product_member else {}
             )
-            return
-
-        # Only inspect folders referenced by saved archive paths, rather than recursively
-        # walking the entire installer collection again.
-        folder_images = {}
-        updated = 0
-        missing = 0
-        for row in archive_rows:
-            archive_path = Path(str(row["path"] or "")).expanduser()
-            if not archive_path.is_file():
-                missing += 1
-                continue
-            folder = archive_path.parent
-            folder_key = str(folder).casefold()
-            if folder_key not in folder_images:
-                by_stem = {}
-                try:
-                    for candidate in folder.iterdir():
-                        if candidate.is_file() and candidate.suffix.casefold() in image_exts:
-                            by_stem.setdefault(self.filename_key(candidate.stem), []).append(candidate)
-                except OSError:
-                    pass
-                folder_images[folder_key] = by_stem
-
-            image_candidates = folder_images[folder_key].get(self.filename_key(archive_path.stem), [])
-            if not image_candidates:
-                continue
-
-            image_candidates.sort(key=self.image_pixel_area, reverse=True)
-            image_path = str(image_candidates[0])
-            existing = self.db.rows(
-                "SELECT detail_image_path, thumbnail_path FROM products WHERE id=? LIMIT 1",
-                (row["product_id"],)
+            supplement_values = (
+                MainWindow.xml_values(ET.fromstring(archive.read(supplement_member)))
+                if supplement_member else {}
             )
-            if not existing:
-                continue
-            current_detail = str(existing[0]["detail_image_path"] or "").strip()
-            current_thumbnail = str(existing[0]["thumbnail_path"] or "").strip()
-            # Installer-folder artwork is the preferred product image. Replace support/CMS
-            # thumbnails and older valid paths when a matching sibling image is available.
-            if current_detail != image_path or current_thumbnail != image_path:
-                self.db.execute(
-                    "UPDATE products SET detail_image_path=?, thumbnail_path=? WHERE id=?",
-                    (image_path, image_path, row["product_id"])
-                )
-                updated += 1
 
-        self.refresh_all()
-        summary = (
-            f"Checked {len(archive_rows):,} saved archive path(s). Updated image paths: {updated:,}. "
-            f"Archive files missing from disk: {missing:,}. Existing valid detail-image paths were kept."
+        def first(values, *keys):
+            for key in keys:
+                value = str(values.get(key.casefold(), "") or "").strip()
+                if value:
+                    return value
+            return ""
+
+        name = (
+            first(product_values, "productname", "name")
+            or first(supplement_values, "productname", "name")
+            or (parsed_name["name"] if parsed_name else "")
         )
+        token = first(
+            product_values, "producttoken", "storeproductid", "storeproducttoken", "token"
+        )
+        # The filename prefix is store-specific; any parsed installer SKU can
+        # supply the numeric product ID when the archive metadata omits it.
+        if not token and parsed_name:
+            token = parsed_name["number"]
+        store = first(product_values, "store", "storename", "vendor")
+        creator = first(product_values, "artist", "artists", "creator")
+        description = (
+            first(product_values, "description", "longdescription")
+            or first(supplement_values, "description", "longdescription")
+        )
+        global_id = first(product_values, "globalid", "globalguid", "guid")
+
+        return {
+            "name": name,
+            "creator": creator,
+            "store": store,
+            "store_product_id": token,
+            "description": description,
+            "installer_global_id": global_id,
+            "has_product_metadata": bool(product_member),
+            "has_supplement_metadata": bool(supplement_member),
+        }
+
+    def _populate_installer_report(self, report):
+        """Replace the installer report rows while sorting is temporarily disabled."""
+        self.installerReport.setSortingEnabled(False)
+        self.installerReport.setRowCount(0)
+        for values in report:
+            row = self.installerReport.rowCount()
+            self.installerReport.insertRow(row)
+            for col, value in enumerate(values):
+                self.installerReport.setItem(
+                    row, col, SortableTableWidgetItem(str(value))
+                )
+        self.installerReport.setSortingEnabled(True)
+
+    def import_installer_products(self, root=None, update_only=False, show_message=True):
+        """Import product records from installer ZIP metadata without connecting to CMS.
+
+        Product.dsx supplies detailed identity fields where available; Supplement.dsx
+        is a fallback for the product name. Compatibility ProductTags are deliberately
+        not imported as user-facing catalogue tags.
+        """
+        if self._catalogue_mode() != "installer_only":
+            summary = "Select Installer Files as the catalogue source before importing installer archives."
+            if show_message:
+                QMessageBox.information(self.ui, "Installer Files Import", summary)
+            return summary
+
+        if root is not None:
+            root_value = root
+        elif hasattr(self, "installerRootEdit"):
+            root_value = self.installerRootEdit.text().strip()
+        else:
+            root_value = self.settings.get("installer_root", "")
+        root_path = Path(str(root_value or "").strip()).expanduser()
+        if not str(root_value or "").strip() or not root_path.is_dir():
+            summary = "Choose an existing installer folder before importing installer archives."
+            if show_message:
+                QMessageBox.warning(self.ui, "Installer Files Import", summary)
+            return summary
+
+        self.settings["installer_root"] = str(root_path)
+        if root is None and hasattr(self, "installerRootEdit"):
+            self.save_installer_root()
+        archives = sorted(
+            (path for path in root_path.rglob("*") if path.is_file() and path.suffix.casefold() == ".zip"),
+            key=lambda path: str(path).casefold()
+        )
+        products = [
+            dict(row) for row in self.db.rows(
+                "SELECT id, name, store, store_product_id, store_prefix, creator, category, "
+                "category_subtype, description, installer_global_id FROM products "
+                "WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+            )
+        ]
+        stores = self.db.rows("SELECT name, prefix FROM stores")
+        store_prefix_by_name = {
+            self.filename_key(row["name"]): str(row["prefix"] or "").strip().upper()
+            for row in stores if self.filename_key(row["name"])
+        }
+        imported = updated = skipped = failed = 0
+        report = []
+
+        for archive_index, archive_path in enumerate(archives, 1):
+            if archive_index == 1 or archive_index % 25 == 0:
+                self.installerSummary.setText(
+                    f"Reading installer metadata: {archive_index:,} of {len(archives):,}…"
+                )
+                QApplication.processEvents()
+            try:
+                metadata = self.read_installer_archive_metadata(archive_path)
+            except (OSError, zipfile.BadZipFile, ET.ParseError, RuntimeError, ValueError) as exc:
+                failed += 1
+                report.append((archive_path.name, f"Unreadable archive metadata: {exc}", str(archive_path), ""))
+                continue
+
+            name = str(metadata["name"] or "").strip()
+            if not name:
+                skipped += 1
+                report.append((archive_path.name, "No product name in archive metadata or filename", str(archive_path), ""))
+                continue
+
+            token_key = self.numeric_product_id(metadata["store_product_id"])
+            store_key = self.filename_key(metadata["store"])
+            name_key = self.filename_key(name)
+            candidates = []
+            for product in products:
+                existing_token = self.numeric_product_id(product["store_product_id"])
+                existing_store = self.filename_key(product["store"])
+                existing_name = self.filename_key(product["name"])
+                same_store = not store_key or not existing_store or store_key == existing_store
+                if token_key and existing_token == token_key and same_store:
+                    candidates.append((2 if existing_name == name_key else 1, product))
+                elif existing_name == name_key and same_store and (
+                    not token_key or not existing_token
+                ):
+                    candidates.append((1, product))
+
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            if len(candidates) > 1 and candidates[0][0] == candidates[1][0]:
+                skipped += 1
+                report.append((name, "Ambiguous existing catalogue match", str(archive_path), ""))
+                continue
+
+            product = candidates[0][1] if candidates else None
+            if product is None and update_only:
+                skipped += 1
+                report.append((name, "Not imported in update-only mode", str(archive_path), ""))
+                continue
+
+            if product is None:
+                store_name = str(metadata["store"] or "").strip()
+                store_prefix = store_prefix_by_name.get(self.filename_key(store_name), "")
+                self.db.execute(
+                    "INSERT INTO products "
+                    "(name, creator, store, store_product_id, store_prefix, category, category_subtype, "
+                    "tags, thumbnail_path, description, cms_guid, cms_store_id, cms_thumbnail_path, "
+                    "thumbnail_status, installer_global_id) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        name, str(metadata["creator"] or "").strip(), store_name,
+                        str(metadata["store_product_id"] or "").strip(), store_prefix,
+                        "", "", "", "", str(metadata["description"] or "").strip(),
+                        "", "", "", "Awaiting installer image match",
+                        str(metadata["installer_global_id"] or "").strip(),
+                    )
+                )
+                inserted = self.db.rows("SELECT id FROM products ORDER BY id DESC LIMIT 1")
+                if not inserted:
+                    failed += 1
+                    report.append((name, "Insert did not return a product ID", str(archive_path), ""))
+                    continue
+                product_id = int(inserted[0]["id"])
+                imported += 1
+                product = {
+                    "id": product_id, "name": name, "store": metadata["store"],
+                    "store_product_id": metadata["store_product_id"],
+                    "store_prefix": store_prefix, "creator": metadata["creator"],
+                    "category": "", "category_subtype": "",
+                    "description": metadata["description"],
+                    "installer_global_id": metadata["installer_global_id"],
+                }
+                products.append(product)
+                status = "Imported from installer metadata"
+            else:
+                product_id = int(product["id"])
+                updates = {}
+                fillable = {
+                    "creator": str(metadata["creator"] or "").strip(),
+                    "store": str(metadata["store"] or "").strip(),
+                    "store_product_id": str(metadata["store_product_id"] or "").strip(),
+                    "store_prefix": store_prefix_by_name.get(self.filename_key(metadata["store"]), ""),
+                    "description": str(metadata["description"] or "").strip(),
+                    "installer_global_id": str(metadata["installer_global_id"] or "").strip(),
+                }
+                for column, value in fillable.items():
+                    if value and not str(product[column] or "").strip():
+                        updates[column] = value
+                if updates:
+                    assignments = ", ".join(f"{column}=?" for column in updates)
+                    self.db.execute(
+                        f"UPDATE products SET {assignments} WHERE id=?",
+                        tuple(updates.values()) + (product_id,)
+                    )
+                    updated += 1
+                status = "Existing product matched"
+
+            existing_archive = self.db.rows(
+                "SELECT id FROM archives WHERE product_id=? AND path=? LIMIT 1",
+                (product_id, str(archive_path))
+            )
+            if not existing_archive:
+                self.db.execute(
+                    "INSERT INTO archives(product_id, path) VALUES (?,?)",
+                    (product_id, str(archive_path))
+                )
+            installer_type = self._installer_type_for_product(product_id)
+            if installer_type:
+                mapped_type, subtype = installer_type
+                current_category = str(product["category"] or "").strip()
+                current_subtype = str(product["category_subtype"] or "").strip()
+                if current_category != mapped_type or current_subtype != subtype:
+                    self.db.execute(
+                        "UPDATE products SET category=?, category_subtype=? WHERE id=?",
+                        (mapped_type, subtype, product_id)
+                    )
+                    product["category"] = mapped_type
+                    product["category_subtype"] = subtype
+            report.append((name, status, str(archive_path), str(metadata["installer_global_id"] or "")))
+
+        summary = (
+            f"Installer Files import complete. ZIP archives checked: {len(archives):,}; "
+            f"new products: {imported:,}; existing products enriched: {updated:,}; "
+            f"skipped: {skipped:,}; archive errors: {failed:,}. No CMS connection was used."
+        )
+        MainWindow._populate_installer_report(self, report)
+        self.installerSummary.setText(summary)
+        self.refresh_all()
+        self.refresh_stores()
         if show_message:
-            QMessageBox.information(self.ui, "Refresh installer images", summary)
+            QMessageBox.information(self.ui, "Installer Files Import", summary)
         return summary
 
+    @staticmethod
+    def match_installer_archive_to_product(archive_stem, products):
+        """Return a unique existing product match for a DAZ installer filename."""
+        parsed = MainWindow.parse_installer_stem(archive_stem)
+        if not parsed:
+            return None, "Unrecognised filename"
+
+        archive_name_key = MainWindow.filename_key(parsed["name"])
+        candidates = []
+        for product in products:
+            product_number = MainWindow.numeric_product_id(product["store_product_id"])
+            product_name_key = MainWindow.filename_key(product["name"])
+            number_match = bool(product_number and product_number == parsed["number"])
+            name_match = bool(archive_name_key and product_name_key == archive_name_key)
+            if not number_match and not name_match:
+                continue
+            # Product number is the strongest identifier; an exact normalized name
+            # breaks ties and also supports products whose store ID is missing.
+            score = (100 if number_match else 0) + (50 if name_match else 0)
+            candidates.append((score, product))
+        if not candidates:
+            return None, "No product match"
+
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        if len(candidates) > 1 and candidates[0][0] == candidates[1][0]:
+            return None, "Ambiguous product match"
+        return candidates[0][1], "Matched"
+
     def scan_installers(self, update_only=False):
+        """Match installer ZIPs and same-stem images to existing catalogue products.
+
+        Full Scan rebuilds artwork assignments from the selected installer folder.
+        Update Scan only fills missing artwork fields and preserves existing paths.
+        This scanner never queries CMS or creates catalogue products.
+        """
         root_text = self.installerRootEdit.text().strip()
         root = Path(root_text).expanduser() if root_text else None
         if root is None or not root.is_dir():
             QMessageBox.warning(self.ui, "Installer folder", "Choose an existing installer folder first.")
             return
         self.save_installer_root()
-        archive_exts = {".zip", ".rar", ".7z", ".exe", ".msi", ".pkg"}
-        image_exts = {".jpg", ".jpeg", ".png", ".webp"}
-        files = []
-        self.installerSummary.setText("Scanning installer folders… large collections may take a while.")
-        QApplication.processEvents()
-        for scan_index, file_path in enumerate(root.rglob("*"), 1):
-            try:
-                if file_path.is_file():
-                    files.append(file_path)
-            except OSError:
-                continue
-            if scan_index % 500 == 0:
-                self.installerSummary.setText(
-                    f"Scanning installer folders… checked {scan_index:,} filesystem entries."
-                )
-                QApplication.processEvents()
-        all_archives_found = [f for f in files if f.suffix.casefold() in archive_exts]
-        known_archive_paths = {
-            str(row["path"] or "").casefold()
-            for row in self.db.rows("SELECT path FROM archives")
-        }
-        archives_found = (
-            [f for f in all_archives_found if str(f).casefold() not in known_archive_paths]
-            if update_only else all_archives_found
+
+        archive_exts = {".zip"}
+        image_exts = {".jpg", ".jpeg", ".png"}
+        operation = "Update Scan" if update_only else "Full Scan"
+        self.installerSummary.setText(
+            f"{operation}: scanning for ZIP archives and matching JPG/JPEG/PNG artwork…"
         )
-        # The update operation still enumerates paths to discover additions, but avoids
-        # the expensive product-matching loop for archives already recorded in the DB.
-        images_by_stem = {}
-        for file in files:
-            if file.suffix.casefold() in image_exts:
-                images_by_stem.setdefault(self.filename_key(file.stem), []).append(file)
-        products = self.db.rows("SELECT id,name,store,store_product_id,store_prefix,thumbnail_path,detail_image_path FROM products")
-        matched = 0; ambiguous = 0; unmatched = 0; report = []
-        for archive_index, archive in enumerate(archives_found, 1):
-            if archive_index == 1 or archive_index % 25 == 0:
-                self.installerSummary.setText(
-                    f"Matching installer archives: {archive_index:,} of {len(archives_found):,}…"
-                )
-                QApplication.processEvents()
-            parsed = self.parse_installer_stem(archive.stem)
-            if not parsed:
-                unmatched += 1
-                report.append((archive.stem, "Unrecognised filename", str(archive), ""))
-                continue
-            archive_key = self.filename_key(archive.stem)
-            image_candidates = images_by_stem.get(archive_key, [])
-            # If several formats share the installer stem, prefer the largest image.
-            # Keep the original file untouched; the UI scales it for display.
-            image_path = ""
-            if image_candidates:
-                image_candidates = sorted(image_candidates, key=self.image_pixel_area, reverse=True)
-                image_path = str(image_candidates[0])
-            candidates = []
-            for product in products:
-                stored_number = self.numeric_product_id(product["store_product_id"])
-                stored_prefix = str(product["store_prefix"] or "").strip().upper()
-                product_name_key = self.filename_key(product["name"])
-                file_name_key = self.filename_key(parsed["name"])
-                number_match = bool(stored_number and stored_number == parsed["number"])
-                prefix_match = bool(stored_prefix and stored_prefix == parsed["prefix"])
-                name_match = bool(product_name_key and (product_name_key == file_name_key or product_name_key in file_name_key or file_name_key in product_name_key))
-                # Strong match: number plus prefix; product name breaks ties and can
-                # support legacy rows whose prefix has not been populated yet.
-                if number_match and prefix_match:
-                    score = 100 + (20 if name_match else 0)
-                elif number_match and name_match and not stored_prefix:
-                    score = 85
-                elif name_match and prefix_match and not stored_number:
-                    score = 75
-                else:
+        QApplication.processEvents()
+        try:
+            files = []
+            for scan_index, file_path in enumerate(root.rglob("*"), 1):
+                try:
+                    if file_path.is_file():
+                        files.append(file_path)
+                except OSError:
                     continue
-                candidates.append((score, product, name_match, prefix_match, number_match))
-            candidates.sort(key=lambda x: x[0], reverse=True)
-            if not candidates:
-                unmatched += 1
-                report.append((archive.stem, "No product match", str(archive), image_path))
+                if scan_index % 500 == 0:
+                    self.installerSummary.setText(
+                        f"Scanning installer folders… checked {scan_index:,} filesystem entries."
+                    )
+                    QApplication.processEvents()
+        except (OSError, PermissionError) as exc:
+            QMessageBox.warning(
+                self.ui, "Installer folder", f"Could not scan the selected folder.\n\n{exc}"
+            )
+            return
+
+        archives = sorted(
+            (path for path in files if path.suffix.casefold() in archive_exts),
+            key=lambda path: str(path).casefold()
+        )
+        images_by_stem = {}
+        images_by_installer_id = {}
+        images_by_name = {}
+        for path in files:
+            if path.suffix.casefold() not in image_exts:
                 continue
-            if len(candidates) > 1 and candidates[0][0] == candidates[1][0]:
-                ambiguous += 1
-                report.append((archive.stem, "Ambiguous match", str(archive), image_path))
+            stem_key = self.filename_key(path.stem)
+            images_by_stem.setdefault(stem_key, []).append(path)
+            images_by_name.setdefault(stem_key, []).append(path)
+
+            parsed_image = MainWindow.parse_installer_stem(path.stem)
+            if parsed_image:
+                # Artwork filenames can use a different configured store prefix
+                # from the ZIP filename. The numeric product number is the shared
+                # identifier; prefix differences must not prevent image matching.
+                images_by_installer_id.setdefault(parsed_image["number"], []).append(path)
+                parsed_name_key = self.filename_key(parsed_image["name"])
+                if parsed_name_key:
+                    images_by_name.setdefault(parsed_name_key, []).append(path)
+
+        products = self.db.rows(
+            "SELECT id, name, store_product_id, thumbnail_path, detail_image_path "
+            "FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+        )
+        matched = 0
+        missing_image = 0
+        unmatched = 0
+        ambiguous = 0
+        updated = 0
+        preserved = 0
+        report = []
+
+        for archive_index, archive in enumerate(archives, 1):
+            self.installerSummary.setText(
+                f"Matching ZIP artwork: {archive_index:,} of {len(archives):,}…"
+            )
+            QApplication.processEvents()
+
+            product, match_status = self.match_installer_archive_to_product(
+                archive.stem, products
+            )
+            if product is None:
+                if match_status == "Ambiguous product match":
+                    ambiguous += 1
+                else:
+                    unmatched += 1
+                report.append((archive.stem, match_status, str(archive), ""))
                 continue
-            _, product, _, _, _ = candidates[0]
-            existing = self.db.rows("SELECT id FROM archives WHERE product_id=? AND path=? LIMIT 1", (product["id"], str(archive)))
-            if not existing:
-                self.db.execute("INSERT INTO archives(product_id,path) VALUES (?,?)", (product["id"], str(archive)))
-            # Installer-folder classification has priority over CMS, including combined mode.
-            resolved_type = self._installer_type_for_product(product["id"])
-            if resolved_type:
-                mapped_type, subtype = resolved_type
-                self.db.execute(
-                    "UPDATE products SET category=?, category_subtype=? WHERE id=?",
-                    (mapped_type, subtype, product["id"])
-                )
-            if image_path and (
-                str(product["detail_image_path"] or "").strip() != image_path
-                or str(product["thumbnail_path"] or "").strip() != image_path
-            ):
-                # Prefer the larger artwork stored beside the installer for both the
-                # catalogue thumbnail and the full product details view.
-                self.db.execute(
-                    "UPDATE products SET detail_image_path=?, thumbnail_path=? WHERE id=?",
-                    (image_path, image_path, product["id"])
-                )
+
+            # Prefer an exact ZIP/image stem match. Some installer collections name
+            # artwork by the installer SKU or product name instead, so use those
+            # deterministic fallbacks before declaring the image missing.
+            image_candidates = images_by_stem.get(self.filename_key(archive.stem), [])
+            parsed_archive = MainWindow.parse_installer_stem(archive.stem)
+            if not image_candidates and parsed_archive:
+                # Do not require the artwork and archive to share a store prefix.
+                image_candidates = images_by_installer_id.get(parsed_archive["number"], [])
+                # If the numeric ID occurs under multiple stores, prefer artwork
+                # whose normalized product name also matches this archive.
+                archive_name_key = self.filename_key(parsed_archive["name"])
+                if archive_name_key and image_candidates:
+                    same_name = [
+                        image for image in image_candidates
+                        if (parsed_image := MainWindow.parse_installer_stem(image.stem))
+                        and self.filename_key(parsed_image["name"]) == archive_name_key
+                    ]
+                    if same_name:
+                        image_candidates = same_name
+            if not image_candidates:
+                product_name_key = self.filename_key(product["name"])
+                image_candidates = images_by_name.get(product_name_key, []) if product_name_key else []
+            if not image_candidates:
+                missing_image += 1
+                report.append((str(product["name"]), "Matching image not found", str(archive), ""))
+                continue
+
+            # Prefer an image beside the ZIP; if several formats exist, choose the
+            # largest available image. This is deterministic and case-insensitive.
+            same_folder = [
+                image for image in image_candidates
+                if image.parent == archive.parent
+            ]
+            choices = same_folder or image_candidates
+            image_path = str(sorted(
+                choices, key=lambda image: (self.image_pixel_area(image), str(image).casefold()),
+                reverse=True
+            )[0].resolve())
+
+            current_detail = str(product["detail_image_path"] or "").strip()
+            current_thumbnail = str(product["thumbnail_path"] or "").strip()
+            if update_only:
+                # Update Scan is deliberately non-destructive: populate only blank
+                # artwork fields and leave any existing user/catalogue assignments alone.
+                updates = {}
+                if not current_detail:
+                    updates["detail_image_path"] = image_path
+                if not current_thumbnail:
+                    updates["thumbnail_path"] = image_path
+                if updates:
+                    assignments = ", ".join(f"{column}=?" for column in updates)
+                    self.db.execute(
+                        f"UPDATE products SET {assignments} WHERE id=?",
+                        tuple(updates.values()) + (product["id"],)
+                    )
+                    updated += 1
+                    status = "Artwork assigned to missing field(s)"
+                else:
+                    preserved += 1
+                    status = "Existing artwork preserved"
+            else:
+                # Full Scan explicitly rebuilds both artwork paths from the matching
+                # installer image, even if a previous assignment exists.
+                if current_detail != image_path or current_thumbnail != image_path:
+                    self.db.execute(
+                        "UPDATE products SET detail_image_path=?, thumbnail_path=? WHERE id=?",
+                        (image_path, image_path, product["id"])
+                    )
+                    updated += 1
+                status = "Artwork matched"
+
             matched += 1
-            report.append((str(product["name"]), "Matched", str(archive), image_path))
-        self.installerReport.setSortingEnabled(False)
-        self.installerReport.setRowCount(0)
-        for values in report:
-            row = self.installerReport.rowCount(); self.installerReport.insertRow(row)
-            for col, value in enumerate(values):
-                self.installerReport.setItem(row, col, SortableTableWidgetItem(str(value)))
-        self.installerReport.setSortingEnabled(True)
-        image_refresh_summary = ""
-        if update_only:
-            image_refresh_summary = self.refresh_images_from_saved_archive_paths(show_message=False)
-        operation = "Update scan" if update_only else "Complete full scan"
-        skipped = len(all_archives_found) - len(archives_found) if update_only else 0
-        summary_parts = [
-            f"{operation}: checked {len(files):,} file(s) across the configured installer folders.",
-            f"Installer archives processed: {len(archives_found):,}.",
-            f"Matched: {matched:,}; unmatched: {unmatched:,}; ambiguous: {ambiguous:,}."
-        ]
-        if update_only:
-            summary_parts.append(f"Previously recorded archives skipped: {skipped:,}.")
-            summary_parts.append("Existing archive artwork paths refreshed.")
-        summary_parts.append("Matching archive paths were saved to product records.")
-        self.installerSummary.setText(" ".join(summary_parts))
+            report.append((str(product["name"]), status, str(archive), image_path))
+
+        MainWindow._populate_installer_report(self, report)
+
+        scan_kind = "Update artwork scan" if update_only else "Full artwork scan"
+        self.installerSummary.setText(
+            f"{scan_kind} complete: checked {len(files):,} file(s); "
+            f"ZIP archives: {len(archives):,}; products matched: {matched:,}; "
+            f"products updated: {updated:,}; existing artwork preserved: {preserved:,}; "
+            f"matching images missing: {missing_image:,}; unmatched archives: {unmatched:,}; "
+            f"ambiguous product matches: {ambiguous:,}. No CMS scan or product creation was performed."
+        )
         self.refresh_all()
-        QMessageBox.information(self.ui, operation, self.installerSummary.text())
+        QMessageBox.information(self.ui, scan_kind, self.installerSummary.text())
 
     def setup_product_details_panel(self):
         """Add a compact, resizable quick-summary panel beside the catalogue."""
-        self.catalogueSplitter = QSplitter(Qt.Orientation.Horizontal, self.ui.catalogueTab)
+        self.catalogueSplitter = QSplitter(Qt.Orientation.Horizontal, self.ui.dazCMSTab)
         self.catalogueSplitter.setObjectName("catalogueDetailsSplitter")
         self.catalogueSplitter.setChildrenCollapsible(False)
 
-        old_layout = self.ui.catalogueTab.layout()
-        left = QWidget(self.ui.catalogueTab)
+        old_layout = self.ui.dazCMSTab.layout()
+        left = QWidget(self.ui.dazCMSTab)
         left.setObjectName("catalogueBrowserPane")
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 8, 0)
@@ -4482,28 +5268,184 @@ class MainWindow:
         self.catalogueSplitter.setSizes([650, 370])
         old_layout.addWidget(self.catalogueSplitter)
 
-        # These optional controls live in CatalogueTab.ui so they can be moved or
+        # These optional controls live in dazCMSTab.ui so they can be moved or
         # removed in Designer without this method constructing extra widgets.
-        self.refreshInstallationStatusButton = self.ui.catalogueTab.findChild(
-            QPushButton, "refreshInstallationStatusButton"
-        )
-        if self.refreshInstallationStatusButton is not None:
-            self.refreshInstallationStatusButton.clicked.connect(self.refresh_installation_status)
-
-        self.productDetailsToggleButton = self.ui.catalogueTab.findChild(
-            QPushButton, "productDetailsToggleButton"
-        )
-        if self.productDetailsToggleButton is not None:
-            self.productDetailsToggleButton.clicked.connect(self.toggle_product_details_panel)
+        self.sortByNameButton = self.ui.dazCMSTab.findChild(QPushButton, "sortByName")
+        self.sortByStoreButton = self.ui.dazCMSTab.findChild(QPushButton, "sortByStore")
+        self.sortByCreatorButton = self.ui.dazCMSTab.findChild(QPushButton, "sortByCreator")
+        self.sortByStoreButton.clicked.connect(lambda: self.sort_catalogue_results("store"))
+        if self.sortByCreatorButton is not None:
+            self.sortByCreatorButton.clicked.connect(lambda: self.sort_catalogue_results("creator"))
+        if self.sortByNameButton is not None:
+            self.sortByNameButton.clicked.connect(lambda: self.sort_catalogue_results("name"))
 
         self.current_details_product_id = None
 
-    def toggle_product_details_panel(self):
-        panel = self.catalogueSplitter.widget(1)
-        visible = not panel.isVisible()
-        panel.setVisible(visible)
-        if getattr(self, "productDetailsToggleButton", None) is not None:
-            self.productDetailsToggleButton.setText("Hide Details" if visible else "Show Details")
+    def setup_product_collection_details_panel(self):
+        """Add the same editable quick-summary panel to Product Collection."""
+        tab = self.ui.productCatalogueTab
+        self.collectionDetailsSplitter = QSplitter(Qt.Orientation.Horizontal, tab)
+        self.collectionDetailsSplitter.setObjectName("collectionDetailsSplitter")
+        self.collectionDetailsSplitter.setChildrenCollapsible(False)
+
+        old_layout = tab.layout()
+        left = QWidget(tab)
+        left.setObjectName("collectionBrowserPane")
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 8, 0)
+        while old_layout.count():
+            item = old_layout.takeAt(0)
+            if item.widget() is not None:
+                widget = item.widget()
+                widget.setParent(left)
+                left_layout.addWidget(widget)
+            elif item.layout() is not None:
+                child_layout = item.layout()
+                child_layout.setParent(None)
+                left_layout.addLayout(child_layout)
+            else:
+                left_layout.addItem(item)
+
+        self.collectionDetailsSplitter.addWidget(left)
+        panel = load_ui("ProductDetailsPanel.ui", self.collectionDetailsSplitter)
+        self.collectionDetailsTitle = panel.findChild(QLabel, "productDetailsTitle")
+        self.collectionDetailsHint = panel.findChild(QLabel, "productDetailsHint")
+        self.collectionDetailsScroll = panel.findChild(QScrollArea, "productDetailsScroll")
+        self.collectionDetailsContent = panel.findChild(QWidget, "productDetailsContent")
+        self.collectionDetailsMeta = panel.findChild(QLabel, "productDetailsMeta")
+        self.collectionDetailsPageButton = panel.findChild(QPushButton, "productDetailsPageButton")
+        self.collectionDetailsEditButton = panel.findChild(QPushButton, "productDetailsEditButton")
+        old_image = panel.findChild(QLabel, "productDetailsImage")
+        content_layout = self.collectionDetailsContent.layout()
+
+        # Keep the same rounded artwork widget used by the Catalogue panel.
+        if old_image is not None and content_layout is not None:
+            image_index = next(
+                (i for i in range(content_layout.count())
+                 if content_layout.itemAt(i).widget() is old_image),
+                -1,
+            )
+            if image_index >= 0:
+                content_layout.removeWidget(old_image)
+                old_image.hide()
+                old_image.setParent(None)
+                old_image.deleteLater()
+                self.collectionDetailsImage = AspectPixmapLabel(
+                    "No thumbnail available", self.collectionDetailsContent
+                )
+                self.collectionDetailsImage.setObjectName("productDetailsImage")
+                self.collectionDetailsImage.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.collectionDetailsImage.setMinimumHeight(220)
+                self.collectionDetailsImage.setMaximumHeight(620)
+                self.collectionDetailsImage.setSizePolicy(
+                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+                )
+                self.collectionDetailsImage.setWordWrap(True)
+                content_layout.insertWidget(image_index, self.collectionDetailsImage, 1)
+            else:
+                self.collectionDetailsImage = old_image
+        else:
+            self.collectionDetailsImage = old_image
+
+        self.collectionDetailsPageButton.clicked.connect(
+            self.open_collection_product_page_from_details
+        )
+        self.collectionDetailsEditButton.clicked.connect(
+            self.edit_collection_product_from_details
+        )
+        self.collectionDetailsSplitter.addWidget(panel)
+        self.collectionDetailsSplitter.setStretchFactor(0, 3)
+        self.collectionDetailsSplitter.setStretchFactor(1, 2)
+        self.collectionDetailsSplitter.setSizes([650, 370])
+        old_layout.addWidget(self.collectionDetailsSplitter)
+
+        self.current_collection_details_product_id = None
+        self.view_stacks["collection"][1].itemClicked.connect(
+            self.show_collection_product_details_from_grid
+        )
+
+    def update_collection_product_details_from_table(self):
+        row = self.ui.collectionProductsTable.currentRow()
+        if row < 0:
+            return
+        item = self.ui.collectionProductsTable.item(row, 0)
+        if item is not None:
+            self.show_collection_product_details(item.text())
+
+    def show_collection_product_details_from_grid(self, item):
+        if item is not None:
+            self.show_collection_product_details(
+                item.data(Qt.ItemDataRole.UserRole)
+            )
+
+    def show_collection_product_details(self, product_id):
+        if product_id is None:
+            return
+        try:
+            pid = int(product_id)
+        except (TypeError, ValueError):
+            return
+        rows = self.db.rows("SELECT * FROM products WHERE id=?", (pid,))
+        if not rows:
+            return
+        product = rows[0]
+        self.current_collection_details_product_id = pid
+        self.collectionDetailsTitle.setText(str(product["name"] or "Unnamed product"))
+        store = self.display_product_store(product) or "Unknown store"
+        creator = str(product["creator"] or "").strip()
+        self.collectionDetailsHint.setText(store + (f"  ·  {creator}" if creator else ""))
+
+        image_path = str(product["detail_image_path"] or "").strip()
+        pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
+        if pixmap.isNull():
+            self.collectionDetailsImage.set_source_pixmap(QPixmap())
+            self.collectionDetailsImage.setText("No large artwork available")
+        else:
+            self.collectionDetailsImage.setText("")
+            self.collectionDetailsImage.set_source_pixmap(pixmap)
+
+        fields = [
+            ("Creator", creator),
+            ("Store", store),
+            ("Product ID", product["store_product_id"]),
+            ("Store prefix", product["store_prefix"]),
+            ("Type", product["category"]),
+            ("Tags", self._display_tags_for_product(product)),
+        ]
+        self.collectionDetailsMeta.setText("\n".join(
+            f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
+        ))
+        self.collectionDetailsPageButton.setEnabled(True)
+        self.collectionDetailsEditButton.setEnabled(True)
+
+    def open_collection_product_page_from_details(self):
+        if self.current_collection_details_product_id is not None:
+            self.show_product_page(self.current_collection_details_product_id)
+
+    def edit_collection_product_from_details(self):
+        if self.current_collection_details_product_id is not None:
+            self.edit_product_by_id(self.current_collection_details_product_id)
+
+    def sort_catalogue_results(self, sort_by):
+        """Sort the current catalogue result set in both text and thumbnail views."""
+        rows = list(getattr(self, "result_rows", {}).get("catalogue", []))
+        if not rows:
+            return
+        store_maps = self._store_lookup_maps()
+        if sort_by == "store":
+            rows.sort(key=lambda row: (
+                self.display_product_store(row, store_maps).casefold(),
+                str(row["store"] or "").casefold(),
+            ))
+            description = "store"
+        elif sort_by == "creator":
+            rows.sort(key=lambda row: str(row["creator"] or "").casefold())
+            description = "creator"
+        else:
+            rows.sort(key=lambda row: str(row["name"] or "").casefold())
+            description = "name"
+        self.display_results("catalogue", rows)
+        self.ui.statusLabel.setText(f"Catalogue sorted by {description} (A–Z).")
 
     def update_product_details_from_table(self):
         row = self.ui.productsTable.currentRow()
@@ -4530,15 +5472,16 @@ class MainWindow:
         product = rows[0]
         self.current_details_product_id = pid
         self.productDetailsTitle.setText(str(product["name"] or "Unnamed product"))
-        store = self.display_store_name(product["store"]) or "Unknown store"
+        store = self.display_product_store(product) or "Unknown store"
         creator = str(product["creator"] or "").strip()
         self.productDetailsHint.setText(store + (f"  ·  {creator}" if creator else ""))
 
-        image_path = str(product["detail_image_path"] or product["thumbnail_path"] or "").strip()
+        # Large-image panels must never fall back to small CMS thumbnails.
+        image_path = str(product["detail_image_path"] or "").strip()
         pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
         if pixmap.isNull():
             self.productDetailsImage.set_source_pixmap(QPixmap())
-            self.productDetailsImage.setText("No thumbnail available")
+            self.productDetailsImage.setText("No large artwork available")
         else:
             self.productDetailsImage.setText("")
             self.productDetailsImage.set_source_pixmap(pixmap)
@@ -4549,7 +5492,7 @@ class MainWindow:
             ("Product ID", product["store_product_id"]),
             ("Store prefix", product["store_prefix"]),
             ("Type", product["category"]),
-            ("Tags", product["tags"]),
+            ("Tags", self._display_tags_for_product(product)),
         ]
         self.productDetailsMeta.setText("\n".join(
             f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
@@ -4626,11 +5569,138 @@ class MainWindow:
         self.thumbnailCacheUpdateButton.clicked.connect(self.update_thumbnail_cache)
         self.thumbnailCacheCleanButton.clicked.connect(self.clean_thumbnail_cache)
 
+        # Large product artwork is managed separately from the small thumbnail cache.
+        self.largeArtworkScanButton = QPushButton("Scan Folder for Large Product Artwork", self.thumbnailCacheTab)
+        self.largeArtworkScanButton.setToolTip(
+            "Recursively scan a folder and match image filenames to products. "
+            "Only fills missing large-artwork assignments; it does not change small thumbnails."
+        )
+        layout = self.thumbnailCacheTab.layout()
+        if layout is not None:
+            layout.addWidget(self.largeArtworkScanButton)
+        self.largeArtworkScanButton.clicked.connect(self.scan_large_product_artwork)
+
+    def scan_large_product_artwork(self):
+        """Match large artwork by supported product-ID and exact product-name filename patterns."""
+        folder = QFileDialog.getExistingDirectory(
+            self.ui, "Choose folder containing large product artwork", str(Path.home())
+        )
+        if not folder:
+            return
+
+        root = Path(folder)
+        image_exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+        try:
+            self.thumbnailCacheStatus.setText("Scanning artwork folder…")
+            QApplication.processEvents()
+            image_files = [
+                path for path in root.rglob("*")
+                if path.is_file() and path.suffix.casefold() in image_exts
+            ]
+        except (OSError, PermissionError) as exc:
+            QMessageBox.warning(self.ui, "Large Artwork Scan", f"Could not scan the selected folder.\n\n{exc}")
+            return
+
+        products = self.db.rows(
+            "SELECT id, name, store_product_id, detail_image_path FROM products "
+            "WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+        )
+        by_number = {}
+        by_name = {}
+        for product in products:
+            number = self.numeric_product_id(product["store_product_id"])
+            if number:
+                by_number.setdefault(number, []).append(product)
+            name_key = self.filename_key(product["name"])
+            if name_key:
+                by_name.setdefault(name_key, []).append(product)
+
+        matched = skipped_existing = ambiguous = unmatched = 0
+        report = []
+        for index, image_path in enumerate(image_files, 1):
+            if index == 1 or index % 100 == 0:
+                self.thumbnailCacheStatus.setText(
+                    f"Checking artwork filenames: {index:,} of {len(image_files):,}…"
+                )
+                QApplication.processEvents()
+
+            stem = image_path.stem
+            # Pattern 1: any configured store prefix followed by a product number and name
+            id_match = re.match(r"^[A-Za-z]+0*(\d+)-\d+_(.+)$", stem)
+            # Pattern 3: 92894 (filename contains only the product number)
+            number_only_match = re.match(r"^0*(\d+)$", stem)
+            candidate_products = []
+            if id_match:
+                number = str(int(id_match.group(1)))
+                filename_name_key = self.filename_key(id_match.group(2))
+                numbered = by_number.get(number, [])
+                if filename_name_key:
+                    candidate_products = [
+                        product for product in numbered
+                        if self.filename_key(product["name"]) == filename_name_key
+                    ]
+                    # A number + name is strong evidence, but allow a unique ID match
+                    # when the vendor's filename name differs slightly from catalogue text.
+                    if not candidate_products and len(numbered) == 1:
+                        candidate_products = numbered
+                elif len(numbered) == 1:
+                    candidate_products = numbered
+            elif number_only_match:
+                candidate_products = by_number.get(str(int(number_only_match.group(1))), [])
+            else:
+                # Pattern 2: product name only, matched exactly after punctuation/spacing
+                # normalization. Do not use fuzzy matching for automatic assignments.
+                candidate_products = by_name.get(self.filename_key(stem), [])
+
+            if len(candidate_products) != 1:
+                if len(candidate_products) > 1:
+                    ambiguous += 1
+                    report.append(f"Ambiguous: {image_path.name}")
+                else:
+                    unmatched += 1
+                    report.append(f"Unmatched: {image_path.name}")
+                continue
+
+            product = candidate_products[0]
+            current_path = str(product["detail_image_path"] or "").strip()
+            if current_path:
+                skipped_existing += 1
+                continue
+
+            self.db.execute(
+                "UPDATE products SET detail_image_path=? WHERE id=?",
+                (str(image_path.resolve()), product["id"])
+            )
+            matched += 1
+
+        self.refresh_all()
+        summary = (
+            f"Large artwork scan complete.\n\n"
+            f"Images found: {len(image_files):,}\n"
+            f"Products assigned large artwork: {matched:,}\n"
+            f"Existing large-artwork assignments preserved: {skipped_existing:,}\n"
+            f"Ambiguous filenames: {ambiguous:,}\n"
+            f"Unmatched filenames: {unmatched:,}"
+        )
+        if report:
+            summary += "\n\nFirst unmatched/ambiguous filenames:\n" + "\n".join(report[:20])
+            if len(report) > 20:
+                summary += f"\n…and {len(report) - 20:,} more."
+        self.thumbnailCacheStatus.setText(
+            f"Large artwork scan: {matched:,} assigned; {skipped_existing:,} existing assignments preserved; "
+            f"{ambiguous:,} ambiguous; {unmatched:,} unmatched."
+        )
+        QMessageBox.information(self.ui, "Large Artwork Scan", summary)
+
     def _start_thumbnail_cache_operation(self, mode):
         if getattr(self, "_thumbnail_cache_worker_active", False):
             return
         try:
-            rows = self.db.rows("SELECT id, name, thumbnail_path FROM products ORDER BY name COLLATE NOCASE")
+            # Exclude the synthetic CMS LOCAL USER row from thumbnail checks.
+            rows = self.db.rows(
+                "SELECT id, name, thumbnail_path, cms_thumbnail_path FROM products "
+                "WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+            )
         except Exception as exc:
             QMessageBox.critical(self.ui, "Thumbnail Cache", f"Could not read catalogue products.\\n\\n{exc}")
             return
@@ -4695,8 +5765,10 @@ class MainWindow:
         self.view_stacks = {}
         self.result_rows = {}
         specs = (
-            ("catalogue", self.ui.catalogueTab, "productsTable",
+            ("catalogue", self.ui.dazCMSTab, "productsTable",
              "catalogueResultsStack", "catalogueThumbnailGrid", "catalogueViewModeCombo"),
+            ("collection", self.ui.productCatalogueTab, "collectionProductsTable",
+             "collectionResultsStack", "collectionThumbnailGrid", "collectionViewModeCombo"),
             ("advanced", self.ui.advancedSearchTab, "advancedResultsTable",
              "advancedResultsStack", "advancedThumbnailGrid", "advancedViewModeCombo"),
             ("browse", self.ui.browseTab, "browseResultsTable",
@@ -4722,19 +5794,36 @@ class MainWindow:
             )
             self.view_stacks[key] = (stack, grid, mode)
 
+        # Tags uses the same batched thumbnail loader and persistent cache as the other result tabs.
+        tags_controller = getattr(self, "tags_tab_controller", None)
+        if tags_controller is not None:
+            stack = tags_controller.ui.tagsProductResultsStack
+            grid = tags_controller.ui.tagsThumbnailGrid
+            mode = tags_controller.ui.tagsViewModeCombo
+            grid.setViewMode(QListWidget.ViewMode.IconMode)
+            grid.setResizeMode(QListWidget.ResizeMode.Adjust)
+            grid.setMovement(QListWidget.Movement.Static)
+            grid.setIconSize(QSize(120, 120))
+            grid.setGridSize(QSize(170, 175))
+            mode.currentIndexChanged.connect(stack.setCurrentIndex)
+            mode.currentIndexChanged.connect(
+                lambda index: self.populate_thumbnail_grid("tags") if index == 1 else None
+            )
+            self.view_stacks["tags"] = (stack, grid, mode)
+            self.result_rows["tags"] = tags_controller._visible_products
+            grid.itemDoubleClicked.connect(tags_controller._open_clicked_thumbnail)
+
         # Table double-click handlers are installed in __init__; thumbnail grids are wired below.
         for key, (_, grid, _) in self.view_stacks.items():
-            grid.itemDoubleClicked.connect(
-                lambda item, k=key: self.show_product_page(item.data(Qt.ItemDataRole.UserRole))
-            )
+            # In the Tags thumbnail view, a single click opens the tag editor;
+            # do not also route a double-click to the product details dialog.
+            if key != "tags":
+                grid.itemDoubleClicked.connect(
+                    lambda item, k=key: self.show_product_page(item.data(Qt.ItemDataRole.UserRole))
+                )
         catalogue_view = self.view_stacks.get("catalogue")
         if catalogue_view:
             catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
-
-    def rounded_thumbnail(self, path, size=120, radius=12):
-        """Return a cached thumbnail synchronously for small detail-image uses."""
-        image = ThumbnailBatchWorker.load_thumbnail(path, size, radius)
-        return QPixmap.fromImage(image) if not image.isNull() else QPixmap()
 
     def display_results(self, key, rows):
         table_name = {"catalogue":"productsTable", "advanced":"advancedResultsTable", "browse":"browseResultsTable"}.get(key)
@@ -4813,40 +5902,28 @@ class MainWindow:
 
     def add_product(self):
         self.ui.mainTabs.setCurrentWidget(self.addProductTab)
-        self.add_form.product_id = None
+        self.clear_add_form()
         self.add_form.ui.setWindowTitle("Add Product")
         self.add_form.ui.dialogHeading.setText("Add Product")
-        self.add_form.archives = []
-        self.add_form.refresh_archives()
-        for widget in (self.add_form.ui.productNameEdit, self.add_form.ui.creatorEdit,
-                       self.add_form.ui.storeEdit, self.add_form.ui.storeProductIdEdit,
-                       self.add_form.ui.storePrefixEdit, self.add_form.ui.categoryEdit,
-                       self.add_form.ui.tagsEdit, self.add_form.ui.thumbnailPathEdit):
-            widget.clear()
-        self.add_form.ui.descriptionEdit.clear()
-
-    def edit_product(self, *_):
-        self.edit_product_from_table(self.ui.productsTable)
-
-
-    def edit_product_from_table(self, table):
-        # Resolve the ID from the current index first; Qt's currentRow can lag the
-        # double-clicked index in some table/view configurations.
-        index = table.currentIndex()
-        pid = None
-        if index.isValid():
-            id_item = table.item(index.row(), 0)
-            if id_item is not None:
-                try:
-                    pid = int(id_item.text())
-                except (TypeError, ValueError):
-                    pid = None
-        if pid is None:
-            pid = self.selected_id(table)
-        self.edit_product_by_id(pid)
 
     def delete_product(self):
-        pid = self.selected_id(self.ui.productsTable)
+        # Thumbnail selections live in the active QListWidget, not productsTable.
+        pid = None
+        catalogue_view = getattr(self, "view_stacks", {}).get("catalogue")
+        if catalogue_view:
+            stack, grid, _mode = catalogue_view
+            if stack.currentIndex() == 1:
+                item = grid.currentItem()
+                if item is not None:
+                    try:
+                        pid = int(item.data(Qt.ItemDataRole.UserRole))
+                    except (TypeError, ValueError):
+                        pid = None
+            else:
+                pid = self.selected_id(self.ui.productsTable)
+        else:
+            pid = self.selected_id(self.ui.productsTable)
+
         if pid is None:
             QMessageBox.information(self.ui, "Select a product", "Select a product to delete.")
             return
@@ -4932,6 +6009,22 @@ class MainWindow:
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("3D Content Catalogue")
+
+    # Validate the bundled reference database before any startup mode can create
+    # or modify catalogue/settings databases. This is shared data for category
+    # browsing, tag suggestions, and CMS metadata filtering, regardless of the
+    # selected catalogue backend or import mode.
+    try:
+        from reference_data import load_reference_data
+        load_reference_data()
+    except Exception as exc:
+        QMessageBox.critical(
+            None,
+            "Reference data error",
+            f"The application cannot start because its bundled reference data is unavailable or invalid.\n\n{exc}",
+        )
+        return 1
+
     startup_backend_override = None
 
     while True:
