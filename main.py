@@ -2859,7 +2859,6 @@ class MainWindow:
         ) / "metadata.sqlite3"
         paths_by_token = {}
         paths_by_name = {}
-        product_name_labels = set()
         approved_paths = {}
         from reference_data import load_reference_data
         for raw_path in load_reference_data().categories:
@@ -2875,10 +2874,6 @@ class MainWindow:
             connection = None
             try:
                 connection = sqlite3.connect(str(metadata_db_path))
-                for (product_name,) in connection.execute(
-                    "SELECT product_name FROM product_metadata WHERE product_name IS NOT NULL AND trim(product_name) <> ''"
-                ):
-                    product_name_labels.add(self._browse_normalise_label(product_name))
                 rows = connection.execute(
                     """SELECT pm.cms_token, pm.product_name, cp.category_path
                        FROM product_metadata pm
@@ -2919,28 +2914,16 @@ class MainWindow:
         self._cms_category_paths_by_name = {
             key: sorted(set(values), key=str.casefold) for key, values in paths_by_name.items()
         }
-        self._cms_product_name_labels = product_name_labels
-
-        # Main types are the user's approved root categories, not DAZ Default Load labels.
-        self._cms_primary_type_by_token = {}
-        self._cms_primary_type_by_name = {}
-        for token, paths in self._cms_category_paths_by_token.items():
-            main_type = self._primary_allowed_category(paths)
-            if main_type:
-                self._cms_primary_type_by_token[token] = main_type
-        for name, paths in self._cms_category_paths_by_name.items():
-            main_type = self._primary_allowed_category(paths)
-            if main_type:
-                self._cms_primary_type_by_name[name] = main_type
         # Browse menus come from the user's complete approved hierarchy, not only
         # categories currently attached to products in the CMS cache.
         self._browse_approved_paths = sorted(set(approved_paths.values()), key=str.casefold)
-        self._cms_main_type_aliases = {
-            self._browse_normalise_label(self._browse_display_main(path.split("/", 1)[0])):
+        self._cms_main_types = sorted(
+            {
                 self._browse_display_main(path.split("/", 1)[0])
-            for path in self._browse_approved_paths
-        }
-        self._cms_main_types = sorted(set(self._cms_main_type_aliases.values()), key=str.casefold)
+                for path in self._browse_approved_paths
+            },
+            key=str.casefold,
+        )
 
         # The user's root list is authoritative for the catalogue's stored Type field too.
         # Clear legacy/imported types that are not one of the approved root categories.
