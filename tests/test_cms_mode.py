@@ -58,6 +58,24 @@ class InstallerOnlyCmsBoundaryTests(unittest.TestCase):
         self.assertIsNone(window._installed_cms_names)
         self.assertIn("unavailable in Installer-only mode", window.ui.statusLabel.text)
 
+    def test_cms_only_status_ignores_saved_manual_installation_choice(self):
+        window = self.make_window_stub()
+        window.ui.catalogueModeCombo.value = "cms_only"
+        window.get_manual_installation_status = lambda product: self.fail(
+            "CMS Only must not consult the saved manual status"
+        )
+        window.cms_installation_status = lambda product_name: "✓ Installed"
+        product = {
+            "cms_guid": "cms-guid-123",
+            "name": "Sample Product",
+            "store": "DAZ 3D",
+            "store_product_id": "123",
+        }
+
+        result = MainWindow.installation_status_for_product(window, product)
+
+        self.assertEqual(result, "✓ Installed")
+
 
 if __name__ == "__main__":
     unittest.main()
