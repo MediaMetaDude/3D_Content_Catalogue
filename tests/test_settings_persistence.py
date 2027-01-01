@@ -68,38 +68,82 @@ class SettingsPersistenceTests(unittest.TestCase):
 
         self.assertEqual(MainWindow._catalogue_mode(window), "cms_only")
 
-    def test_scan_installers_does_not_inspect_files_in_cms_only_mode(self):
+    def test_installer_artwork_scan_is_independent_of_cms_mode(self):
+        class FakeReport:
+            def __init__(self):
+                self.rows = []
+
+            def setSortingEnabled(self, enabled):
+                pass
+
+            def setRowCount(self, count):
+                self.rows = []
+
+            def rowCount(self):
+                return len(self.rows)
+
+            def insertRow(self, row):
+                self.rows.insert(row, [None, None, None, None])
+
+            def setItem(self, row, column, item):
+                self.rows[row][column] = item
+
+        class FakeDb:
+            def __init__(self, product):
+                self.product = product
+                self.sql = []
+                self.executed = []
+
+            def rows(self, sql, params=()):
+                self.sql.append(sql)
+                if "FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER'" in sql:
+                    return [self.product]
+                return []
+
+            def execute(self, sql, params=()):
+                self.executed.append((sql, params))
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stem = "IM00117831-01_Lilith9"
+            (root / f"{stem}.zip").write_bytes(b"not opened by artwork scan")
+            (root / f"{stem}.jpg").write_bytes(b"placeholder image")
+            product = {
+                "id": 1, "name": "Lilith 9", "store_product_id": "117831",
+                "thumbnail_path": "", "detail_image_path": "",
+            }
+            db = FakeDb(product)
+            window = SimpleNamespace(
+                settings={"catalogue_mode": "cms_only", "installer_root": str(root)},
+                ui=SimpleNamespace(),
+                installerRootEdit=FakeField(str(root)),
+                installerSummary=FakeLabel(),
+                installerReport=FakeReport(),
+                db=db,
+                save_installer_root=lambda: None,
+                refresh_all=lambda: None,
+                filename_key=MainWindow.filename_key,
+                match_installer_archive_to_product=MainWindow.match_installer_archive_to_product,
+                image_pixel_area=lambda image: 0,
+            )
+
+            with patch.object(main.QMessageBox, "information"):
+                MainWindow.scan_installers(window)
+
+        self.assertTrue(any("UPDATE products SET detail_image_path" in sql for sql, _ in db.executed))
+        self.assertIn("No CMS scan", window.installerSummary.value)
+        self.assertFalse(any("cms" in sql.casefold() for sql in db.sql))
+
+    def test_installer_product_import_is_available_only_in_installer_files_mode(self):
         window = SimpleNamespace(
             settings={"catalogue_mode": "cms_only"},
             ui=SimpleNamespace(catalogueModeCombo=FakeCombo("CMS Only", "cms_only")),
-            installerSummary=FakeLabel(),
         )
         window._catalogue_mode = MethodType(MainWindow._catalogue_mode, window)
 
-        with patch.object(main.QMessageBox, "information"):
-            MainWindow.scan_installers(window)
+        result = MainWindow.import_installer_products(window, show_message=False)
 
-        self.assertEqual(
-            window.installerSummary.value,
-            "Installer files are not scanned in CMS Only mode.",
-        )
-        self.assertFalse(hasattr(window, "installerRootEdit"))
-
-    def test_refresh_saved_installer_images_skips_in_cms_only_mode(self):
-        window = SimpleNamespace(
-            settings={"catalogue_mode": "cms_only"},
-            ui=SimpleNamespace(catalogueModeCombo=FakeCombo("CMS Only", "cms_only")),
-            installerSummary=FakeLabel(),
-        )
-        window._catalogue_mode = MethodType(MainWindow._catalogue_mode, window)
-
-        result = MainWindow.refresh_images_from_saved_archive_paths(window)
-
-        self.assertIn("does not inspect installer files", result)
-        self.assertEqual(
-            window.installerSummary.value,
-            "Installer files are not scanned in CMS Only mode.",
-        )
+        self.assertIn("Select Installer Files", result)
 
     def test_collect_settings_falls_back_to_visible_installer_only_label(self):
         window = SimpleNamespace(
@@ -239,7 +283,7 @@ class SettingsPersistenceTests(unittest.TestCase):
         old_database = FakeDatabase({})
         original_settings = {
             "theme": "Light",
-            "catalogue_mode": "cms_and_installers",
+            "catalogue_mode": "cms_only",
             "installer_root": "D:/OldInstallers",
             "backend": "SQLite",
             "sqlite_path": "old.sqlite3",
@@ -278,7 +322,7 @@ class SettingsPersistenceTests(unittest.TestCase):
         self.assertEqual(persisted[0]["backend"], "MariaDB")
         self.assertEqual(persisted[0]["maria_host"], "new-host")
         self.assertEqual(persisted[0]["theme"], "Light")
-        self.assertEqual(persisted[0]["catalogue_mode"], "cms_and_installers")
+        self.assertEqual(persisted[0]["catalogue_mode"], "cms_only")
         self.assertEqual(persisted[0]["installer_root"], "D:/OldInstallers")
         self.assertEqual(window.settings, persisted[0])
         self.assertTrue(old_database.closed)
@@ -287,7 +331,7 @@ class SettingsPersistenceTests(unittest.TestCase):
         old_database = object()
         original_settings = {
             "theme": "Light",
-            "catalogue_mode": "cms_and_installers",
+            "catalogue_mode": "cms_only",
             "backend": "SQLite",
             "sqlite_path": "old.sqlite3",
             "maria_host": "localhost",
