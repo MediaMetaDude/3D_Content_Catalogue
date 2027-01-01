@@ -399,8 +399,8 @@ class MetadataStore:
             {
                 key: {
                     "cms_token": cms_token,
-                    "product_names": [product_name],
-                    "creators": [creator],
+                    "product_names": [str(product_name or "").strip()],
+                    "creators": [str(creator or "").strip()],
                     "category_paths": category_paths,
                     "content_types": content_types,
                     "keywords": keywords,
