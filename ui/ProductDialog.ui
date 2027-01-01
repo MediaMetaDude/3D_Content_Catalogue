@@ -175,7 +175,7 @@
      <item row="9" column="0">
       <widget class="QLabel" name="manualInstallationChoiceLabel">
        <property name="text">
-        <string>Manual installation status</string>
+        <string>Installation status — manually set by user</string>
        </property>
       </widget>
      </item>
