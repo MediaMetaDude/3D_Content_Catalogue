@@ -2615,17 +2615,19 @@ class MainWindow:
         return numbers
 
     def _has_dim_manifest(self, product):
-        """Check whether a DAZ 3D CMS product has its matching DIM manifest."""
-        store_id = str(product["cms_store_id"] or "").strip() if "cms_store_id" in product.keys() else ""
-        if store_id != "1":
-            return True
+        """Return whether a matching DIM manifest exists for this product.
+
+        In CMS Only mode, the DIM manifest is the installation evidence:
+        DAZ CMS can retain product records after the product has been
+        uninstalled. Products without a matching manifest are not installed.
+        """
         token = self.numeric_product_id(
             product["store_product_id"] if "store_product_id" in product.keys() else ""
         )
         return bool(token and token in self._dim_manifest_numbers())
 
     def product_is_installed_for_collection(self, product):
-        """Classify a retained product for Catalogue versus Product Collection."""
+        """Classify retained product records for Catalogue versus Product Collection."""
         mode = self._catalogue_mode()
         if mode == "installer_only":
             return self.get_manual_installation_status(product) == 1
@@ -2637,15 +2639,8 @@ class MainWindow:
         if not has_cms_identity:
             return False
 
-        # Until the asynchronous CMS cache is ready, keep records in Product Collection.
-        # The cache-completion callback refreshes both pages when classification is reliable.
-        if self._installed_cms_names is None:
-            return False
-        status = self.cms_installation_status(str(product["name"] or ""))
-        if status != "✓ Installed":
-            return False
-
-        # DIM's IM*.dsx manifests are installation evidence for DAZ 3D products.
+        # A retained CMS name is not proof of installation. The matching DIM
+        # manifest is the installation signal, regardless of the CMS store row.
         return self._has_dim_manifest(product)
 
     def installed_products(self):
