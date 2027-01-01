@@ -909,6 +909,12 @@ class ProductDialog(QDialog):
         self.ui.browseThumbnailButton.clicked.connect(self.browse_thumbnail)
         self.ui.addArchiveButton.clicked.connect(self.add_archives)
         self.ui.storeProductIdEdit.textChanged.connect(self.auto_fill_store_fields)
+        self.ui.manualInstallationChoice.addItem("Automatic / no manual choice", "")
+        self.ui.manualInstallationChoice.addItem("Manually mark as Installed", "1")
+        self.ui.manualInstallationChoice.addItem("Manually mark as Uninstalled", "0")
+        self.ui.manualInstallationChoice.setToolTip(
+            "Used in Installer Files Only, or for products not represented in CMS in Installer Files & CMS."
+        )
         self.setup_tag_autocomplete()
         self.ui.storePrefixEdit.setMaxLength(64)
         for url_widget in (
@@ -1040,10 +1046,32 @@ class ProductDialog(QDialog):
                 )
             widget.setText(str(value))
         self.ui.descriptionEdit.setPlainText(str(get("description")))
+        self.refresh_manual_installation_choice(row)
         self.ui.editStoreUrlEdit.setText(str(get("store_url")))
         self.ui.editStoreUrlStatusLabel.setText(str(get("store_url_status") or ("Saved URL" if get("store_url") else "No URL saved")))
         self.archives = [str(r["path"]) for r in self.db.rows("SELECT path FROM archives WHERE product_id=?", (self.product_id,))]
         self.refresh_archives()
+
+    def refresh_manual_installation_choice(self, product=None):
+        """Restore and enable the manual installation selector according to catalogue mode."""
+        owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
+        mode = owner._catalogue_mode() if owner is not None and hasattr(owner, "_catalogue_mode") else "cms_and_installers"
+        is_cms_product = bool(str(product["cms_guid"] or "").strip()) if product is not None and "cms_guid" in product.keys() else False
+        manual_allowed = mode == "installer_only" or (
+            mode == "cms_and_installers" and not is_cms_product
+        )
+        saved = owner.get_manual_installation_status(product) if owner is not None and product is not None and hasattr(owner, "get_manual_installation_status") else None
+        self.ui.manualInstallationChoice.blockSignals(True)
+        self.ui.manualInstallationChoice.setCurrentIndex(
+            max(0, self.ui.manualInstallationChoice.findData("" if saved is None else str(saved)))
+        )
+        self.ui.manualInstallationChoice.blockSignals(False)
+        self.ui.manualInstallationChoice.setEnabled(manual_allowed)
+        self.ui.manualInstallationChoice.setToolTip(
+            "Choose Installed or Uninstalled. This choice is saved separately and survives imports."
+            if manual_allowed else
+            "CMS controls installation status in the selected catalogue mode."
+        )
 
     def drop_thumbnail_files(self, paths):
         image_exts = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
@@ -1183,6 +1211,22 @@ class ProductDialog(QDialog):
             pid = row["id"]
         for path in self.archives:
             self.db.execute("INSERT INTO archives(product_id,path) VALUES (?,?)", (pid, path))
+
+        owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
+        saved_product_rows = self.db.rows("SELECT * FROM products WHERE id=?", (pid,))
+        if owner is not None and saved_product_rows and hasattr(owner, "set_manual_installation_status"):
+            saved_product = saved_product_rows[0]
+            mode = owner._catalogue_mode()
+            is_cms_product = bool(str(saved_product["cms_guid"] or "").strip()) if "cms_guid" in saved_product.keys() else False
+            manual_allowed = mode == "installer_only" or (
+                mode == "cms_and_installers" and not is_cms_product
+            )
+            if manual_allowed:
+                selected_status = self.ui.manualInstallationChoice.currentData()
+                owner.set_manual_installation_status(
+                    saved_product, None if selected_status in (None, "") else int(selected_status)
+                )
+
         if getattr(self, "embedded", False):
             QMessageBox.information(self.ui, "Product saved", "Product saved to the catalogue.")
             if hasattr(self, "main_window"):
@@ -1300,22 +1344,6 @@ class ProductDetailsDialog:
         self.name_label = self.ui.productPageName
         self.subtitle_label = self.ui.productPageSubtitle
         self.metadata = self.ui.productPageMetadata
-        self.installation_choice = QComboBox()
-        self.installation_choice.setObjectName("manualInstallationChoice")
-        self.installation_choice.addItem("Automatic / no manual choice", "")
-        self.installation_choice.addItem("Manually mark as Installed", "1")
-        self.installation_choice.addItem("Manually mark as Uninstalled", "0")
-        self.installation_choice.setToolTip(
-            "Used in Installer Files Only, or for products not represented in CMS in Installer Files & CMS."
-        )
-        self.installation_choice.currentIndexChanged.connect(self.save_manual_installation_choice)
-        found_metadata = find_layout_item(self.ui.productPageScrollContent.layout(), self.metadata)
-        if found_metadata:
-            metadata_layout, metadata_index = found_metadata
-            choice_row = QHBoxLayout()
-            choice_row.addWidget(QLabel("Manual installation status:"))
-            choice_row.addWidget(self.installation_choice, 1)
-            metadata_layout.insertLayout(metadata_index + 1, choice_row)
         self.tags = self.ui.productPageTags
         self.description = self.ui.productPageDescription
         self.tag_picker = QComboBox()
@@ -1338,55 +1366,6 @@ class ProductDetailsDialog:
         self.ui.storeUrlEdit.setReadOnly(True)
         self.ui.copyProductDetailsButton.clicked.connect(self.copy_all_details)
         self.ui.closeProductPageButton.clicked.connect(self.ui.accept)
-        self.refresh_details()
-
-    def update_installation_status(self):
-        """Refresh the installation line and manual choice after the CMS cache loads."""
-        rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
-        if rows:
-            self._refresh_installation_controls(rows[0])
-        lines = self.metadata.toPlainText().splitlines()
-        name = self.name_label.text()
-        status = self.controller.cms_installation_status(name)
-        if rows:
-            status = self.controller.installation_status_for_product(rows[0])
-        for index, line in enumerate(lines):
-            if line.startswith("Installation:"):
-                lines[index] = f"Installation: {status}"
-                self.metadata.setPlainText("\n".join(lines))
-                return
-
-    def _refresh_installation_controls(self, product):
-        mode = self.controller._catalogue_mode()
-        manual_allowed = mode == "installer_only" or (
-            mode == "cms_and_installers" and not str(product["cms_guid"] or "").strip()
-        )
-        saved = self.controller.get_manual_installation_status(product)
-        self.installation_choice.blockSignals(True)
-        self.installation_choice.setCurrentIndex(
-            self.installation_choice.findData("" if saved is None else str(saved))
-        )
-        self.installation_choice.blockSignals(False)
-        self.installation_choice.setEnabled(manual_allowed)
-        self.installation_choice.setToolTip(
-            "Choose Installed or Uninstalled. This choice is saved separately and survives imports."
-            if manual_allowed else
-            "CMS controls this product's status in the selected catalogue mode."
-        )
-
-    def save_manual_installation_choice(self, _index):
-        rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
-        if not rows:
-            return
-        product = rows[0]
-        mode = self.controller._catalogue_mode()
-        manual_allowed = mode == "installer_only" or (
-            mode == "cms_and_installers" and not str(product["cms_guid"] or "").strip()
-        )
-        if not manual_allowed:
-            return
-        value = self.installation_choice.currentData()
-        self.controller.set_manual_installation_status(product, None if value == "" else int(value))
         self.refresh_details()
 
     def refresh_details(self):
