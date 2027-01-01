@@ -3831,7 +3831,7 @@ class MainWindow:
                             token_text = self.numeric_product_id(row[3])
                             # Store 1 is DAZ 3D in the CMS data observed by the user.
                             # Leave other stores and records without numeric tokens alone.
-                            if store_id_text == "1" and token_text and token_text not in manifest_numbers:
+                            if store_id_text == "1" and (not token_text or token_text not in manifest_numbers):
                                 guid_text = str(row[6] or "").strip()
                                 if guid_text:
                                     missing_dim_manifest_guids.add(guid_text)
@@ -3849,7 +3849,7 @@ class MainWindow:
                     for row in cms_rows:
                         store_id_text = str(row[2] or "").strip()
                         token_text = self.numeric_product_id(row[3])
-                        if store_id_text == "1" and token_text:
+                        if store_id_text == "1":
                             guid_text = str(row[6] or "").strip()
                             if guid_text:
                                 missing_dim_manifest_guids.add(guid_text)
