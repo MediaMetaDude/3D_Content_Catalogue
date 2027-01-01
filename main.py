@@ -3710,7 +3710,7 @@ class MainWindow:
                 dim_manifest_root = Path(
                     self.settings.get(
                         "dim_manifest_root",
-                        r"C:\\Users\\Public\\Documents\\DAZ 3D\\InstallManager\\ManifestFiles",
+                        r"C:\Users\Public\Documents\DAZ 3D\InstallManager\ManifestFiles",
                     )
                 ).expanduser()
                 missing_dim_manifest_guids = set()
