@@ -2691,9 +2691,12 @@ class MainWindow:
         # signal alone is not enough to refresh the pane after tag edits.
         selected_details_id = getattr(self, "current_details_product_id", None)
 
-        # Refresh sidecar metadata and manual-status cache once per full page refresh.
+        # Refresh sidecar metadata and installation-status caches once per full page refresh.
         self._catalogue_tag_cache = None
         self._manual_installation_status_cache = None
+        # DIM manifests can be added or removed while the app is running.
+        # Re-read them so Refresh immediately reclassifies installed products.
+        self._dim_manifest_number_cache = None
         rows = self.installed_products()
         self.fill_table(self.ui.productsTable, rows)
         self.display_results("catalogue", rows)
