@@ -1353,7 +1353,7 @@ class ProductDetailsDialog:
         for index, line in enumerate(lines):
             if line.startswith("Installation:"):
                 lines[index] = f"Installation: {status}"
-                self.metadata.setPlainText("\\\\n".join(lines))
+                self.metadata.setPlainText("\\n".join(lines))
                 return
 
     def _refresh_installation_controls(self, product):
