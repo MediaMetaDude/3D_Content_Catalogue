@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ProductCollectionTab</class>
+ <widget class="QWidget" name="productCollectionTab">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>1280</width><height>720</height></rect>
+  </property>
+  <layout class="QVBoxLayout" name="collectionLayout">
+   <item>
+    <layout class="QHBoxLayout" name="collectionSearchLayout">
+     <item>
+      <widget class="QLineEdit" name="collectionSearchEdit">
+       <property name="minimumSize"><size><width>600</width><height>20</height></size></property>
+       <property name="placeholderText"><string>Search products in this collection…</string></property>
+      </widget>
+     </item>
+     <item><widget class="QPushButton" name="collectionSearchButton"><property name="text"><string>Search</string></property></widget></item>
+     <item><widget class="QPushButton" name="collectionClearButton"><property name="text"><string>Clear</string></property></widget></item>
+     <item><spacer name="collectionSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+     <item><widget class="QPushButton" name="collectionRefreshButton"><property name="text"><string>Refresh</string></property></widget></item>
+    </layout>
+   </item>
+   <item><widget class="Line" name="collectionLine"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property></widget></item>
+   <item>
+    <widget class="QTableWidget" name="collectionProductsTable">
+     <property name="editTriggers"><set>QAbstractItemView::EditTrigger::NoEditTriggers</set></property>
+     <property name="alternatingRowColors"><bool>true</bool></property>
+     <property name="selectionMode"><enum>QAbstractItemView::SelectionMode::SingleSelection</enum></property>
+     <property name="selectionBehavior"><enum>QAbstractItemView::SelectionBehavior::SelectRows</enum></property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="collectionFooterLayout">
+     <item><spacer name="collectionFooterSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+     <item><widget class="QLabel" name="collectionRecordCountLabel"><property name="text"><string>0 products</string></property></widget></item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
