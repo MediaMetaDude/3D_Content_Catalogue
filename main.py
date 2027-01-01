@@ -5732,22 +5732,6 @@ class MainWindow:
             widget.clear()
         self.add_form.ui.descriptionEdit.clear()
 
-    def edit_product_from_table(self, table):
-        # Resolve the ID from the current index first; Qt's currentRow can lag the
-        # double-clicked index in some table/view configurations.
-        index = table.currentIndex()
-        pid = None
-        if index.isValid():
-            id_item = table.item(index.row(), 0)
-            if id_item is not None:
-                try:
-                    pid = int(id_item.text())
-                except (TypeError, ValueError):
-                    pid = None
-        if pid is None:
-            pid = self.selected_id(table)
-        self.edit_product_by_id(pid)
-
     def delete_product(self):
         # Thumbnail selections live in the active QListWidget, not productsTable.
         pid = None
