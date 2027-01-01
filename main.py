@@ -6,6 +6,7 @@ import re
 import traceback
 import difflib
 import os
+import zipfile
 import shlex
 import subprocess
 import time
@@ -779,7 +780,7 @@ class Database:
         migrations = [
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
-            ("category_subtype", "TEXT"),
+            ("category_subtype", "TEXT"), ("installer_global_id", "TEXT"),
             ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
         ]
         # Inspect the schema once, then add only genuinely missing columns.
@@ -4755,6 +4756,269 @@ class MainWindow:
             return None
         prefix, product_number, product_name = match.groups()
         return {"prefix": prefix.upper(), "number": str(int(product_number)), "name": product_name}
+
+    @staticmethod
+    def read_installer_archive_metadata(archive_path):
+        """Read product metadata from a ZIP without extracting its contents."""
+        archive_path = Path(archive_path)
+        parsed_name = MainWindow.parse_installer_stem(archive_path.stem)
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            members = [
+                name for name in archive.namelist()
+                if not name.endswith("/")
+            ]
+            normalized_members = [
+                (name, name.replace("\\", "/").casefold().lstrip("/"))
+                for name in members
+            ]
+            product_files = [
+                (name, normalized)
+                for name, normalized in normalized_members
+                if normalized.endswith("/runtime/support/product.dsx")
+                or normalized == "runtime/support/product.dsx"
+            ]
+            supplement_files = [
+                (name, normalized)
+                for name, normalized in normalized_members
+                if normalized == "supplement.dsx"
+                or normalized.endswith("/supplement.dsx")
+            ]
+
+            def choose_member(candidates):
+                if not candidates:
+                    return None
+                # Prefer the shortest path (usually the archive's canonical metadata file).
+                return sorted(candidates, key=lambda item: (item[1].count("/"), len(item[1]), item[1]))[0][0]
+
+            product_member = choose_member(product_files)
+            supplement_member = choose_member(supplement_files)
+            product_values = (
+                MainWindow.xml_values(ET.fromstring(archive.read(product_member)))
+                if product_member else {}
+            )
+            supplement_values = (
+                MainWindow.xml_values(ET.fromstring(archive.read(supplement_member)))
+                if supplement_member else {}
+            )
+
+        def first(values, *keys):
+            for key in keys:
+                value = str(values.get(key.casefold(), "") or "").strip()
+                if value:
+                    return value
+            return ""
+
+        name = (
+            first(product_values, "productname", "name")
+            or first(supplement_values, "productname", "name")
+            or (parsed_name["name"] if parsed_name else "")
+        )
+        token = first(
+            product_values, "producttoken", "storeproductid", "storeproducttoken", "token"
+        )
+        if not token and parsed_name and parsed_name["prefix"] == "IM":
+            token = parsed_name["number"]
+        store = first(product_values, "store", "storename", "vendor")
+        creator = first(product_values, "artist", "artists", "creator")
+        description = first(product_values, "description", "longdescription")
+        global_id = first(product_values, "globalid", "globalguid", "guid")
+
+        return {
+            "name": name,
+            "creator": creator,
+            "store": store,
+            "store_product_id": token,
+            "description": description,
+            "installer_global_id": global_id,
+            "has_product_metadata": bool(product_member),
+            "has_supplement_metadata": bool(supplement_member),
+        }
+
+    def import_installer_products(self, root=None, update_only=False, show_message=True):
+        """Import product records from installer ZIP metadata without connecting to CMS.
+
+        Product.dsx supplies detailed identity fields where available; Supplement.dsx
+        is a fallback for the product name. Compatibility ProductTags are deliberately
+        not imported as user-facing catalogue tags.
+        """
+        if self._catalogue_mode() != "installer_only":
+            summary = "Select Installer Files as the catalogue source before importing installer archives."
+            if show_message:
+                QMessageBox.information(self.ui, "Installer Files Import", summary)
+            return summary
+
+        root_value = root if root is not None else self.settings.get("installer_root", "")
+        root_path = Path(str(root_value or "").strip()).expanduser()
+        if not str(root_value or "").strip() or not root_path.is_dir():
+            summary = "Choose an existing installer folder before importing installer archives."
+            if show_message:
+                QMessageBox.warning(self.ui, "Installer Files Import", summary)
+            return summary
+
+        self.settings["installer_root"] = str(root_path)
+        self.save_installer_root()
+        archives = sorted(
+            (path for path in root_path.rglob("*") if path.is_file() and path.suffix.casefold() == ".zip"),
+            key=lambda path: str(path).casefold()
+        )
+        products = self.db.rows(
+            "SELECT id, name, store, store_product_id, store_prefix, creator, category, "
+            "category_subtype, description, installer_global_id FROM products "
+            "WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+        )
+        stores = self.db.rows("SELECT name, prefix FROM stores")
+        store_prefix_by_name = {
+            self.filename_key(row["name"]): str(row["prefix"] or "").strip().upper()
+            for row in stores if self.filename_key(row["name"])
+        }
+        imported = updated = skipped = failed = 0
+        report = []
+
+        for archive_index, archive_path in enumerate(archives, 1):
+            if archive_index == 1 or archive_index % 25 == 0:
+                self.installerSummary.setText(
+                    f"Reading installer metadata: {archive_index:,} of {len(archives):,}…"
+                )
+                QApplication.processEvents()
+            try:
+                metadata = self.read_installer_archive_metadata(archive_path)
+            except (OSError, zipfile.BadZipFile, ET.ParseError, RuntimeError, ValueError) as exc:
+                failed += 1
+                report.append((archive_path.name, f"Unreadable archive metadata: {exc}", str(archive_path), ""))
+                continue
+
+            name = str(metadata["name"] or "").strip()
+            if not name:
+                skipped += 1
+                report.append((archive_path.name, "No product name in archive metadata or filename", str(archive_path), ""))
+                continue
+
+            token_key = self.numeric_product_id(metadata["store_product_id"])
+            store_key = self.filename_key(metadata["store"])
+            name_key = self.filename_key(name)
+            candidates = []
+            for product in products:
+                existing_token = self.numeric_product_id(product["store_product_id"])
+                existing_store = self.filename_key(product["store"])
+                existing_name = self.filename_key(product["name"])
+                same_store = not store_key or not existing_store or store_key == existing_store
+                if token_key and existing_token == token_key and same_store:
+                    candidates.append((2 if existing_name == name_key else 1, product))
+                elif not token_key and existing_name == name_key and same_store:
+                    candidates.append((1, product))
+
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            if len(candidates) > 1 and candidates[0][0] == candidates[1][0]:
+                skipped += 1
+                report.append((name, "Ambiguous existing catalogue match", str(archive_path), ""))
+                continue
+
+            product = candidates[0][1] if candidates else None
+            if product is None and update_only:
+                skipped += 1
+                report.append((name, "Not imported in update-only mode", str(archive_path), ""))
+                continue
+
+            if product is None:
+                store_name = str(metadata["store"] or "").strip()
+                store_prefix = store_prefix_by_name.get(self.filename_key(store_name), "")
+                self.db.execute(
+                    "INSERT INTO products "
+                    "(name, creator, store, store_product_id, store_prefix, category, category_subtype, "
+                    "tags, thumbnail_path, description, cms_guid, cms_store_id, cms_thumbnail_path, "
+                    "thumbnail_status, installer_global_id) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        name, str(metadata["creator"] or "").strip(), store_name,
+                        str(metadata["store_product_id"] or "").strip(), store_prefix,
+                        "", "", "", "", str(metadata["description"] or "").strip(),
+                        "", "", "", "Awaiting installer image match",
+                        str(metadata["installer_global_id"] or "").strip(),
+                    )
+                )
+                inserted = self.db.rows("SELECT id FROM products ORDER BY id DESC LIMIT 1")
+                if not inserted:
+                    failed += 1
+                    report.append((name, "Insert did not return a product ID", str(archive_path), ""))
+                    continue
+                product_id = int(inserted[0]["id"])
+                imported += 1
+                product = {
+                    "id": product_id, "name": name, "store": metadata["store"],
+                    "store_product_id": metadata["store_product_id"],
+                    "store_prefix": store_prefix, "creator": metadata["creator"],
+                    "category": "", "category_subtype": "",
+                    "description": metadata["description"],
+                    "installer_global_id": metadata["installer_global_id"],
+                }
+                products.append(product)
+                status = "Imported from installer metadata"
+            else:
+                product_id = int(product["id"])
+                updates = {}
+                fillable = {
+                    "creator": str(metadata["creator"] or "").strip(),
+                    "store": str(metadata["store"] or "").strip(),
+                    "store_product_id": str(metadata["store_product_id"] or "").strip(),
+                    "store_prefix": store_prefix_by_name.get(self.filename_key(metadata["store"]), ""),
+                    "description": str(metadata["description"] or "").strip(),
+                    "installer_global_id": str(metadata["installer_global_id"] or "").strip(),
+                }
+                for column, value in fillable.items():
+                    if value and not str(product[column] or "").strip():
+                        updates[column] = value
+                if updates:
+                    assignments = ", ".join(f"{column}=?" for column in updates)
+                    self.db.execute(
+                        f"UPDATE products SET {assignments} WHERE id=?",
+                        tuple(updates.values()) + (product_id,)
+                    )
+                    product.update(updates)
+                    updated += 1
+                status = "Existing product matched"
+
+            existing_archive = self.db.rows(
+                "SELECT id FROM archives WHERE product_id=? AND path=? LIMIT 1",
+                (product_id, str(archive_path))
+            )
+            if not existing_archive:
+                self.db.execute(
+                    "INSERT INTO archives(product_id, path) VALUES (?,?)",
+                    (product_id, str(archive_path))
+                )
+            installer_type = self._installer_type_for_product(product_id)
+            if installer_type:
+                mapped_type, subtype = installer_type
+                current_category = str(product["category"] or "").strip()
+                current_subtype = str(product["category_subtype"] or "").strip()
+                if current_category != mapped_type or current_subtype != subtype:
+                    self.db.execute(
+                        "UPDATE products SET category=?, category_subtype=? WHERE id=?",
+                        (mapped_type, subtype, product_id)
+                    )
+                    product["category"] = mapped_type
+                    product["category_subtype"] = subtype
+            report.append((name, status, str(archive_path), str(metadata["installer_global_id"] or "")))
+
+        summary = (
+            f"Installer Files import complete. ZIP archives checked: {len(archives):,}; "
+            f"new products: {imported:,}; existing products enriched: {updated:,}; "
+            f"skipped: {skipped:,}; archive errors: {failed:,}. No CMS connection was used."
+        )
+        self.installerReport.setSortingEnabled(False)
+        self.installerReport.setRowCount(0)
+        for values in report:
+            row = self.installerReport.rowCount()
+            self.installerReport.insertRow(row)
+            for col, value in enumerate(values):
+                self.installerReport.setItem(row, col, SortableTableWidgetItem(str(value)))
+        self.installerReport.setSortingEnabled(True)
+        self.installerSummary.setText(summary)
+        self.refresh_all()
+        self.refresh_stores()
+        if show_message:
+            QMessageBox.information(self.ui, "Installer Files Import", summary)
+        return summary
 
     @staticmethod
     def match_installer_archive_to_product(archive_stem, products):
