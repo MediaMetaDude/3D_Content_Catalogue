@@ -1644,8 +1644,6 @@ class MainWindow:
         self.ui.collectionSearchEdit.returnPressed.connect(self.search_product_collection)
         self.ui.collectionClearButton.clicked.connect(self.clear_product_collection_search)
         self.ui.collectionRefreshButton.clicked.connect(self.refresh_product_collection)
-        self.ui.collectionProductsTable.cellDoubleClicked.connect(
-            lambda row, column: self.show_product_page_from_table(self.ui.collectionProductsTable, row))
         self.ui.addProductButton.clicked.connect(self.add_product)
         self.ui.deleteProductButton.clicked.connect(self.delete_product)
         # Use the row-based cellDoubleClicked signal so opening a product does
@@ -2663,6 +2661,9 @@ class MainWindow:
         self.fill_table(self.ui.collectionProductsTable, rows)
         self.ui.collectionRecordCountLabel.setText(f"{len(rows)} products")
         self._collection_rows = rows
+        self.result_rows["collection"] = list(rows)
+        if self.view_stacks["collection"][0].currentIndex() == 1:
+            self.populate_thumbnail_grid("collection")
 
     def search_product_collection(self):
         term = self.ui.collectionSearchEdit.text().strip().casefold()
@@ -2680,6 +2681,9 @@ class MainWindow:
         self.fill_table(self.ui.collectionProductsTable, rows)
         self.ui.collectionRecordCountLabel.setText(f"{len(rows)} matching products")
         self._collection_rows = rows
+        self.result_rows["collection"] = list(rows)
+        if self.view_stacks["collection"][0].currentIndex() == 1:
+            self.populate_thumbnail_grid("collection")
 
     def clear_product_collection_search(self):
         self.ui.collectionSearchEdit.clear()
@@ -5571,6 +5575,8 @@ class MainWindow:
         specs = (
             ("catalogue", self.ui.catalogueTab, "productsTable",
              "catalogueResultsStack", "catalogueThumbnailGrid", "catalogueViewModeCombo"),
+            ("collection", self.ui.productCollectionTab, "collectionProductsTable",
+             "collectionResultsStack", "collectionThumbnailGrid", "collectionViewModeCombo"),
             ("advanced", self.ui.advancedSearchTab, "advancedResultsTable",
              "advancedResultsStack", "advancedThumbnailGrid", "advancedViewModeCombo"),
             ("browse", self.ui.browseTab, "browseResultsTable",
