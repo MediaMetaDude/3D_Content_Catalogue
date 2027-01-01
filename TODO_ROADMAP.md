@@ -320,3 +320,40 @@ This section supersedes older “next session” instructions above where they c
 > Keep the mode distinction clear: selecting **CMS Only** and being prevented from scanning/importing installer files is intentional. The installer-only CMS-import guard and mode persistence are confirmed working, but the complete installer-only feature is not done; folder-derived Type/subtype, Browse by Type/filter integration and independence from CMS still remain outstanding.
 >
 > Make small, evidence-led changes only. Tell me which files/logic you intend to change and why; I do the manual testing. Do not claim tests passed unless you ran them. Preserve my UI edits, avoid broad cleanup, and leave Main untouched.
+
+## Session update — 1 January 2027 (end-of-day handover)
+
+### Confirmed today
+- [x] Fixed the Installer Scan crash caused by trying to assign values into read-only `sqlite3.Row` objects. The scan's SQL updates were already being written; the invalid in-memory row mutations were removed from the Full Scan and Update Scan paths.
+- [x] User confirmed the installer scan now completes successfully.
+- [x] User confirmed all products now have thumbnails in the Catalogue after the installer scan fixes. This addresses the immediate missing-thumbnail display problem.
+- [ ] Thumbnail Cache's “unusable images” count: the Catalogue thumbnails now appear, but the latest count/result has not been separately confirmed. Check only if needed after the next clean-database test.
+- [ ] **Lilith still moves/jumps when sorting by name/store/vendor**, as seen previously. The user suspects this is related to sorting by name/store/vendor. Do not assume the root cause or start changing sort logic yet.
+
+### Tomorrow's priority: Installer files only
+1. [ ] Continue with **Installer files only** mode first. Inspect the current Testing branch and roadmap before editing; make the smallest evidence-led changes needed to complete the mode.
+2. [ ] Keep installer archive scanning and product identity generic. Manifests provide product name and store product number/SKU; do not hard-code DAZ/IM prefixes or assume every store uses a particular prefix.
+3. [ ] Verify that installer-only operation does not depend on DAZ CMS and that folder-derived classification/filtering and the separate SQLite catalogue design are handled in the planned order. Do not treat the existing CMS-import guard as completion of installer-only mode.
+4. [ ] User will test on their own machine. Do not ask for broad full-library testing until the implementation is ready.
+5. [ ] If Lilith exhibits the same movement in **Installer files only mode with a clean database**, investigate the sorting/display issue then. Trace how the result rows are sorted and re-rendered across name/store/vendor sorting; establish whether the product row/identity or its image/detail association changes before making a fix. If it does not recur in that clean test, record that result and do not pursue speculative changes.
+6. [ ] Do not make unrelated changes to Advanced Search, Browse by Type, Add Product, Stores, Settings, DAZ CMS, Thumbnail Cache or Tags while they are behaving universally and are not implicated by evidence.
+
+### Working rules
+- Work on `Testing` only. **Do not modify Main** without the user's explicit approval.
+- Inspect the current code and relevant tests before editing; do not guess or jump to a fix.
+- The user performs manual testing. Do not claim a test passed unless its result was actually reported.
+- Keep changes narrow and update this roadmap with observed results.
+
+### Copy/paste prompt for tomorrow
+
+> Continue the **DAZ 3D Content Catalogue** project in `MediaMetaDude/3D_Content_Catalogue`, on the `Testing` branch only. **Do not modify Main.**
+>
+> First read the latest section of `TODO_ROADMAP.md` and inspect the current Testing code before changing anything. Be evidence-led and make focused changes; I do the manual testing.
+>
+> **Today's installer-scan fix is confirmed by me:** the scan was crashing because code attempted to assign into read-only `sqlite3.Row` objects. That invalid mutation was removed, the scan now completes, and all Catalogue products now have thumbnails. Do not undo or broadly refactor these fixes. I have not separately confirmed the latest Thumbnail Cache “unusable images” count.
+>
+> **Main priority: finish Installer files only mode.** The CMS-import guard alone is not the full feature. Inspect the current implementation and continue the planned work for scanning the installer collection, product identity, folder-derived Type/subtype and filters, and the independent SQLite catalogue architecture in the agreed order. Manifest files contain the store product number/SKU and product name. Match these generically; do not hard-code DAZ or IM prefixes or assume one store's prefix applies to others. Keep installer archive paths distinct from installed-content paths and preserve existing product records during rescans.
+>
+> **Lilith is still jumping/moving when sorting by name/store/vendor.** I suspect it is related to sorting, but the cause is not proven. Do not start speculative sorting changes. First test Installer files only with a clean database; if Lilith does the same there, trace the sort and result-rendering path to find exactly what changes. If it does not recur, record that evidence instead of guessing.
+>
+> Leave Advanced Search, Browse by Type, Add Product, Stores, Settings, DAZ CMS, Thumbnail Cache and Tags alone unless concrete evidence shows one is involved. Keep changes small, tell me what you changed and why, and do not claim tests passed unless they were actually run. Main stays untouched until I explicitly approve changes there.
