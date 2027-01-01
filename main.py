@@ -1445,7 +1445,6 @@ class ProductDetailsDialog:
 
         # CMS status and user overrides are kept separate from archive availability.
         installation_status = self.controller.installation_status_for_product(product)
-        self._refresh_installation_controls(product)
         metadata_lines.extend([
             f"Installation: {installation_status}",
             f"Archive: {archive_status}",
