@@ -4678,7 +4678,7 @@ class MainWindow:
 
     @staticmethod
     def parse_installer_stem(stem):
-        # Typical names: IM00007972-01_DIRECTORsCUTTinPanAlley
+        # Typical names: PREFIX00007972-01_DIRECTORsCUTTinPanAlley
         match = re.match(r"^([A-Za-z]+)(\d+)-\d+_(.+)$", stem)
         if not match:
             return None
@@ -5460,7 +5460,7 @@ class MainWindow:
                 QApplication.processEvents()
 
             stem = image_path.stem
-            # Pattern 1: IM00092894-01_The Streets Of Utopia
+            # Pattern 1: any configured store prefix followed by a product number and name
             id_match = re.match(r"^[A-Za-z]+0*(\d+)-\d+_(.+)$", stem)
             # Pattern 3: 92894 (filename contains only the product number)
             number_only_match = re.match(r"^0*(\d+)$", stem)
