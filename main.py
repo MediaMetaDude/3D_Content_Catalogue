@@ -3545,29 +3545,6 @@ class MainWindow:
             self._installed_cms_names = None
             self.ui.statusLabel.setText(f"DAZ CMS installation-status preload failed: {error}")
 
-    def refresh_installation_status(self):
-        """Invalidate and refresh the DAZ CMS product list in the background."""
-        if self._catalogue_mode() == "installer_only":
-            self._installed_cms_names = None
-            self.ui.statusLabel.setText(
-                "DAZ CMS installation status is unavailable in Installer-only mode."
-            )
-            return
-        self._installed_cms_names = None
-        self._dim_manifest_number_cache = None
-        self._cms_installation_cache_loading = False
-        current_id = getattr(self, "current_details_product_id", None)
-        probe_name = ""
-        if current_id is not None:
-            try:
-                rows = self.db.rows("SELECT name FROM products WHERE id=?", (int(current_id),))
-                if rows:
-                    probe_name = str(rows[0]["name"] or "")
-            except Exception:
-                pass
-        self.ui.statusLabel.setText("Refreshing DAZ CMS installation status in the background…")
-        self.preload_cms_installation_cache()
-
     @staticmethod
     def _installation_status_key(product):
         """Stable identity for manual status, independent of catalogue row IDs."""
