@@ -196,10 +196,6 @@ class TagsTabController:
         # been imported. A later CMS scan can then enrich the same record.
         return store.daz_product_key(token) if token else f"catalogue:{int(product['id'])}"
 
-    def _metadata_for(self, store, product):
-        key = self._product_key(store, product)
-        return key, store.get_product_metadata(key)
-
     def refresh_products(self, *_args):
         """Reload catalogue rows while retaining the current editor if possible."""
         current_id = self._text(self.current_product or {}, "id")
