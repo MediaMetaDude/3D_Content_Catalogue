@@ -4291,39 +4291,6 @@ class MainWindow:
                 result[tag] = value.strip()
         return result
 
-    @staticmethod
-    def path_category(install_path):
-        # DIM UserInstallPath is commonly a content-library subfolder such as E:/_Daz/Characters.
-        # Use the final folder name as a useful initial product type; users can refine it later.
-        cleaned = str(install_path or "").strip().rstrip("\\/")
-        return Path(cleaned.replace("\\", "/")).name if cleaned else ""
-
-    def support_metadata_for_roots(self, roots):
-        found = {}
-        seen = set()
-        for root_path in roots:
-            root = Path(str(root_path).strip().strip('"'))
-            support = root / "Runtime" / "Support"
-            if not support.is_dir():
-                continue
-            for path in support.rglob("*.dsx"):
-                key = str(path).casefold()
-                if key in seen: continue
-                seen.add(key)
-                try: values = self.xml_values(ET.parse(path).getroot())
-                except (ET.ParseError, OSError): continue
-                product_name = values.get("productname", "").strip()
-                if not product_name: product_name = path.stem
-                install_path = values.get("userinstallpath", "").strip()
-                entry = {"name": product_name, "store_id": values.get("storeid", "").strip(),
-                         "vendor": values.get("vendor", "").strip(),
-                         "product_token": values.get("producttoken", "").strip(),
-                         "category": self.path_category(install_path), "path": str(path),
-                         "support_stem": path.stem}
-                # Match by normalized product name, and retain multiple matches so ambiguity is visible.
-                found.setdefault(product_name.casefold().strip(), []).append(entry)
-        return found
-
     def add_store_tab(self):
         """Load the Designer-built Stores tab and connect its existing behaviour."""
         # Replace the empty Stores placeholder already defined in MainWindow.ui,
@@ -5676,11 +5643,6 @@ class MainWindow:
         if catalogue_view:
             catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
 
-    def rounded_thumbnail(self, path, size=120, radius=12):
-        """Return a cached thumbnail synchronously for small detail-image uses."""
-        image = ThumbnailBatchWorker.load_thumbnail(path, size, radius)
-        return QPixmap.fromImage(image) if not image.isNull() else QPixmap()
-
     def display_results(self, key, rows):
         table_name = {"catalogue":"productsTable", "advanced":"advancedResultsTable", "browse":"browseResultsTable"}.get(key)
         if table_name:
@@ -5769,10 +5731,6 @@ class MainWindow:
                        self.add_form.ui.tagsEdit, self.add_form.ui.thumbnailPathEdit):
             widget.clear()
         self.add_form.ui.descriptionEdit.clear()
-
-    def edit_product(self, *_):
-        self.edit_product_from_table(self.ui.productsTable)
-
 
     def edit_product_from_table(self, table):
         # Resolve the ID from the current index first; Qt's currentRow can lag the
