@@ -5053,8 +5053,10 @@ class MainWindow:
 
             parsed_image = self.parse_installer_stem(path.stem)
             if parsed_image:
-                identity = (parsed_image["prefix"], parsed_image["number"])
-                images_by_installer_id.setdefault(identity, []).append(path)
+                # Artwork filenames can use a different configured store prefix
+                # from the ZIP filename. The numeric product number is the shared
+                # identifier; prefix differences must not prevent image matching.
+                images_by_installer_id.setdefault(parsed_image["number"], []).append(path)
                 parsed_name_key = self.filename_key(parsed_image["name"])
                 if parsed_name_key:
                     images_by_name.setdefault(parsed_name_key, []).append(path)
@@ -5095,8 +5097,8 @@ class MainWindow:
             image_candidates = images_by_stem.get(self.filename_key(archive.stem), [])
             parsed_archive = self.parse_installer_stem(archive.stem)
             if not image_candidates and parsed_archive:
-                identity = (parsed_archive["prefix"], parsed_archive["number"])
-                image_candidates = images_by_installer_id.get(identity, [])
+                # Do not require the artwork and archive to share a store prefix.
+                image_candidates = images_by_installer_id.get(parsed_archive["number"], [])
             if not image_candidates:
                 product_name_key = self.filename_key(product["name"])
                 image_candidates = images_by_name.get(product_name_key, []) if product_name_key else []
