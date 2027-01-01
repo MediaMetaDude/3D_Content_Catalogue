@@ -5717,17 +5717,9 @@ class MainWindow:
 
     def add_product(self):
         self.ui.mainTabs.setCurrentWidget(self.addProductTab)
-        self.add_form.product_id = None
+        self.clear_add_form()
         self.add_form.ui.setWindowTitle("Add Product")
         self.add_form.ui.dialogHeading.setText("Add Product")
-        self.add_form.archives = []
-        self.add_form.refresh_archives()
-        for widget in (self.add_form.ui.productNameEdit, self.add_form.ui.creatorEdit,
-                       self.add_form.ui.storeEdit, self.add_form.ui.storeProductIdEdit,
-                       self.add_form.ui.storePrefixEdit, self.add_form.ui.categoryEdit,
-                       self.add_form.ui.tagsEdit, self.add_form.ui.thumbnailPathEdit):
-            widget.clear()
-        self.add_form.ui.descriptionEdit.clear()
 
     def delete_product(self):
         # Thumbnail selections live in the active QListWidget, not productsTable.
