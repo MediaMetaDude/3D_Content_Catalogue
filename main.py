@@ -2646,6 +2646,33 @@ class MainWindow:
     def collection_products(self):
         return [row for row in self.all_products() if not self.product_is_installed_for_collection(row)]
 
+    def refresh_product_collection(self):
+        rows = self.collection_products()
+        self.fill_table(self.ui.collectionProductsTable, rows)
+        self.ui.collectionRecordCountLabel.setText(f"{len(rows)} products")
+        self._collection_rows = rows
+
+    def search_product_collection(self):
+        term = self.ui.collectionSearchEdit.text().strip().casefold()
+        rows = self.collection_products()
+        if term:
+            metadata_keys = self._metadata_search_keys(term)
+            rows = [
+                row for row in rows
+                if term in " ".join(
+                    str(row[key] or "") for key in
+                    ("name", "creator", "store", "store_product_id", "category", "tags")
+                ).casefold()
+                or self._row_matches_metadata_keys(row, metadata_keys)
+            ]
+        self.fill_table(self.ui.collectionProductsTable, rows)
+        self.ui.collectionRecordCountLabel.setText(f"{len(rows)} matching products")
+        self._collection_rows = rows
+
+    def clear_product_collection_search(self):
+        self.ui.collectionSearchEdit.clear()
+        self.refresh_product_collection()
+
     def all_products(self):
         # LOCAL USER is a synthetic DAZ CMS entry, not a catalogue product.
         # Keep every other product record so uninstalling never deletes catalogue data.
@@ -2725,22 +2752,21 @@ class MainWindow:
     def search_catalogue(self):
         term = self.ui.catalogueSearchEdit.text().strip()
         if not term:
-            self.display_results("catalogue", self.all_products())
+            rows = self.installed_products()
+            self.display_results("catalogue", rows)
+            self.ui.recordCountLabel.setText(f"{len(rows)} products")
             return
         like = f"%{term}%"
-        visibility = (
-            " AND COALESCE(p.hide_in_cms_mode, 0)=0"
-            if self._catalogue_mode() == "cms_only" else ""
-        )
         rows = self.db.rows("""SELECT DISTINCT p.* FROM products p LEFT JOIN archives a ON a.product_id=p.id
             WHERE (p.name LIKE ? OR p.creator LIKE ? OR p.store LIKE ? OR p.category LIKE ?
-            OR p.tags LIKE ? OR p.store_product_id LIKE ? OR a.path LIKE ?)""" + visibility +
-            " ORDER BY p.name COLLATE NOCASE",
+            OR p.tags LIKE ? OR p.store_product_id LIKE ? OR a.path LIKE ?)
+            ORDER BY p.name COLLATE NOCASE""",
             (like, like, like, like, like, like, like))
+        rows = [row for row in rows if self.product_is_installed_for_collection(row)]
         found_ids = {int(row["id"]) for row in rows}
         metadata_keys = self._metadata_search_keys(term)
         if metadata_keys:
-            for row in self.all_products():
+            for row in self.installed_products():
                 if int(row["id"]) not in found_ids and self._row_matches_metadata_keys(row, metadata_keys):
                     rows.append(row)
                     found_ids.add(int(row["id"]))
@@ -2787,11 +2813,10 @@ class MainWindow:
             self.fill_table(self.ui.advancedResultsTable, [])
             if hasattr(self, "advancedImages"): self.advancedImages.clear()
             return
-        if self._catalogue_mode() == "cms_only":
-            where.append("COALESCE(p.hide_in_cms_mode, 0)=0")
         sql = "SELECT p.* FROM products p WHERE " + " AND ".join(where)
         sql += " ORDER BY p.name COLLATE NOCASE"
-        self.display_results("advanced", self.db.rows(sql, params))
+        rows = [row for row in self.db.rows(sql, params) if self.product_is_installed_for_collection(row)]
+        self.display_results("advanced", rows)
 
     def clear_advanced(self):
         for name in ("advNameEdit", "advCreatorEdit", "advStoreEdit", "advCategoryEdit", "advTagsEdit", "advProductIdEdit", "advArchiveEdit"):
