@@ -3693,7 +3693,7 @@ class MainWindow:
                         and str(row[2] or "").strip() == "-10"
                     )
                 ]
-                # Capture the complete CMS identity set before update_only narrows cms_rows.
+                # Capture the complete CMS identity set before any mode-specific filtering.
                 # GUIDs are safer than tokens because tokens may also belong to manually
                 # created or installer-derived catalogue entries.
                 current_cms_guids = {
@@ -3701,6 +3701,47 @@ class MainWindow:
                     for row in cms_rows
                     if str(row[6] or "").strip()
                 }
+
+                # In combined mode, DIM-managed DAZ products must have a DIM manifest.
+                # DAZ CMS can retain the product and its content rows after uninstall;
+                # the CMS token matches the numeric ID in filenames such as
+                # IM00117833-01_Lilith9SuccubusAddOn.dsx. Never apply this rule in CMS
+                # Only mode, where CMS remains the source of product existence.
+                dim_manifest_root = Path(
+                    self.settings.get(
+                        "dim_manifest_root",
+                        r"C:\\Users\\Public\\Documents\\DAZ 3D\\InstallManager\\ManifestFiles",
+                    )
+                ).expanduser()
+                missing_dim_manifest_guids = set()
+                dim_manifest_check_note = ""
+                if self._catalogue_mode() == "cms_and_installers" and dim_manifest_root.is_dir():
+                    manifest_numbers = set()
+                    try:
+                        for manifest_path in dim_manifest_root.glob("*.dsx"):
+                            parsed = self.parse_installer_stem(manifest_path.stem)
+                            if parsed and parsed["prefix"] == "IM":
+                                manifest_numbers.add(parsed["number"])
+                        filtered_rows = []
+                        for row in cms_rows:
+                            store_id_text = str(row[2] or "").strip()
+                            token_text = self.numeric_product_id(row[3])
+                            # Store 1 is DAZ 3D in the CMS data observed by the user.
+                            # Leave other stores and records without numeric tokens alone.
+                            if store_id_text == "1" and token_text and token_text not in manifest_numbers:
+                                guid_text = str(row[6] or "").strip()
+                                if guid_text:
+                                    missing_dim_manifest_guids.add(guid_text)
+                                continue
+                            filtered_rows.append(row)
+                        cms_rows = filtered_rows
+                    except OSError as manifest_exc:
+                        # A failed folder scan must never hide products from the catalogue.
+                        dim_manifest_check_note = f" DIM manifest check skipped: {manifest_exc}."
+                elif self._catalogue_mode() == "cms_and_installers":
+                    dim_manifest_check_note = (
+                        f" DIM manifest check skipped because the folder was not found: {dim_manifest_root}."
+                    )
                 # Best-effort mapping of numeric store IDs to names, using only verified table/column names.
                 store_map = {}
                 cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=%s AND table_type='BASE TABLE'", (schema,))
@@ -4046,10 +4087,25 @@ class MainWindow:
             self.cmsReport.resizeRowsToContents()
             self.cmsReport.setSortingEnabled(True)
 
+            # In combined mode, remove existing CMS-linked DAZ entries whose DIM
+            # manifest is missing; otherwise they would remain visible even though the
+            # import filter correctly skipped them. This is deliberately not run in CMS Only.
+            removed_stale = 0
+            if self._catalogue_mode() == "cms_and_installers" and missing_dim_manifest_guids:
+                stale_rows = self.db.rows(
+                    "SELECT id, cms_guid FROM products WHERE cms_guid IS NOT NULL AND TRIM(cms_guid)<>''"
+                )
+                for stale_row in stale_rows:
+                    stale_guid = str(stale_row["cms_guid"] or "").strip()
+                    if stale_guid in missing_dim_manifest_guids:
+                        stale_id = int(stale_row["id"])
+                        self.db.execute("DELETE FROM archives WHERE product_id=?", (stale_id,))
+                        self.db.execute("DELETE FROM products WHERE id=?", (stale_id,))
+                        removed_stale += 1
+
             # CMS Only treats DAZ CMS as the authority for CMS-linked product existence.
             # Reconcile only records with a known CMS GUID; never delete based on a missing
             # token alone because installer/manual products may also have tokens.
-            removed_stale = 0
             if self._catalogue_mode() == "cms_only":
                 stale_rows = self.db.rows(
                     "SELECT id, cms_guid FROM products WHERE cms_guid IS NOT NULL AND TRIM(cms_guid)<>''"
@@ -4071,6 +4127,8 @@ class MainWindow:
                 f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
                 + (f"Removed stale CMS-linked catalogue entries: {removed_stale:,}. " if self._catalogue_mode() == "cms_only" else "")
+                + (f"Removed CMS-linked DAZ products with missing DIM manifests: {removed_stale:,}. " if self._catalogue_mode() == "cms_and_installers" else "")
+                + dim_manifest_check_note
                 + f"DAZ CMS connection remained read-only. "
                 + "Main Types, subtypes and CMS keywords are restricted to the user's supplied allowlists. "
                 + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
