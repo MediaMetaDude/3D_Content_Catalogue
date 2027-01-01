@@ -630,14 +630,6 @@ class MetadataStore:
             "user_tags": values("user_tags", "tag"),
         }
 
-    def search_keyword(self, keyword: str) -> list[str]:
-        """Return metadata product keys with an exact case-insensitive CMS keyword."""
-        rows = self.connection.execute(
-            "SELECT DISTINCT product_key FROM cms_keywords WHERE keyword = ? COLLATE NOCASE "
-            "ORDER BY product_key",
-            (str(keyword or "").strip(),),
-        ).fetchall()
-        return [str(row[0]) for row in rows]
 
     def close(self) -> None:
         self.connection.close()
