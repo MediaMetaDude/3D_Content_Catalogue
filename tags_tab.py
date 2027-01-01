@@ -348,17 +348,6 @@ class TagsTabController:
         if product is not None:
             self.open_product(product)
 
-    def _open_clicked_thumbnail(self, item):
-        if item is None:
-            return
-        product_id = item.data(Qt.ItemDataRole.UserRole)
-        product = next(
-            (row for row in self._product_rows if str(row.get("id")) == str(product_id)),
-            None,
-        )
-        if product is not None:
-            self.open_product(product)
-
     def open_product(self, product):
         self.current_product = dict(product)
         self.current_product_key = ""
