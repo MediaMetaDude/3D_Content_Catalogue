@@ -15,10 +15,6 @@ from functools import lru_cache
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from metadata.classification import (
-    BROWSE_TAXONOMY, BROWSE_MAIN_TYPE_ALIASES, BROWSE_SUBTYPE_ALIASES,
-    classify_default_load_type, primary_default_load_type, cms_category_levels,
-)
 
 from PySide6.QtCore import QFile, Qt, QSize, QTimer, QEventLoop, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl, QStringListModel
 from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices, QIntValidator
