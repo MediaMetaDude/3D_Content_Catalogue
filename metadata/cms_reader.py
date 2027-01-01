@@ -203,4 +203,3 @@ def read_product_metadata(
             )
         ]
     return result
-    return result
