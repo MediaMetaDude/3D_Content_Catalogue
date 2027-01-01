@@ -215,7 +215,7 @@ class SettingsPersistenceTests(unittest.TestCase):
             },
             ui=SimpleNamespace(
                 themeCombo=RestoringCombo(),
-                catalogueModeCombo=RestoringCombo("CMS Only", "cms_only"),
+                catalogueModeCombo=RestoringCombo("Installer Files Only", "installer_only"),
                 backendCombo=RestoringCombo(),
                 sqlitePathEdit=RestoringCombo(),
                 mariaHostEdit=RestoringCombo(),
