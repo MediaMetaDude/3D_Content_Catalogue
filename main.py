@@ -780,7 +780,8 @@ class Database:
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
             ("category_subtype", "TEXT"),
-            ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
+            ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT"),
+            ("hide_in_cms_mode", "INTEGER NOT NULL DEFAULT 0")
         ]
         # Inspect the schema once, then add only genuinely missing columns.
         # The previous approach attempted every ALTER TABLE on every launch;
@@ -2585,8 +2586,15 @@ class MainWindow:
 
     def all_products(self):
         # LOCAL USER is a synthetic DAZ CMS entry, not a catalogue product.
+        # In CMS Only mode, retain hidden records and their archives in the database,
+        # but omit products that are not currently installed/eligible for DAZ Studio.
+        visibility = (
+            " AND COALESCE(hide_in_cms_mode, 0)=0"
+            if self._catalogue_mode() == "cms_only" else ""
+        )
         return self.db.rows(
-            "SELECT * FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
+            "SELECT * FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER'"
+            + visibility + " ORDER BY name COLLATE NOCASE"
         )
 
     def refresh_all(self):
@@ -2663,9 +2671,14 @@ class MainWindow:
             self.display_results("catalogue", self.all_products())
             return
         like = f"%{term}%"
+        visibility = (
+            " AND COALESCE(p.hide_in_cms_mode, 0)=0"
+            if self._catalogue_mode() == "cms_only" else ""
+        )
         rows = self.db.rows("""SELECT DISTINCT p.* FROM products p LEFT JOIN archives a ON a.product_id=p.id
-            WHERE p.name LIKE ? OR p.creator LIKE ? OR p.store LIKE ? OR p.category LIKE ?
-            OR p.tags LIKE ? OR p.store_product_id LIKE ? OR a.path LIKE ? ORDER BY p.name COLLATE NOCASE""",
+            WHERE (p.name LIKE ? OR p.creator LIKE ? OR p.store LIKE ? OR p.category LIKE ?
+            OR p.tags LIKE ? OR p.store_product_id LIKE ? OR a.path LIKE ?)""" + visibility +
+            " ORDER BY p.name COLLATE NOCASE",
             (like, like, like, like, like, like, like))
         found_ids = {int(row["id"]) for row in rows}
         metadata_keys = self._metadata_search_keys(term)
@@ -2717,6 +2730,8 @@ class MainWindow:
             self.fill_table(self.ui.advancedResultsTable, [])
             if hasattr(self, "advancedImages"): self.advancedImages.clear()
             return
+        if self._catalogue_mode() == "cms_only":
+            where.append("COALESCE(p.hide_in_cms_mode, 0)=0")
         sql = "SELECT p.* FROM products p WHERE " + " AND ".join(where)
         sql += " ORDER BY p.name COLLATE NOCASE"
         self.display_results("advanced", self.db.rows(sql, params))
