@@ -2596,7 +2596,7 @@ class MainWindow:
         table.setSortingEnabled(True)
 
     def _dim_manifest_numbers(self):
-        """Return DIM manifest product numbers, cached for the current app session."""
+        """Return product numbers from manifests whose prefixes are configured in Stores."""
         cached = getattr(self, "_dim_manifest_number_cache", None)
         if cached is not None:
             return cached
@@ -2604,12 +2604,19 @@ class MainWindow:
             "dim_manifest_root",
             r"C:\Users\Public\Documents\DAZ 3D\InstallManager\ManifestFiles",
         )).expanduser()
+        # Store prefixes are user-configurable; never assume a particular store prefix.
+        stores = self.db.rows("SELECT prefix FROM stores WHERE TRIM(prefix)<>''")
+        prefixes = {
+            str(row["prefix"] or "").strip().upper()
+            for row in stores
+            if str(row["prefix"] or "").strip()
+        }
         numbers = set()
-        if root.is_dir():
+        if root.is_dir() and prefixes:
             try:
                 for manifest_path in root.glob("*.dsx"):
                     parsed = self.parse_installer_stem(manifest_path.stem)
-                    if parsed and parsed["prefix"] == "IM":
+                    if parsed and parsed["prefix"] in prefixes:
                         numbers.add(parsed["number"])
             except OSError:
                 numbers = set()
@@ -4343,6 +4350,7 @@ class MainWindow:
                     self.db.execute("INSERT INTO stores(name,prefix) VALUES (?,?)", (name, prefix))
         except Exception as exc:
             QMessageBox.warning(self.ui, "Could not save store", str(exc)); return
+        self._dim_manifest_number_cache = None
         self.refresh_stores(); self.clear_store_fields()
         self.ui.statusLabel.setText(f"Store '{name}' saved.")
 
@@ -4354,6 +4362,7 @@ class MainWindow:
         name = self.storesTable.item(row, 1).text()
         if QMessageBox.question(self.ui, "Delete store", f"Delete the store definition '{name}'? Existing product records will not be deleted.") != QMessageBox.StandardButton.Yes: return
         self.db.execute("DELETE FROM stores WHERE id=?", (store_id,))
+        self._dim_manifest_number_cache = None
         self.refresh_stores(); self.clear_store_fields()
 
     def store_match_for_identifier(self, identifier):
