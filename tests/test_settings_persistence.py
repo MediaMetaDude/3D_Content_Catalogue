@@ -200,11 +200,15 @@ class SettingsPersistenceTests(unittest.TestCase):
             "sqlite_path": "unsaved-new.sqlite3",
             "maria_host": "unsaved-host",
         })
+        refresh_calls = []
         window = SimpleNamespace(
             settings=dict(original_settings),
             ui=SimpleNamespace(statusLabel=FakeLabel()),
             collect_settings=lambda: collected,
             _write_settings_file=MainWindow._write_settings_file,
+            refresh_all=lambda: refresh_calls.append(True),
+            _catalogue_mode=lambda: "installer_only",
+            preload_cms_installation_cache=lambda: None,
         )
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -221,6 +225,7 @@ class SettingsPersistenceTests(unittest.TestCase):
         self.assertEqual(saved["backend"], "MariaDB")
         self.assertEqual(saved["sqlite_path"], "old.sqlite3")
         self.assertEqual(saved["maria_host"], "old-host")
+        self.assertEqual(refresh_calls, [True])
 
     def test_successful_database_connection_saves_database_options_only(self):
         class FakeDatabase:
