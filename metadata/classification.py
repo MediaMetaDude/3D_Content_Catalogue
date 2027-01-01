@@ -1,5 +1,3 @@
-import re
-
 """DAZ Default Load classification and Browse by Type display definitions.
 
 Raw DAZ values remain in metadata.sqlite3. This module translates the Default Load
