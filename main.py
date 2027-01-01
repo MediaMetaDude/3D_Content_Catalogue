@@ -4996,11 +4996,11 @@ class MainWindow:
         return candidates[0][1], "Matched"
 
     def scan_installers(self, update_only=False):
-        """Scan installer folders for ZIP/artwork pairs and update existing product artwork.
+        """Match installer ZIPs and same-stem images to existing catalogue products.
 
-        This operation deliberately does not query DAZ CMS, create products, or
-        classify products. Product creation belongs to the Installer Files import
-        workflow; this scanner only enriches existing catalogue records.
+        Full Scan rebuilds artwork assignments from the selected installer folder.
+        Update Scan only fills missing artwork fields and preserves existing paths.
+        This scanner never queries CMS or creates catalogue products.
         """
         root_text = self.installerRootEdit.text().strip()
         root = Path(root_text).expanduser() if root_text else None
@@ -5011,8 +5011,9 @@ class MainWindow:
 
         archive_exts = {".zip"}
         image_exts = {".jpg", ".jpeg", ".png"}
+        operation = "Update Scan" if update_only else "Full Scan"
         self.installerSummary.setText(
-            "Scanning installer folders for ZIP archives and matching artwork…"
+            f"{operation}: scanning for ZIP archives and matching JPG/JPEG/PNG artwork…"
         )
         QApplication.processEvents()
         try:
@@ -5052,6 +5053,7 @@ class MainWindow:
         unmatched = 0
         ambiguous = 0
         updated = 0
+        preserved = 0
         report = []
 
         for archive_index, archive in enumerate(archives, 1):
@@ -5092,14 +5094,41 @@ class MainWindow:
 
             current_detail = str(product["detail_image_path"] or "").strip()
             current_thumbnail = str(product["thumbnail_path"] or "").strip()
-            if current_detail != image_path or current_thumbnail != image_path:
-                self.db.execute(
-                    "UPDATE products SET detail_image_path=?, thumbnail_path=? WHERE id=?",
-                    (image_path, image_path, product["id"])
-                )
-                updated += 1
+            if update_only:
+                # Update Scan is deliberately non-destructive: populate only blank
+                # artwork fields and leave any existing user/catalogue assignments alone.
+                updates = {}
+                if not current_detail:
+                    updates["detail_image_path"] = image_path
+                if not current_thumbnail:
+                    updates["thumbnail_path"] = image_path
+                if updates:
+                    assignments = ", ".join(f"{column}=?" for column in updates)
+                    self.db.execute(
+                        f"UPDATE products SET {assignments} WHERE id=?",
+                        tuple(updates.values()) + (product["id"],)
+                    )
+                    product.update(updates)
+                    updated += 1
+                    status = "Artwork assigned to missing field(s)"
+                else:
+                    preserved += 1
+                    status = "Existing artwork preserved"
+            else:
+                # Full Scan explicitly rebuilds both artwork paths from the matching
+                # installer image, even if a previous assignment exists.
+                if current_detail != image_path or current_thumbnail != image_path:
+                    self.db.execute(
+                        "UPDATE products SET detail_image_path=?, thumbnail_path=? WHERE id=?",
+                        (image_path, image_path, product["id"])
+                    )
+                    product["detail_image_path"] = image_path
+                    product["thumbnail_path"] = image_path
+                    updated += 1
+                status = "Artwork matched"
+
             matched += 1
-            report.append((str(product["name"]), "Artwork matched", str(archive), image_path))
+            report.append((str(product["name"]), status, str(archive), image_path))
 
         self.installerReport.setSortingEnabled(False)
         self.installerReport.setRowCount(0)
@@ -5112,15 +5141,16 @@ class MainWindow:
                 )
         self.installerReport.setSortingEnabled(True)
 
-        operation = "Update artwork scan" if update_only else "Installer artwork scan"
+        scan_kind = "Update artwork scan" if update_only else "Full artwork scan"
         self.installerSummary.setText(
-            f"{operation}: checked {len(files):,} file(s) in the configured installer folder(s). "
-            f"ZIP archives: {len(archives):,}; products matched: {matched:,}; artwork paths updated: {updated:,}; "
-            f"missing matching images: {missing_image:,}; unmatched archives: {unmatched:,}; "
+            f"{scan_kind} complete: checked {len(files):,} file(s); "
+            f"ZIP archives: {len(archives):,}; products matched: {matched:,}; "
+            f"products updated: {updated:,}; existing artwork preserved: {preserved:,}; "
+            f"matching images missing: {missing_image:,}; unmatched archives: {unmatched:,}; "
             f"ambiguous product matches: {ambiguous:,}. No CMS scan or product creation was performed."
         )
         self.refresh_all()
-        QMessageBox.information(self.ui, operation, self.installerSummary.text())
+        QMessageBox.information(self.ui, scan_kind, self.installerSummary.text())
 
     def setup_product_details_panel(self):
         """Add a compact, resizable quick-summary panel beside the catalogue."""
