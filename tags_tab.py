@@ -8,7 +8,6 @@ field kept in sync for compatibility with the existing Edit Product form.
 from __future__ import annotations
 
 import re
-import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QRunnable, QThreadPool, Signal, Slot
