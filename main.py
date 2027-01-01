@@ -747,6 +747,10 @@ class Database:
             self.execute("""CREATE TABLE IF NOT EXISTS stores (
                 id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL UNIQUE, prefix VARCHAR(64) NOT NULL DEFAULT ''
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+            self.execute("""CREATE TABLE IF NOT EXISTS user_installation_status (
+                product_key CHAR(64) PRIMARY KEY, status TINYINT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
             try:
                 self.execute("ALTER TABLE products MODIFY store_prefix VARCHAR(64)")
             except Exception:
@@ -764,6 +768,10 @@ class Database:
             )""")
             self.execute("""CREATE TABLE IF NOT EXISTS stores (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL DEFAULT ''
+            )""")
+            self.execute("""CREATE TABLE IF NOT EXISTS user_installation_status (
+                product_key TEXT PRIMARY KEY, status INTEGER NOT NULL,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
             )""")
             self.execute("PRAGMA foreign_keys=ON")
         # Catalogue-only CMS fields. These migrations affect only the catalogue DB,
@@ -1292,6 +1300,22 @@ class ProductDetailsDialog:
         self.name_label = self.ui.productPageName
         self.subtitle_label = self.ui.productPageSubtitle
         self.metadata = self.ui.productPageMetadata
+        self.installation_choice = QComboBox()
+        self.installation_choice.setObjectName("manualInstallationChoice")
+        self.installation_choice.addItem("Automatic / no manual choice", "")
+        self.installation_choice.addItem("Manually mark as Installed", "1")
+        self.installation_choice.addItem("Manually mark as Uninstalled", "0")
+        self.installation_choice.setToolTip(
+            "Used in Installer Files Only, or for products not represented in CMS in Installer Files & CMS."
+        )
+        self.installation_choice.currentIndexChanged.connect(self.save_manual_installation_choice)
+        found_metadata = find_layout_item(self.ui.productPageScrollContent.layout(), self.metadata)
+        if found_metadata:
+            metadata_layout, metadata_index = found_metadata
+            choice_row = QHBoxLayout()
+            choice_row.addWidget(QLabel("Manual installation status:"))
+            choice_row.addWidget(self.installation_choice, 1)
+            metadata_layout.insertLayout(metadata_index + 1, choice_row)
         self.tags = self.ui.productPageTags
         self.description = self.ui.productPageDescription
         self.tag_picker = QComboBox()
@@ -1317,17 +1341,55 @@ class ProductDetailsDialog:
         self.refresh_details()
 
     def update_installation_status(self):
-        """Update only the CMS line after the background cache has loaded."""
+        """Refresh the installation line and manual choice after the CMS cache loads."""
+        rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
+        if rows:
+            self._refresh_installation_controls(rows[0])
         lines = self.metadata.toPlainText().splitlines()
         name = self.name_label.text()
         status = self.controller.cms_installation_status(name)
+        if rows:
+            status = self.controller.installation_status_for_product(rows[0])
         for index, line in enumerate(lines):
             if line.startswith("Installation:"):
                 lines[index] = f"Installation: {status}"
-                self.metadata.setPlainText("\\n".join(lines))
+                self.metadata.setPlainText("\\\\n".join(lines))
                 return
 
-    def refresh_details(self):
+    def _refresh_installation_controls(self, product):
+        mode = self.controller._catalogue_mode()
+        manual_allowed = mode == "installer_only" or (
+            mode == "cms_and_installers" and not str(product["cms_guid"] or "").strip()
+        )
+        saved = self.controller.get_manual_installation_status(product)
+        self.installation_choice.blockSignals(True)
+        self.installation_choice.setCurrentIndex(
+            self.installation_choice.findData("" if saved is None else str(saved))
+        )
+        self.installation_choice.blockSignals(False)
+        self.installation_choice.setEnabled(manual_allowed)
+        self.installation_choice.setToolTip(
+            "Choose Installed or Uninstalled. This choice is saved separately and survives imports."
+            if manual_allowed else
+            "CMS controls this product's status in the selected catalogue mode."
+        )
+
+    def save_manual_installation_choice(self, _index):
+        rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
+        if not rows:
+            return
+        product = rows[0]
+        mode = self.controller._catalogue_mode()
+        manual_allowed = mode == "installer_only" or (
+            mode == "cms_and_installers" and not str(product["cms_guid"] or "").strip()
+        )
+        if not manual_allowed:
+            return
+        value = self.installation_choice.currentData()
+        self.controller.set_manual_installation_status(product, None if value == "" else int(value))
+        self.refresh_details()
+
+        def refresh_details(self):
         rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
         if not rows:
             self.name_label.setText("Product not found")
@@ -1402,9 +1464,9 @@ class ProductDetailsDialog:
             else:
                 archive_status = "? Status unknown"
 
-        # Installation is sourced from the DAZ CMS product list; archive availability
-        # is evaluated independently from the catalogue archive records above.
-        installation_status = self.controller.cms_installation_status(name)
+        # CMS status and user overrides are kept separate from archive availability.
+        installation_status = self.controller.installation_status_for_product(product)
+        self._refresh_installation_controls(product)
         metadata_lines.extend([
             f"Installation: {installation_status}",
             f"Archive: {archive_status}",
@@ -3410,6 +3472,46 @@ class MainWindow:
                 pass
         self.ui.statusLabel.setText("Refreshing DAZ CMS installation status in the background…")
         self.preload_cms_installation_cache()
+
+    @staticmethod
+    def _installation_status_key(product):
+        """Stable identity for manual status, independent of catalogue row IDs."""
+        guid = str(product["cms_guid"] or "").strip() if "cms_guid" in product.keys() else ""
+        store = str(product["store"] or "").strip().casefold()
+        token = str(product["store_product_id"] or "").strip().casefold()
+        name = MainWindow._normalise_product_name(product["name"] if "name" in product.keys() else "")
+        identity = ("cms:" + guid.casefold()) if guid else "|".join((store, token, name))
+        return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    def get_manual_installation_status(self, product):
+        rows = self.db.rows(
+            "SELECT status FROM user_installation_status WHERE product_key=?",
+            (self._installation_status_key(product),),
+        )
+        return int(rows[0]["status"]) if rows else None
+
+    def set_manual_installation_status(self, product, status):
+        key = self._installation_status_key(product)
+        if status is None:
+            self.db.execute("DELETE FROM user_installation_status WHERE product_key=?", (key,))
+            return
+        self.db.execute("DELETE FROM user_installation_status WHERE product_key=?", (key,))
+        self.db.execute(
+            "INSERT INTO user_installation_status (product_key, status) VALUES (?, ?)",
+            (key, int(status)),
+        )
+
+    def installation_status_for_product(self, product):
+        """Apply the selected mode's CMS/manual installation-status rules."""
+        mode = self._catalogue_mode()
+        if mode == "installer_only":
+            manual = self.get_manual_installation_status(product)
+            return "✓ Manually marked Installed" if manual == 1 else "✗ Manually marked Uninstalled" if manual == 0 else "✗ Not marked installed"
+        is_cms_product = bool(str(product["cms_guid"] or "").strip()) if "cms_guid" in product.keys() else False
+        if mode == "cms_and_installers" and not is_cms_product:
+            manual = self.get_manual_installation_status(product)
+            return "✓ Manually marked Installed" if manual == 1 else "✗ Manually marked Uninstalled" if manual == 0 else "✗ Not marked installed"
+        return self.cms_installation_status(str(product["name"] or ""))
 
     def cms_installation_status(self, product_name):
         """Return installation status using DAZ CMS tblProduct.fldProductName.
