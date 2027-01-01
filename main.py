@@ -1728,7 +1728,6 @@ class MainWindow:
         if SETTINGS_FILE.exists():
             try: defaults.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
             except Exception: pass
-        # The retired combined source mode migrates to CMS without deleting catalogue data.
         if str(defaults.get("catalogue_mode", "cms_only")) not in ("cms_only", "installer_only"):
             defaults["catalogue_mode"] = "cms_only"
         return defaults
@@ -1799,7 +1798,6 @@ class MainWindow:
         catalogue_mode = QComboBox(dialog)
         catalogue_mode.addItem("CMS Only", "cms_only")
         catalogue_mode.addItem("Installer Files Only", "installer_only")
-        catalogue_mode.addItem("Installer Files & CMS", "cms_and_installers")
         saved_mode = str(self.settings.get("catalogue_mode", "cms_only"))
         mode_index = catalogue_mode.findData(saved_mode)
         catalogue_mode.setCurrentIndex(mode_index if mode_index >= 0 else 0)
@@ -3490,15 +3488,11 @@ class MainWindow:
             selected = str(combo.currentData() or "")
             if selected in ("cms_only", "installer_only"):
                 return selected
-            if selected == "cms_and_installers":
-                return "cms_only"
             label = combo.currentText().strip().casefold()
             if label == "cms only":
                 return "cms_only"
             if label == "installer files only":
                 return "installer_only"
-            if label == "installer files & cms":
-                return "cms_only"
         return "installer_only" if str(self.settings.get("catalogue_mode", "cms_only")) == "installer_only" else "cms_only"
 
     def preload_cms_installation_cache(self):
