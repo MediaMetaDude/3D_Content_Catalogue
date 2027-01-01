@@ -5051,7 +5051,7 @@ class MainWindow:
             images_by_stem.setdefault(stem_key, []).append(path)
             images_by_name.setdefault(stem_key, []).append(path)
 
-            parsed_image = self.parse_installer_stem(path.stem)
+            parsed_image = MainWindow.parse_installer_stem(path.stem)
             if parsed_image:
                 # Artwork filenames can use a different configured store prefix
                 # from the ZIP filename. The numeric product number is the shared
@@ -5095,7 +5095,7 @@ class MainWindow:
             # artwork by the installer SKU or product name instead, so use those
             # deterministic fallbacks before declaring the image missing.
             image_candidates = images_by_stem.get(self.filename_key(archive.stem), [])
-            parsed_archive = self.parse_installer_stem(archive.stem)
+            parsed_archive = MainWindow.parse_installer_stem(archive.stem)
             if not image_candidates and parsed_archive:
                 # Do not require the artwork and archive to share a store prefix.
                 image_candidates = images_by_installer_id.get(parsed_archive["number"], [])
