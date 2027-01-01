@@ -105,6 +105,90 @@ class InstallerArtworkMatchingTests(unittest.TestCase):
         self.assertFalse(metadata["has_product_metadata"])
         self.assertTrue(metadata["has_supplement_metadata"])
 
+    def test_installer_import_creates_catalogue_record_without_cms_identity(self):
+        class FakeReport:
+            def __init__(self):
+                self.rows = []
+
+            def setSortingEnabled(self, enabled):
+                pass
+
+            def setRowCount(self, count):
+                self.rows = []
+
+            def rowCount(self):
+                return len(self.rows)
+
+            def insertRow(self, row):
+                self.rows.insert(row, [None, None, None, None])
+
+            def setItem(self, row, column, item):
+                self.rows[row][column] = item
+
+        class FakeDb:
+            def __init__(self):
+                self.sql = []
+                self.executed = []
+
+            def rows(self, sql, params=()):
+                self.sql.append(sql)
+                if "SELECT id, name, store, store_product_id, store_prefix, creator" in sql:
+                    return []
+                if sql == "SELECT name, prefix FROM stores":
+                    return [{"name": "DAZ 3D", "prefix": "DAZ"}]
+                if "SELECT id FROM products ORDER BY id DESC LIMIT 1" in sql:
+                    return [{"id": 21}]
+                if "SELECT id FROM archives WHERE product_id=?" in sql:
+                    return []
+                return []
+
+            def execute(self, sql, params=()):
+                self.executed.append((sql, params))
+
+        product_xml = (
+            '<Product><ProductName VALUE="Lilith 9"/>'
+            '<ProductToken VALUE="117831"/><Vendor VALUE="DAZ 3D"/>'
+            '<Artist VALUE="Daz Originals"/><GlobalID VALUE="global-123"/>'
+            '</Product>'
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            archive_path = root / "IM00117831-01_Lilith9.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("Content/Runtime/Support/Product.dsx", product_xml)
+
+            db = FakeDb()
+            window = SimpleNamespace(
+                settings={"catalogue_mode": "installer_only", "installer_root": str(root)},
+                ui=SimpleNamespace(),
+                installerSummary=type("Summary", (), {"setText": lambda self, value: None})(),
+                installerReport=FakeReport(),
+                db=db,
+                _catalogue_mode=lambda: "installer_only",
+                filename_key=MainWindow.filename_key,
+                numeric_product_id=MainWindow.numeric_product_id,
+                _installer_type_for_product=lambda product_id: None,
+                refresh_all=lambda: None,
+                refresh_stores=lambda: None,
+            )
+
+            summary = MainWindow.import_installer_products(
+                window, root=root, show_message=False
+            )
+
+        insert = next(
+            (params for sql, params in db.executed if sql.startswith("INSERT INTO products")),
+            None,
+        )
+        self.assertIsNotNone(insert)
+        self.assertEqual(insert[0], "Lilith 9")
+        self.assertEqual(insert[2], "DAZ 3D")
+        self.assertEqual(insert[3], "117831")
+        self.assertEqual(insert[10], "")
+        self.assertIn("new products: 1", summary)
+        self.assertTrue(any("INSERT INTO archives" in sql for sql, _ in db.executed))
+        self.assertFalse(any("cms" in sql.casefold() for sql in db.sql))
+
     def test_unrecognised_archive_name_is_not_guessed(self):
         match, status = MainWindow.match_installer_archive_to_product(
             "some-random-archive", [
