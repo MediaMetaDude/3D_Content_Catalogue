@@ -2625,6 +2625,10 @@ class MainWindow:
         if not has_cms_identity:
             return False
 
+        # Until the asynchronous CMS cache is ready, keep records in Product Collection.
+        # The cache-completion callback refreshes both pages when classification is reliable.
+        if self._installed_cms_names is None:
+            return False
         status = self.cms_installation_status(str(product["name"] or ""))
         if status != "✓ Installed":
             return False
@@ -2657,10 +2661,11 @@ class MainWindow:
 
         # A refresh may follow CMS import or tag edits; reload the sidecar metadata once.
         self._catalogue_tag_cache = None
-        rows = self.all_products()
+        rows = self.installed_products()
         self.fill_table(self.ui.productsTable, rows)
         self.display_results("catalogue", rows)
         self.ui.recordCountLabel.setText(f"{len(rows)} products")
+        self.refresh_product_collection()
         current = self.ui.categoryCombo.currentText()
         self.load_cms_category_cache()
         self.ui.categoryCombo.blockSignals(True)
@@ -3492,6 +3497,7 @@ class MainWindow:
         self._cms_installation_cache_worker = None
         if names is not None:
             self._installed_cms_names = set(names)
+            self._dim_manifest_number_cache = None
             self.ui.statusLabel.setText(
                 f"DAZ CMS installation status ready ({len(self._installed_cms_names):,} product names cached)."
             )
@@ -3500,6 +3506,7 @@ class MainWindow:
                     dialog.update_installation_status()
                 except RuntimeError:
                     pass
+            self.refresh_all()
         else:
             # Do not cache failures: a later explicit refresh or status request can retry.
             self._installed_cms_names = None
