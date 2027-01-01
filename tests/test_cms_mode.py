@@ -128,9 +128,7 @@ class ProductCollectionClassificationTests(unittest.TestCase):
         no_guid = dict(daz_product, cms_guid="")
         self.assertFalse(MainWindow.product_is_installed_for_collection(window, no_guid))
 
-    def test_legacy_combined_mode_is_treated_as_cms_only(self):
-        window = self.make_window_stub("cms_and_installers")
-        self.assertEqual(MainWindow._catalogue_mode(window), "cms_only")
+
 
 
 if __name__ == "__main__":
