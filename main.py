@@ -19,7 +19,7 @@ from pathlib import Path
 
 
 from PySide6.QtCore import QFile, Qt, QSize, QTimer, QEventLoop, QObject, QRunnable, QThreadPool, Signal, Slot, QUrl, QStringListModel
-from PySide6.QtGui import QIcon, QPixmap, QImage, QPainter, QPainterPath, QDesktopServices, QIntValidator
+from PySide6.QtGui import QIcon, QPixmap, QImage, QImageReader, QPainter, QPainterPath, QDesktopServices, QIntValidator
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QDialog, QFileDialog, QHeaderView, QCompleter,
@@ -4662,9 +4662,12 @@ class MainWindow:
 
     @staticmethod
     def image_pixel_area(candidate):
-        """Return image pixel area for consistently choosing the largest artwork."""
-        image = QPixmap(str(candidate))
-        return image.width() * image.height()
+        """Read image dimensions without fully decoding large artwork files."""
+        reader = QImageReader(str(candidate))
+        size = reader.size()
+        if not size.isValid():
+            return 0
+        return size.width() * size.height()
 
     @staticmethod
     def filename_key(value):
@@ -5074,11 +5077,10 @@ class MainWindow:
         report = []
 
         for archive_index, archive in enumerate(archives, 1):
-            if archive_index == 1 or archive_index % 25 == 0:
-                self.installerSummary.setText(
-                    f"Matching ZIP artwork: {archive_index:,} of {len(archives):,}…"
-                )
-                QApplication.processEvents()
+            self.installerSummary.setText(
+                f"Matching ZIP artwork: {archive_index:,} of {len(archives):,}…"
+            )
+            QApplication.processEvents()
 
             product, match_status = self.match_installer_archive_to_product(
                 archive.stem, products
@@ -5099,6 +5101,17 @@ class MainWindow:
             if not image_candidates and parsed_archive:
                 # Do not require the artwork and archive to share a store prefix.
                 image_candidates = images_by_installer_id.get(parsed_archive["number"], [])
+                # If the numeric ID occurs under multiple stores, prefer artwork
+                # whose normalized product name also matches this archive.
+                archive_name_key = self.filename_key(parsed_archive["name"])
+                if archive_name_key and image_candidates:
+                    same_name = [
+                        image for image in image_candidates
+                        if (parsed_image := MainWindow.parse_installer_stem(image.stem))
+                        and self.filename_key(parsed_image["name"]) == archive_name_key
+                    ]
+                    if same_name:
+                        image_candidates = same_name
             if not image_candidates:
                 product_name_key = self.filename_key(product["name"])
                 image_candidates = images_by_name.get(product_name_key, []) if product_name_key else []
