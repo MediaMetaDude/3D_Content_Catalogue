@@ -3692,6 +3692,14 @@ class MainWindow:
                         and str(row[2] or "").strip() == "-10"
                     )
                 ]
+                # Capture the complete CMS identity set before update_only narrows cms_rows.
+                # GUIDs are safer than tokens because tokens may also belong to manually
+                # created or installer-derived catalogue entries.
+                current_cms_guids = {
+                    str(row[6] or "").strip()
+                    for row in cms_rows
+                    if str(row[6] or "").strip()
+                }
                 # Best-effort mapping of numeric store IDs to names, using only verified table/column names.
                 store_map = {}
                 cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=%s AND table_type='BASE TABLE'", (schema,))
@@ -4036,6 +4044,23 @@ class MainWindow:
                 for c, value in enumerate(record): self.cmsReport.setItem(r, c, QTableWidgetItem(value))
             self.cmsReport.resizeRowsToContents()
             self.cmsReport.setSortingEnabled(True)
+
+            # CMS Only treats DAZ CMS as the authority for CMS-linked product existence.
+            # Reconcile only records with a known CMS GUID; never delete based on a missing
+            # token alone because installer/manual products may also have tokens.
+            removed_stale = 0
+            if self._catalogue_mode() == "cms_only":
+                stale_rows = self.db.rows(
+                    "SELECT id, cms_guid FROM products WHERE cms_guid IS NOT NULL AND TRIM(cms_guid)<>''"
+                )
+                for stale_row in stale_rows:
+                    stale_guid = str(stale_row["cms_guid"] or "").strip()
+                    if stale_guid and stale_guid not in current_cms_guids:
+                        stale_id = int(stale_row["id"])
+                        self.db.execute("DELETE FROM archives WHERE product_id=?", (stale_id,))
+                        self.db.execute("DELETE FROM products WHERE id=?", (stale_id,))
+                        removed_stale += 1
+
             self.refresh_all()
             self.refresh_stores()
             self.cmsSummary.setText(
@@ -4044,7 +4069,8 @@ class MainWindow:
                 f"already present/skipped: {skipped:,}; stores assigned/filled: {stores_assigned:,}; "
                 f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
-                f"DAZ CMS connection remained read-only. "
+                + (f"Removed stale CMS-linked catalogue entries: {removed_stale:,}. " if self._catalogue_mode() == "cms_only" else "")
+                + f"DAZ CMS connection remained read-only. "
                 + "Main Types, subtypes and CMS keywords are restricted to the user's supplied allowlists. "
                 + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
                 + "Runtime/Support artwork is not assigned; run Scan Installers to locate suitable product images."
@@ -4855,14 +4881,11 @@ class MainWindow:
                 str(row["store"] or "").casefold(),
             ))
             description = "store"
-        else:
-            rows.sort(key=lambda row: (
-                str(row["creator"] or "").casefold(),
-            ))
+        elif sort_by == "creator":
+            rows.sort(key=lambda row: str(row["creator"] or "").casefold())
             description = "creator"
-            rows.sort(key=lambda row: (
-                str(row["name"] or "").casefold(),
-            ))
+        else:
+            rows.sort(key=lambda row: str(row["name"] or "").casefold())
             description = "name"
         self.display_results("catalogue", rows)
         self.ui.statusLabel.setText(f"Catalogue sorted by {description} (A–Z).")
@@ -5358,7 +5381,23 @@ class MainWindow:
         self.edit_product_by_id(pid)
 
     def delete_product(self):
-        pid = self.selected_id(self.ui.productsTable)
+        # Thumbnail selections live in the active QListWidget, not productsTable.
+        pid = None
+        catalogue_view = getattr(self, "view_stacks", {}).get("catalogue")
+        if catalogue_view:
+            stack, grid, _mode = catalogue_view
+            if stack.currentIndex() == 1:
+                item = grid.currentItem()
+                if item is not None:
+                    try:
+                        pid = int(item.data(Qt.ItemDataRole.UserRole))
+                    except (TypeError, ValueError):
+                        pid = None
+            else:
+                pid = self.selected_id(self.ui.productsTable)
+        else:
+            pid = self.selected_id(self.ui.productsTable)
+
         if pid is None:
             QMessageBox.information(self.ui, "Select a product", "Select a product to delete.")
             return
