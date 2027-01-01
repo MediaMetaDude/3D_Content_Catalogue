@@ -21,6 +21,17 @@ class FakeLabel:
         self.text = value
 
 
+class FakeDb:
+    def __init__(self):
+        self.sql = []
+        self.params = []
+
+    def rows(self, sql, params=()):
+        self.sql.append(sql)
+        self.params.append(params)
+        return []
+
+
 class InstallerOnlyCmsBoundaryTests(unittest.TestCase):
     def make_window_stub(self):
         window = SimpleNamespace(
