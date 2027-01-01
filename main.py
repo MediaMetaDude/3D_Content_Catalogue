@@ -2635,7 +2635,7 @@ class MainWindow:
             bool(str(product["cms_guid"] or "").strip())
             if "cms_guid" in product.keys() else False
         )
-                if not has_cms_identity:
+        if not has_cms_identity:
             return False
 
         # Until the asynchronous CMS cache is ready, keep records in Product Collection.
