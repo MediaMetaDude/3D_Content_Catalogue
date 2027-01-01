@@ -3492,11 +3492,11 @@ class MainWindow:
         mode = self._catalogue_mode()
         if mode == "installer_only":
             manual = self.get_manual_installation_status(product)
-            return "✓ Manually marked Installed" if manual == 1 else "✗ Manually marked Uninstalled" if manual == 0 else "✗ Not marked installed"
+            return "✓ Manually marked as being Installed by User" if manual == 1 else "✗ Manually marked as being Uninstalled by User" if manual == 0 else "✗ Not marked installed"
         is_cms_product = bool(str(product["cms_guid"] or "").strip()) if "cms_guid" in product.keys() else False
         if mode == "cms_and_installers" and not is_cms_product:
             manual = self.get_manual_installation_status(product)
-            return "✓ Manually marked Installed" if manual == 1 else "✗ Manually marked Uninstalled" if manual == 0 else "✗ Not marked installed"
+            return "✓ Manually marked as being Installed by User" if manual == 1 else "✗ Manually marked as being Uninstalled by User" if manual == 0 else "✗ Not marked installed"
         return self.cms_installation_status(str(product["name"] or ""))
 
     def cms_installation_status(self, product_name):
