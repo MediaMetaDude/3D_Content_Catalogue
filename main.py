@@ -1643,6 +1643,12 @@ class MainWindow:
         self.ui.catalogueSearchEdit.returnPressed.connect(self.search_catalogue)
         self.ui.clearSearchButton.clicked.connect(self.clear_catalogue_search)
         self.ui.refreshButton.clicked.connect(self.refresh_all)
+        self.ui.collectionSearchButton.clicked.connect(self.search_product_collection)
+        self.ui.collectionSearchEdit.returnPressed.connect(self.search_product_collection)
+        self.ui.collectionClearButton.clicked.connect(self.clear_product_collection_search)
+        self.ui.collectionRefreshButton.clicked.connect(self.refresh_product_collection)
+        self.ui.collectionProductsTable.cellDoubleClicked.connect(
+            lambda row, column: self.show_product_page_from_table(self.ui.collectionProductsTable, row))
         self.ui.addProductButton.clicked.connect(self.add_product)
         self.ui.deleteProductButton.clicked.connect(self.delete_product)
         # Use the row-based cellDoubleClicked signal so opening a product does
@@ -3084,6 +3090,7 @@ class MainWindow:
         """Replace main-window placeholders with independently editable Designer forms."""
         tab_specs = (
             ("catalogueTab", "CatalogueTab.ui", "Catalogue"),
+            ("productCollectionTab", "ProductCollectionTab.ui", "Product Collection"),
             ("advancedSearchTab", "AdvancedSearchTab.ui", "Advanced Search"),
             ("browseTab", "BrowseByTypeTab.ui", "Category Browser"),
             ("settingsTab", "SettingsTab.ui", "Settings"),
