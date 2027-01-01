@@ -378,39 +378,6 @@ class MetadataStore:
             rows.add((path, filename, keyword, is_vendor))
         return sorted(rows, key=lambda row: (row[0].casefold(), row[1].casefold(), row[2].casefold(), row[3]))
 
-    def replace_cms_metadata(
-        self,
-        product_key: str,
-        *,
-        cms_token: Any = "",
-        product_name: Any = "",
-        creator: Any = "",
-        category_paths: Iterable[Any] = (),
-        content_types: Iterable[Any] = (),
-        keywords: Iterable[Any] = (),
-        content_paths: Iterable[Any] = (),
-        keyword_contexts: Iterable[Any] = (),
-    ) -> None:
-        """Replace one product's DAZ metadata without modifying user tags."""
-        key = str(product_key or "").strip()
-        if not key:
-            raise ValueError("A metadata product key is required.")
-        self.replace_many_cms_metadata(
-            {
-                key: {
-                    "cms_token": cms_token,
-                    "product_names": [str(product_name or "").strip()],
-                    "creators": [str(creator or "").strip()],
-                    "category_paths": category_paths,
-                    "content_types": content_types,
-                    "keywords": keywords,
-                    "content_paths": content_paths,
-                    "keyword_contexts": keyword_contexts,
-                }
-            },
-            include_keywords=True,
-        )
-
     def replace_many_cms_metadata(
         self, records: Mapping[str, Mapping[str, Any]], *, include_keywords: bool = True
     ) -> None:
