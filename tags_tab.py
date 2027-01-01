@@ -8,10 +8,10 @@ field kept in sync for compatibility with the existing Edit Product form.
 from __future__ import annotations
 
 import re
-import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QRunnable, QThreadPool, Signal, Slot
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from metadata import MetadataStore
 
 
-_INVALID_TAGS = {"default", "artist", "weblinks", "web links", "Documents"}
+_INVALID_TAGS = {"default", "artist", "weblinks", "web links", "documents"}
 _EXTENSION_TAG = re.compile(r"\.[a-z0-9]{1,5}$", re.IGNORECASE)
 
 
@@ -121,6 +121,8 @@ class TagsTabController:
 
         self.pages = self.ui.tagsPages
         self.product_table = self.ui.tagsProductTable
+        self.thumbnail_grid = self.ui.tagsThumbnailGrid
+        self.view_mode = self.ui.tagsViewModeCombo
         self.product_search = self.ui.productSearchEdit
         self.product_status = self.ui.productListStatus
         self.product_name = self.ui.tagEditorProductName
@@ -145,8 +147,9 @@ class TagsTabController:
             self.product_table.setColumnWidth(column, width)
 
         self.product_search.textChanged.connect(self._filter_products)
-        self.product_table.cellClicked.connect(self._open_clicked_product)
+        # A double-click opens the tag editor.
         self.product_table.cellDoubleClicked.connect(self._open_clicked_product)
+        self.ui.copyTagProductRowButton.clicked.connect(self.copy_selected_row)
         self.ui.tagEditorBackButton.clicked.connect(self.show_product_list)
         self.tag_search.textChanged.connect(self._render_tag_buttons)
         self.ui.scanAllProductsButton.clicked.connect(self.scan_all_products)
@@ -191,10 +194,6 @@ class TagsTabController:
         # Keep manual tags on the stable DAZ token key even before CMS metadata has
         # been imported. A later CMS scan can then enrich the same record.
         return store.daz_product_key(token) if token else f"catalogue:{int(product['id'])}"
-
-    def _metadata_for(self, store, product):
-        key = self._product_key(store, product)
-        return key, store.get_product_metadata(key)
 
     def refresh_products(self, *_args):
         """Reload catalogue rows while retaining the current editor if possible."""
@@ -250,7 +249,7 @@ class TagsTabController:
                     rejected_by_key.setdefault(str(row[0]), set()).add(str(row[1]).casefold())
 
             for product in self._product_rows:
-                display_store = self.main.display_store_name(self._text(product, "store"))
+                display_store = self.main.display_product_store(product)
                 searchable = " ".join((
                     self._text(product, "name"),
                     self._text(product, "creator"),
@@ -283,13 +282,16 @@ class TagsTabController:
             store.close()
 
         self._visible_products = [item[0] for item in visible]
+        # Keep the shared batched thumbnail loader in sync with the filtered product list.
+        if hasattr(self.main, "result_rows"):
+            self.main.result_rows["tags"] = self._visible_products
         self.product_table.setSortingEnabled(False)
         self.product_table.setRowCount(len(visible))
         for row_index, (product, tags) in enumerate(visible):
             values = (
                 self._text(product, "name"),
                 self._text(product, "creator"),
-                self.main.display_store_name(self._text(product, "store")),
+                self.main.display_product_store(product),
                 tags,
             )
             for column, value in enumerate(values):
@@ -297,6 +299,30 @@ class TagsTabController:
                 item.setData(Qt.ItemDataRole.UserRole, int(product["id"]))
                 self.product_table.setItem(row_index, column, item)
         self.product_table.setSortingEnabled(True)
+        # When thumbnails are active, refresh the grid after search/filter changes.
+        if (
+            hasattr(self.main, "view_stacks")
+            and "tags" in self.main.view_stacks
+            and self.main.view_stacks["tags"][0].currentIndex() == 1
+        ):
+            self.main.populate_thumbnail_grid("tags")
+
+    def copy_selected_row(self):
+        """Copy the selected visible product row as tab-separated text."""
+        row = self.product_table.currentRow()
+        if row < 0:
+            QMessageBox.information(
+                self.widget, "Copy Row", "Select a product row first."
+            )
+            return
+        values = []
+        for column in range(self.product_table.columnCount()):
+            item = self.product_table.item(row, column)
+            values.append(item.text() if item is not None else "")
+        QGuiApplication.clipboard().setText("\\t".join(values))
+        self.product_status.setText(
+            f"Copied row for {values[0] or 'selected product'} to the clipboard."
+        )
 
     def _filter_products(self, *_args):
         if not self._busy:
@@ -316,6 +342,17 @@ class TagsTabController:
         product_id = item.data(Qt.ItemDataRole.UserRole)
         product = next(
             (item for item in self._product_rows if str(item.get("id")) == str(product_id)),
+            None,
+        )
+        if product is not None:
+            self.open_product(product)
+
+    def _open_clicked_thumbnail(self, item):
+        if item is None:
+            return
+        product_id = item.data(Qt.ItemDataRole.UserRole)
+        product = next(
+            (row for row in self._product_rows if str(row.get("id")) == str(product_id)),
             None,
         )
         if product is not None:
@@ -370,7 +407,7 @@ class TagsTabController:
         details = " · ".join(
             value for value in (
                 self._text(product, "creator"),
-                self._text(product, "store"),
+                self.main.display_product_store(product),
                 self._text(product, "store_product_id"),
             ) if value
         )
@@ -432,7 +469,7 @@ class TagsTabController:
         """Explicitly scan CMS keywords in the background, then refresh tag controls."""
         if self._busy:
             return
-        if str(self.main.settings.get("catalogue_mode", "cms_and_installers")) == "installer_only":
+        if str(self.main.settings.get("catalogue_mode", "cms_only")) == "installer_only":
             self._finish_local_tag_refresh()
             return
         try:
@@ -469,6 +506,12 @@ class TagsTabController:
         self._populate_product_table()
         if self.pages.currentWidget() is self.ui.tagEditorPage:
             self._render_tag_buttons()
+
+        # The catalogue caches tag metadata separately. Refresh it after a successful
+        # scan so newly discovered CMS keywords appear immediately, without restarting.
+        self.main._catalogue_tag_cache = None
+        self.main.refresh_all()
+
         catalogue_count = int(self.main.db.rows("SELECT COUNT(*) AS count FROM products")[0]["count"])
         message = (
             f"Scan complete. {catalogue_count:,} catalogue products; "

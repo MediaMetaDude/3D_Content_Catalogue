@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-python main.py
+python -B main.py
 if errorlevel 1 pause

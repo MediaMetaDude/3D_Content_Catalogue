@@ -19,6 +19,12 @@ class MetadataStore:
     """Small SQLite repository for product metadata independent of the UI."""
 
     def __init__(self, path: str | Path):
+        # Validate essential bundled reference data BEFORE opening or creating the
+        # writable metadata database. A missing/corrupt reference DB must never
+        # trigger allowlist-based cleanup against existing user metadata.
+        from reference_data import load_reference_data
+
+        self._reference_data = load_reference_data()
         self.path = Path(path).expanduser()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(str(self.path))
@@ -84,14 +90,6 @@ class MetadataStore:
                         ON DELETE CASCADE
                 );
 
-                CREATE TABLE IF NOT EXISTS cms_default_load_types (
-                    product_key TEXT NOT NULL,
-                    content_type TEXT NOT NULL,
-                    PRIMARY KEY (product_key, content_type),
-                    FOREIGN KEY (product_key) REFERENCES product_metadata(product_key)
-                        ON DELETE CASCADE
-                );
-
                 CREATE TABLE IF NOT EXISTS user_tags (
                     product_key TEXT NOT NULL,
                     tag TEXT NOT NULL,
@@ -138,35 +136,22 @@ class MetadataStore:
         return "/".join(parts).casefold()
 
     def _load_allowed_categories(self) -> dict[str, str]:
-        path = Path(__file__).resolve().parent / "data" / "root_categories.txt"
-        try:
-            values = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            values = []
         allowed = {}
-        for value in values:
-            label = "/".join(part.strip() for part in value.replace("\\", "/").split("/") if part.strip())
+        for value in self._reference_data.categories:
+            label = "/".join(
+                part.strip()
+                for part in value.replace("\\", "/").split("/")
+                if part.strip()
+            )
             if label:
                 allowed.setdefault(self._normalise_category_path(label), label)
         return allowed
 
     def _load_allowed_tags(self) -> dict[str, str]:
-        path = Path(__file__).resolve().parent / "data" / "tag_vocabulary.txt"
-        try:
-            values = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            values = []
-        allowed = {}
-        for value in values:
-            label = str(value or "").strip()
-            if not label or label.startswith("#") or label.casefold() in {"weblinks", "web links", "Documents"}:
-                continue
-            # Never treat filenames/extensions as tags. DAZ supplies many file
-            # extensions, so recognise extension-shaped suffixes generically.
-            if re.search(r"\.[A-Za-z0-9]{1,5}$", label):
-                continue
-            allowed.setdefault(label.casefold(), label)
-        return allowed
+        return {
+            label.casefold(): label
+            for label in self._reference_data.tags
+        }
 
     def _filter_category_paths(self, values: Iterable[Any]) -> list[str]:
         kept = {}
@@ -190,7 +175,7 @@ class MetadataStore:
             # "Default" is a CMS placeholder, not a useful catalogue tag.
             # External is deliberately retained; category/path filters provide context.
             if (re.search(r"\.[a-z0-9]{1,5}$", key)
-                    or key in {"default", product_name, creator, "artist", "weblinks", "web links", "Documents"}):
+                    or key in {"default", product_name, creator, "artist", "weblinks", "web links", "documents"}):
                 continue
             canonical = self._allowed_tags[key]
             kept.setdefault(key, canonical)
@@ -273,14 +258,19 @@ class MetadataStore:
         with self.connection:
             # Remove legacy vocabulary entries not present in the user's list.
             vocabulary_rows = self.connection.execute(
-                "SELECT tag FROM tag_vocabulary"
+                "SELECT tag, source FROM tag_vocabulary"
             ).fetchall()
             for row in vocabulary_rows:
                 tag = str(row["tag"] or "").strip()
                 key = tag.casefold()
-                if (key not in self._allowed_tags
+                source = str(row["source"] or "").strip().casefold()
+                # Keep explicitly user-created vocabulary terms across opens.
+                # Reference data constrains imported suggestions, not the user's
+                # own vocabulary. Technical placeholders remain excluded regardless
+                # of source, as do product/creator names.
+                if ((key not in self._allowed_tags and source != "manual")
                         or re.search(r"\.[a-z0-9]{1,5}$", key)
-                        or key in {"default", "artist", "weblinks", "web links", "Documents"}
+                        or key in {"default", "artist", "weblinks", "web links", "documents"}
                         or self.connection.execute(
                             """SELECT 1 FROM product_metadata
                                WHERE lower(trim(product_name)) = ?
@@ -398,64 +388,28 @@ class MetadataStore:
         category_paths: Iterable[Any] = (),
         content_types: Iterable[Any] = (),
         keywords: Iterable[Any] = (),
-        default_load_types: Iterable[Any] = (),
         content_paths: Iterable[Any] = (),
         keyword_contexts: Iterable[Any] = (),
     ) -> None:
-        """Replace DAZ-sourced fields only; never modify user_tags."""
+        """Replace one product's DAZ metadata without modifying user tags."""
         key = str(product_key or "").strip()
         if not key:
             raise ValueError("A metadata product key is required.")
-        product_name_value = str(product_name or "").strip()
-        creator_value = str(creator or "").strip()
-        categories = self._filter_category_paths(category_paths)
-        types = self._clean_values(content_types)
-        path_rows = self._normalise_content_paths(content_paths)
-        context_rows = self._normalise_keyword_contexts(keyword_contexts)
-        tags = self._filter_contextual_cms_keywords(
-            keywords, product_name_value, creator_value, categories, path_rows, context_rows
+        self.replace_many_cms_metadata(
+            {
+                key: {
+                    "cms_token": cms_token,
+                    "product_names": [str(product_name or "").strip()],
+                    "creators": [str(creator or "").strip()],
+                    "category_paths": category_paths,
+                    "content_types": content_types,
+                    "keywords": keywords,
+                    "content_paths": content_paths,
+                    "keyword_contexts": keyword_contexts,
+                }
+            },
+            include_keywords=True,
         )
-        default_types = self._clean_values(default_load_types)
-        with self.connection:
-            self.connection.execute("""
-                INSERT INTO product_metadata
-                    (product_key, cms_token, product_name, creator, updated_at)
-                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-                ON CONFLICT(product_key) DO UPDATE SET
-                    cms_token=excluded.cms_token,
-                    product_name=excluded.product_name,
-                    creator=excluded.creator,
-                    updated_at=CURRENT_TIMESTAMP
-            """, (key, str(cms_token or "").strip(),
-                  str(product_name or "").strip(), str(creator or "").strip()))
-
-            for table, column, values in (
-                ("cms_category_paths", "category_path", categories),
-                ("cms_content_types", "content_type", types),
-                ("cms_default_load_types", "content_type", default_types),
-                ("cms_keywords", "keyword", tags),
-            ):
-                self.connection.execute(
-                    f"DELETE FROM {table} WHERE product_key = ?", (key,)
-                )
-                self.connection.executemany(
-                    f"INSERT INTO {table} (product_key, {column}) VALUES (?, ?)",
-                    [(key, value) for value in values],
-                )
-
-            self.connection.execute("DELETE FROM cms_content_paths WHERE product_key = ?", (key,))
-            self.connection.executemany(
-                """INSERT OR IGNORE INTO cms_content_paths
-                   (product_key, content_path, filename) VALUES (?, ?, ?)""",
-                [(key, path, filename) for path, filename in path_rows],
-            )
-            self.connection.execute("DELETE FROM cms_keyword_contexts WHERE product_key = ?", (key,))
-            self.connection.executemany(
-                """INSERT OR IGNORE INTO cms_keyword_contexts
-                   (product_key, content_path, filename, keyword, is_vendor)
-                   VALUES (?, ?, ?, ?, ?)""",
-                [(key, path, filename, keyword, is_vendor) for path, filename, keyword, is_vendor in context_rows],
-            )
 
     def replace_many_cms_metadata(
         self, records: Mapping[str, Mapping[str, Any]], *, include_keywords: bool = True
@@ -465,7 +419,6 @@ class MetadataStore:
         category_rows = []
         type_rows = []
         keyword_rows = []
-        default_type_rows = []
         content_path_rows = []
         keyword_context_rows = []
         keys = []
@@ -507,7 +460,6 @@ class MetadataStore:
                     (key, path, filename, keyword, is_vendor)
                     for path, filename, keyword, is_vendor in product_contexts
                 )
-            default_type_rows.extend((key, value) for value in self._clean_values(metadata.get("default_load_types", [])))
 
         if not product_rows:
             return
@@ -526,7 +478,6 @@ class MetadataStore:
             table_rows = [
                 ("cms_category_paths", "category_path", category_rows),
                 ("cms_content_types", "content_type", type_rows),
-                ("cms_default_load_types", "content_type", default_type_rows),
             ]
             if include_keywords:
                 table_rows.append(("cms_keywords", "keyword", keyword_rows))
@@ -627,19 +578,10 @@ class MetadataStore:
                 ).fetchall()
             ],
             "content_types": values("cms_content_types", "content_type"),
-            "default_load_types": values("cms_default_load_types", "content_type"),
             "cms_keywords": values("cms_keywords", "keyword"),
             "user_tags": values("user_tags", "tag"),
         }
 
-    def search_keyword(self, keyword: str) -> list[str]:
-        """Return metadata product keys with an exact case-insensitive CMS keyword."""
-        rows = self.connection.execute(
-            "SELECT DISTINCT product_key FROM cms_keywords WHERE keyword = ? COLLATE NOCASE "
-            "ORDER BY product_key",
-            (str(keyword or "").strip(),),
-        ).fetchall()
-        return [str(row[0]) for row in rows]
 
     def close(self) -> None:
         self.connection.close()

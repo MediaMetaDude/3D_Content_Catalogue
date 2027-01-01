@@ -42,8 +42,8 @@ The `.ui` file controls the layout and the widgets' default properties. Python s
 
 Shared Light and Dark styling lives in:
 
-- `styles/light.qss`
-- `styles/dark.qss`
+- `styles/Light.qss`
+- `styles/Dark.qss`
 
 Prefer editing these theme files for colours, borders, corner radii, and shared styling. Some object-specific rules use the widget object names, so those names need to stay consistent. If a widget's inline `styleSheet` property is set in Designer, it may override or compete with the theme rules; remove inline styling when you want the shared theme to control it.
 

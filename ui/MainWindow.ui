@@ -44,13 +44,25 @@
      </widget>
     </item>
     <item>
+     <widget class="Line" name="line">
+      <property name="orientation">
+       <enum>Qt::Orientation::Horizontal</enum>
+      </property>
+     </widget>
+    </item>
+    <item>
      <widget class="QTabWidget" name="mainTabs">
       <property name="currentIndex">
        <number>0</number>
       </property>
-      <widget class="QWidget" name="catalogueTab">
+      <widget class="QWidget" name="dazCMSTab">
        <attribute name="title">
         <string>Catalogue</string>
+       </attribute>
+      </widget>
+      <widget class="QWidget" name="productCatalogueTab">
+       <attribute name="title">
+        <string>Product Collection</string>
        </attribute>
       </widget>
       <widget class="QWidget" name="advancedSearchTab">
@@ -87,7 +99,7 @@
       </widget>
       <widget class="QWidget" name="installerMatchingTab">
        <attribute name="title">
-        <string>Installer Matching</string>
+        <string>Scan Installers</string>
        </attribute>
       </widget>
       <widget class="QWidget" name="thumbnailCacheTab">
