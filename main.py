@@ -4770,6 +4770,19 @@ class MainWindow:
             "has_supplement_metadata": bool(supplement_member),
         }
 
+    def _populate_installer_report(self, report):
+        """Replace the installer report rows while sorting is temporarily disabled."""
+        self.installerReport.setSortingEnabled(False)
+        self.installerReport.setRowCount(0)
+        for values in report:
+            row = self.installerReport.rowCount()
+            self.installerReport.insertRow(row)
+            for col, value in enumerate(values):
+                self.installerReport.setItem(
+                    row, col, SortableTableWidgetItem(str(value))
+                )
+        self.installerReport.setSortingEnabled(True)
+
     def import_installer_products(self, root=None, update_only=False, show_message=True):
         """Import product records from installer ZIP metadata without connecting to CMS.
 
@@ -4951,14 +4964,7 @@ class MainWindow:
             f"new products: {imported:,}; existing products enriched: {updated:,}; "
             f"skipped: {skipped:,}; archive errors: {failed:,}. No CMS connection was used."
         )
-        self.installerReport.setSortingEnabled(False)
-        self.installerReport.setRowCount(0)
-        for values in report:
-            row = self.installerReport.rowCount()
-            self.installerReport.insertRow(row)
-            for col, value in enumerate(values):
-                self.installerReport.setItem(row, col, SortableTableWidgetItem(str(value)))
-        self.installerReport.setSortingEnabled(True)
+        self._populate_installer_report(report)
         self.installerSummary.setText(summary)
         self.refresh_all()
         self.refresh_stores()
@@ -5129,16 +5135,7 @@ class MainWindow:
             matched += 1
             report.append((str(product["name"]), status, str(archive), image_path))
 
-        self.installerReport.setSortingEnabled(False)
-        self.installerReport.setRowCount(0)
-        for values in report:
-            row = self.installerReport.rowCount()
-            self.installerReport.insertRow(row)
-            for col, value in enumerate(values):
-                self.installerReport.setItem(
-                    row, col, SortableTableWidgetItem(str(value))
-                )
-        self.installerReport.setSortingEnabled(True)
+        self._populate_installer_report(report)
 
         scan_kind = "Update artwork scan" if update_only else "Full artwork scan"
         self.installerSummary.setText(
