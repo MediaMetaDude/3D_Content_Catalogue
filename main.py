@@ -3118,7 +3118,7 @@ class MainWindow:
         subtype = self.ui.browseSubtypeCombo.currentText()
         third_level = self.ui.browseThirdLevelCombo.currentText()
         term = self.ui.browseSearchEdit.text().strip().casefold()
-        all_rows = self.all_products()
+        all_rows = self.installed_products()
         if cat and cat != "All Categories":
             all_rows = [row for row in all_rows if self._browse_row_matches_main_type(row, cat)]
         if subtype and subtype != "All Types":
@@ -3546,6 +3546,7 @@ class MainWindow:
             )
             return
         self._installed_cms_names = None
+        self._dim_manifest_number_cache = None
         self._cms_installation_cache_loading = False
         current_id = getattr(self, "current_details_product_id", None)
         probe_name = ""
