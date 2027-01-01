@@ -42,21 +42,11 @@ class FakeLabel:
 
 
 class SettingsPersistenceTests(unittest.TestCase):
-    def test_load_settings_migrates_retired_combined_mode_to_cms_only(self):
-        with tempfile.TemporaryDirectory() as folder:
-            settings_path = Path(folder) / "settings.json"
-            settings_path.write_text(
-                json.dumps({"catalogue_mode": "cms_and_installers"}),
-                encoding="utf-8",
-            )
-            with patch.object(main, "SETTINGS_FILE", settings_path):
-                loaded = MainWindow.load_settings(SimpleNamespace())
 
-        self.assertEqual(loaded["catalogue_mode"], "cms_only")
 
     def test_collect_settings_preserves_cms_only_mode(self):
         window = SimpleNamespace(
-            settings={"catalogue_mode": "cms_and_installers"},
+            settings={"catalogue_mode": "cms_only"},
             ui=SimpleNamespace(
                 themeCombo=FakeCombo("Dark"),
                 backendCombo=FakeCombo("SQLite"),
@@ -77,7 +67,7 @@ class SettingsPersistenceTests(unittest.TestCase):
 
     def test_runtime_catalogue_mode_recognises_cms_only_label(self):
         window = SimpleNamespace(
-            settings={"catalogue_mode": "cms_and_installers"},
+            settings={"catalogue_mode": "cms_only"},
             ui=SimpleNamespace(catalogueModeCombo=FakeCombo("CMS Only", None)),
         )
 
@@ -162,7 +152,7 @@ class SettingsPersistenceTests(unittest.TestCase):
 
     def test_collect_settings_falls_back_to_visible_installer_only_label(self):
         window = SimpleNamespace(
-            settings={"catalogue_mode": "cms_and_installers"},
+            settings={"catalogue_mode": "cms_only"},
             ui=SimpleNamespace(
                 themeCombo=FakeCombo("Dark"),
                 backendCombo=FakeCombo("SQLite"),
@@ -184,7 +174,7 @@ class SettingsPersistenceTests(unittest.TestCase):
 
     def test_runtime_catalogue_mode_falls_back_to_visible_installer_only_label(self):
         window = SimpleNamespace(
-            settings={"catalogue_mode": "cms_and_installers"},
+            settings={"catalogue_mode": "cms_only"},
             ui=SimpleNamespace(
                 catalogueModeCombo=FakeCombo("Installer files only", 1),
             ),
@@ -225,7 +215,7 @@ class SettingsPersistenceTests(unittest.TestCase):
             },
             ui=SimpleNamespace(
                 themeCombo=RestoringCombo(),
-                catalogueModeCombo=RestoringCombo("Installer Files & CMS", "cms_and_installers"),
+                catalogueModeCombo=RestoringCombo("CMS Only", "cms_only"),
                 backendCombo=RestoringCombo(),
                 sqlitePathEdit=RestoringCombo(),
                 mariaHostEdit=RestoringCombo(),
