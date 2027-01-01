@@ -3796,15 +3796,6 @@ class MainWindow:
                         and str(row[2] or "").strip() == "-10"
                     )
                 ]
-                # Capture the complete CMS identity set before any mode-specific filtering.
-                # GUIDs are safer than tokens because tokens may also belong to manually
-                # created or installer-derived catalogue entries.
-                current_cms_guids = {
-                    str(row[6] or "").strip()
-                    for row in cms_rows
-                    if str(row[6] or "").strip()
-                }
-
                 # For both CMS-backed modes, DIM-managed DAZ products must have a DIM
                 # manifest to count as installed. DAZ CMS can retain product/content records
                 # after uninstall; the CMS token matches the numeric ID in filenames such as
@@ -3816,7 +3807,6 @@ class MainWindow:
                         r"C:\Users\Public\Documents\DAZ 3D\InstallManager\ManifestFiles",
                     )
                 ).expanduser()
-                missing_dim_manifest_guids = set()
                 dim_manifest_check_note = ""
                 if self._catalogue_mode() in ("cms_only", "cms_and_installers") and dim_manifest_root.is_dir():
                     manifest_numbers = set()
@@ -3832,9 +3822,6 @@ class MainWindow:
                             # Store 1 is DAZ 3D in the CMS data observed by the user.
                             # Leave other stores and records without numeric tokens alone.
                             if store_id_text == "1" and (not token_text or token_text not in manifest_numbers):
-                                guid_text = str(row[6] or "").strip()
-                                if guid_text:
-                                    missing_dim_manifest_guids.add(guid_text)
                                 continue
                             filtered_rows.append(row)
                         cms_rows = filtered_rows
@@ -3850,9 +3837,6 @@ class MainWindow:
                         store_id_text = str(row[2] or "").strip()
                         token_text = self.numeric_product_id(row[3])
                         if store_id_text == "1":
-                            guid_text = str(row[6] or "").strip()
-                            if guid_text:
-                                missing_dim_manifest_guids.add(guid_text)
                             continue
                         filtered_rows.append(row)
                     cms_rows = filtered_rows
