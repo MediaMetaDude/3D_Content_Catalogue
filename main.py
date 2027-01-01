@@ -1683,7 +1683,11 @@ class MainWindow:
         self.add_tags_tab()
         self.setup_product_details_panel()
         self.add_view_switches()
+        self.setup_product_collection_details_panel()
         self.ui.productsTable.itemSelectionChanged.connect(self.update_product_details_from_table)
+        self.ui.collectionProductsTable.itemSelectionChanged.connect(
+            self.update_collection_product_details_from_table
+        )
         self.ui.backendCombo.currentIndexChanged.connect(self.backend_changed)
         self.ui.mariaPortDecreaseButton.clicked.connect(lambda: self.adjust_maria_port(-1))
         self.ui.mariaPortIncreaseButton.clicked.connect(lambda: self.adjust_maria_port(1))
@@ -2735,6 +2739,15 @@ class MainWindow:
             str(row["id"]) == str(selected_details_id) for row in rows
         ):
             self.show_product_details(selected_details_id)
+
+        selected_collection_details_id = getattr(
+            self, "current_collection_details_product_id", None
+        )
+        if selected_collection_details_id is not None and any(
+            str(row["id"]) == str(selected_collection_details_id)
+            for row in self._collection_rows
+        ):
+            self.show_collection_product_details(selected_collection_details_id)
 
     def _metadata_search_keys(self, term):
         """Return metadata product keys whose CMS categories/keywords or manual tags match."""
@@ -5269,6 +5282,151 @@ class MainWindow:
             self.sortByNameButton.clicked.connect(lambda: self.sort_catalogue_results("name"))
 
         self.current_details_product_id = None
+
+    def setup_product_collection_details_panel(self):
+        """Add the same editable quick-summary panel to Product Collection."""
+        tab = self.ui.productCollectionTab
+        self.collectionDetailsSplitter = QSplitter(Qt.Orientation.Horizontal, tab)
+        self.collectionDetailsSplitter.setObjectName("collectionDetailsSplitter")
+        self.collectionDetailsSplitter.setChildrenCollapsible(False)
+
+        old_layout = tab.layout()
+        left = QWidget(tab)
+        left.setObjectName("collectionBrowserPane")
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 8, 0)
+        while old_layout.count():
+            item = old_layout.takeAt(0)
+            if item.widget() is not None:
+                widget = item.widget()
+                widget.setParent(left)
+                left_layout.addWidget(widget)
+            elif item.layout() is not None:
+                child_layout = item.layout()
+                child_layout.setParent(None)
+                left_layout.addLayout(child_layout)
+            else:
+                left_layout.addItem(item)
+
+        self.collectionDetailsSplitter.addWidget(left)
+        panel = load_ui("ProductDetailsPanel.ui", self.collectionDetailsSplitter)
+        self.collectionDetailsTitle = panel.findChild(QLabel, "productDetailsTitle")
+        self.collectionDetailsHint = panel.findChild(QLabel, "productDetailsHint")
+        self.collectionDetailsScroll = panel.findChild(QScrollArea, "productDetailsScroll")
+        self.collectionDetailsContent = panel.findChild(QWidget, "productDetailsContent")
+        self.collectionDetailsMeta = panel.findChild(QLabel, "productDetailsMeta")
+        self.collectionDetailsPageButton = panel.findChild(QPushButton, "productDetailsPageButton")
+        self.collectionDetailsEditButton = panel.findChild(QPushButton, "productDetailsEditButton")
+        old_image = panel.findChild(QLabel, "productDetailsImage")
+        content_layout = self.collectionDetailsContent.layout()
+
+        # Keep the same rounded artwork widget used by the Catalogue panel.
+        if old_image is not None and content_layout is not None:
+            image_index = next(
+                (i for i in range(content_layout.count())
+                 if content_layout.itemAt(i).widget() is old_image),
+                -1,
+            )
+            if image_index >= 0:
+                content_layout.removeWidget(old_image)
+                old_image.hide()
+                old_image.setParent(None)
+                old_image.deleteLater()
+                self.collectionDetailsImage = AspectPixmapLabel(
+                    "No thumbnail available", self.collectionDetailsContent
+                )
+                self.collectionDetailsImage.setObjectName("productDetailsImage")
+                self.collectionDetailsImage.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.collectionDetailsImage.setMinimumHeight(220)
+                self.collectionDetailsImage.setMaximumHeight(620)
+                self.collectionDetailsImage.setSizePolicy(
+                    QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+                )
+                self.collectionDetailsImage.setWordWrap(True)
+                content_layout.insertWidget(image_index, self.collectionDetailsImage, 1)
+            else:
+                self.collectionDetailsImage = old_image
+        else:
+            self.collectionDetailsImage = old_image
+
+        self.collectionDetailsPageButton.clicked.connect(
+            self.open_collection_product_page_from_details
+        )
+        self.collectionDetailsEditButton.clicked.connect(
+            self.edit_collection_product_from_details
+        )
+        self.collectionDetailsSplitter.addWidget(panel)
+        self.collectionDetailsSplitter.setStretchFactor(0, 3)
+        self.collectionDetailsSplitter.setStretchFactor(1, 2)
+        self.collectionDetailsSplitter.setSizes([650, 370])
+        old_layout.addWidget(self.collectionDetailsSplitter)
+
+        self.current_collection_details_product_id = None
+        self.view_stacks["collection"][1].itemClicked.connect(
+            self.show_collection_product_details_from_grid
+        )
+
+    def update_collection_product_details_from_table(self):
+        row = self.ui.collectionProductsTable.currentRow()
+        if row < 0:
+            return
+        item = self.ui.collectionProductsTable.item(row, 0)
+        if item is not None:
+            self.show_collection_product_details(item.text())
+
+    def show_collection_product_details_from_grid(self, item):
+        if item is not None:
+            self.show_collection_product_details(
+                item.data(Qt.ItemDataRole.UserRole)
+            )
+
+    def show_collection_product_details(self, product_id):
+        if product_id is None:
+            return
+        try:
+            pid = int(product_id)
+        except (TypeError, ValueError):
+            return
+        rows = self.db.rows("SELECT * FROM products WHERE id=?", (pid,))
+        if not rows:
+            return
+        product = rows[0]
+        self.current_collection_details_product_id = pid
+        self.collectionDetailsTitle.setText(str(product["name"] or "Unnamed product"))
+        store = self.display_product_store(product) or "Unknown store"
+        creator = str(product["creator"] or "").strip()
+        self.collectionDetailsHint.setText(store + (f"  ·  {creator}" if creator else ""))
+
+        image_path = str(product["detail_image_path"] or "").strip()
+        pixmap = QPixmap(image_path) if image_path and Path(image_path).is_file() else QPixmap()
+        if pixmap.isNull():
+            self.collectionDetailsImage.set_source_pixmap(QPixmap())
+            self.collectionDetailsImage.setText("No large artwork available")
+        else:
+            self.collectionDetailsImage.setText("")
+            self.collectionDetailsImage.set_source_pixmap(pixmap)
+
+        fields = [
+            ("Creator", creator),
+            ("Store", store),
+            ("Product ID", product["store_product_id"]),
+            ("Store prefix", product["store_prefix"]),
+            ("Type", product["category"]),
+            ("Tags", self._display_tags_for_product(product)),
+        ]
+        self.collectionDetailsMeta.setText("\n".join(
+            f"{label}: {str(value).strip() if value else '—'}" for label, value in fields
+        ))
+        self.collectionDetailsPageButton.setEnabled(True)
+        self.collectionDetailsEditButton.setEnabled(True)
+
+    def open_collection_product_page_from_details(self):
+        if self.current_collection_details_product_id is not None:
+            self.show_product_page(self.current_collection_details_product_id)
+
+    def edit_collection_product_from_details(self):
+        if self.current_collection_details_product_id is not None:
+            self.edit_product_by_id(self.current_collection_details_product_id)
 
     def sort_catalogue_results(self, sort_by):
         """Sort the current catalogue result set in both text and thumbnail views."""
