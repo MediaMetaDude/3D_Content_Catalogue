@@ -1389,7 +1389,7 @@ class ProductDetailsDialog:
         self.controller.set_manual_installation_status(product, None if value == "" else int(value))
         self.refresh_details()
 
-        def refresh_details(self):
+    def refresh_details(self):
         rows = self.controller.db.rows("SELECT * FROM products WHERE id=?", (self.product_id,))
         if not rows:
             self.name_label.setText("Product not found")
