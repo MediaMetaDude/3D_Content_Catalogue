@@ -90,14 +90,6 @@ class MetadataStore:
                         ON DELETE CASCADE
                 );
 
-                CREATE TABLE IF NOT EXISTS cms_default_load_types (
-                    product_key TEXT NOT NULL,
-                    content_type TEXT NOT NULL,
-                    PRIMARY KEY (product_key, content_type),
-                    FOREIGN KEY (product_key) REFERENCES product_metadata(product_key)
-                        ON DELETE CASCADE
-                );
-
                 CREATE TABLE IF NOT EXISTS user_tags (
                     product_key TEXT NOT NULL,
                     tag TEXT NOT NULL,
@@ -396,7 +388,6 @@ class MetadataStore:
         category_paths: Iterable[Any] = (),
         content_types: Iterable[Any] = (),
         keywords: Iterable[Any] = (),
-        default_load_types: Iterable[Any] = (),
         content_paths: Iterable[Any] = (),
         keyword_contexts: Iterable[Any] = (),
     ) -> None:
@@ -413,7 +404,6 @@ class MetadataStore:
         tags = self._filter_contextual_cms_keywords(
             keywords, product_name_value, creator_value, categories, path_rows, context_rows
         )
-        default_types = self._clean_values(default_load_types)
         with self.connection:
             self.connection.execute("""
                 INSERT INTO product_metadata
@@ -430,7 +420,6 @@ class MetadataStore:
             for table, column, values in (
                 ("cms_category_paths", "category_path", categories),
                 ("cms_content_types", "content_type", types),
-                ("cms_default_load_types", "content_type", default_types),
                 ("cms_keywords", "keyword", tags),
             ):
                 self.connection.execute(
@@ -463,7 +452,6 @@ class MetadataStore:
         category_rows = []
         type_rows = []
         keyword_rows = []
-        default_type_rows = []
         content_path_rows = []
         keyword_context_rows = []
         keys = []
@@ -505,7 +493,6 @@ class MetadataStore:
                     (key, path, filename, keyword, is_vendor)
                     for path, filename, keyword, is_vendor in product_contexts
                 )
-            default_type_rows.extend((key, value) for value in self._clean_values(metadata.get("default_load_types", [])))
 
         if not product_rows:
             return
@@ -524,7 +511,6 @@ class MetadataStore:
             table_rows = [
                 ("cms_category_paths", "category_path", category_rows),
                 ("cms_content_types", "content_type", type_rows),
-                ("cms_default_load_types", "content_type", default_type_rows),
             ]
             if include_keywords:
                 table_rows.append(("cms_keywords", "keyword", keyword_rows))
@@ -625,7 +611,6 @@ class MetadataStore:
                 ).fetchall()
             ],
             "content_types": values("cms_content_types", "content_type"),
-            "default_load_types": values("cms_default_load_types", "content_type"),
             "cms_keywords": values("cms_keywords", "keyword"),
             "user_tags": values("user_tags", "tag"),
         }
