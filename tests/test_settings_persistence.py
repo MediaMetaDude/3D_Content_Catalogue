@@ -39,6 +39,18 @@ class FakeLabel:
 
 
 class SettingsPersistenceTests(unittest.TestCase):
+    def test_load_settings_migrates_retired_combined_mode_to_cms_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            settings_path = Path(folder) / "settings.json"
+            settings_path.write_text(
+                json.dumps({"catalogue_mode": "cms_and_installers"}),
+                encoding="utf-8",
+            )
+            with patch.object(main, "SETTINGS_FILE", settings_path):
+                loaded = MainWindow.load_settings(SimpleNamespace())
+
+        self.assertEqual(loaded["catalogue_mode"], "cms_only")
+
     def test_collect_settings_preserves_cms_only_mode(self):
         window = SimpleNamespace(
             settings={"catalogue_mode": "cms_and_installers"},
