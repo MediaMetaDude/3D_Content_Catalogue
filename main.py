@@ -4932,7 +4932,6 @@ class MainWindow:
                         f"UPDATE products SET {assignments} WHERE id=?",
                         tuple(updates.values()) + (product_id,)
                     )
-                    product.update(updates)
                     updated += 1
                 status = "Existing product matched"
 
@@ -5148,7 +5147,6 @@ class MainWindow:
                         f"UPDATE products SET {assignments} WHERE id=?",
                         tuple(updates.values()) + (product["id"],)
                     )
-                    product.update(updates)
                     updated += 1
                     status = "Artwork assigned to missing field(s)"
                 else:
@@ -5162,8 +5160,6 @@ class MainWindow:
                         "UPDATE products SET detail_image_path=?, thumbnail_path=? WHERE id=?",
                         (image_path, image_path, product["id"])
                     )
-                    product["detail_image_path"] = image_path
-                    product["thumbnail_path"] = image_path
                     updated += 1
                 status = "Artwork matched"
 
