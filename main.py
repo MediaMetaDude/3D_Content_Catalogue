@@ -28,6 +28,17 @@ from PySide6.QtWidgets import (
 )
 
 
+def _xml_values_from_tree(root):
+    """Read XML attributes into a case-folded tag map, ignoring namespaces."""
+    result = {}
+    for node in root.iter():
+        tag = node.tag.rsplit("}", 1)[-1].casefold() if isinstance(node.tag, str) else ""
+        value = node.attrib.get("VALUE", node.attrib.get("Value", ""))
+        if value and tag and tag not in result:
+            result[tag] = value.strip()
+    return result
+
+
 def small_thumbnail_source(row):
     """Resolve installer artwork first, then CMS Support artwork for small views only."""
     try:
@@ -268,13 +279,7 @@ class SupportMetadataScanWorker(QRunnable):
 
     @staticmethod
     def _xml_values(root):
-        result = {}
-        for node in root.iter():
-            tag = node.tag.rsplit("}", 1)[-1].casefold() if isinstance(node.tag, str) else ""
-            value = node.attrib.get("VALUE", node.attrib.get("Value", ""))
-            if value and tag and tag not in result:
-                result[tag] = value.strip()
-        return result
+        return _xml_values_from_tree(root)
 
     @staticmethod
     def _path_category(install_path):
@@ -4250,13 +4255,7 @@ class MainWindow:
     @staticmethod
     def xml_values(root):
         """Return XML values keyed by case-folded tag name, ignoring namespaces."""
-        result = {}
-        for node in root.iter():
-            tag = node.tag.rsplit("}", 1)[-1].casefold() if isinstance(node.tag, str) else ""
-            value = node.attrib.get("VALUE", node.attrib.get("Value", ""))
-            if value and tag and tag not in result:
-                result[tag] = value.strip()
-        return result
+        return _xml_values_from_tree(root)
 
     def add_store_tab(self):
         """Load the Designer-built Stores tab and connect its existing behaviour."""
