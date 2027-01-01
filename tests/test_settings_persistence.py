@@ -225,7 +225,7 @@ class SettingsPersistenceTests(unittest.TestCase):
     def test_save_settings_persists_preferences_but_preserves_database_options(self):
         original_settings = {
             "theme": "Light",
-            "catalogue_mode": "cms_and_installers",
+            "catalogue_mode": "cms_only",
             "installer_root": "",
             "backend": "MariaDB",
             "sqlite_path": "old.sqlite3",
