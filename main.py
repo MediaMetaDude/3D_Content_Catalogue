@@ -3702,11 +3702,11 @@ class MainWindow:
                     if str(row[6] or "").strip()
                 }
 
-                # In combined mode, DIM-managed DAZ products must have a DIM manifest.
-                # DAZ CMS can retain the product and its content rows after uninstall;
-                # the CMS token matches the numeric ID in filenames such as
-                # IM00117833-01_Lilith9SuccubusAddOn.dsx. Never apply this rule in CMS
-                # Only mode, where CMS remains the source of product existence.
+                # For both CMS-backed modes, DIM-managed DAZ products must have a DIM
+                # manifest to count as installed. DAZ CMS can retain product/content records
+                # after uninstall; the CMS token matches the numeric ID in filenames such as
+                # IM00117833-01_Lilith9SuccubusAddOn.dsx. Installer Files Only never reaches
+                # this CMS import path and remains independent of DIM manifests.
                 dim_manifest_root = Path(
                     self.settings.get(
                         "dim_manifest_root",
@@ -3715,7 +3715,7 @@ class MainWindow:
                 ).expanduser()
                 missing_dim_manifest_guids = set()
                 dim_manifest_check_note = ""
-                if self._catalogue_mode() == "cms_and_installers" and dim_manifest_root.is_dir():
+                if self._catalogue_mode() in ("cms_only", "cms_and_installers") and dim_manifest_root.is_dir():
                     manifest_numbers = set()
                     try:
                         for manifest_path in dim_manifest_root.glob("*.dsx"):
@@ -3738,7 +3738,7 @@ class MainWindow:
                     except OSError as manifest_exc:
                         # A failed folder scan must never hide products from the catalogue.
                         dim_manifest_check_note = f" DIM manifest check skipped: {manifest_exc}."
-                elif self._catalogue_mode() == "cms_and_installers":
+                elif self._catalogue_mode() in ("cms_only", "cms_and_installers"):
                     dim_manifest_check_note = (
                         f" DIM manifest check skipped because the folder was not found: {dim_manifest_root}."
                     )
@@ -4087,11 +4087,11 @@ class MainWindow:
             self.cmsReport.resizeRowsToContents()
             self.cmsReport.setSortingEnabled(True)
 
-            # In combined mode, remove existing CMS-linked DAZ entries whose DIM
-            # manifest is missing; otherwise they would remain visible even though the
-            # import filter correctly skipped them. This is deliberately not run in CMS Only.
+            # Remove existing CMS-linked DAZ entries whose DIM manifest is missing
+            # in either CMS-backed mode; otherwise a prior catalogue entry would remain
+            # visible even though the current CMS rows were filtered out.
             removed_stale = 0
-            if self._catalogue_mode() == "cms_and_installers" and missing_dim_manifest_guids:
+            if self._catalogue_mode() in ("cms_only", "cms_and_installers") and missing_dim_manifest_guids:
                 stale_rows = self.db.rows(
                     "SELECT id, cms_guid FROM products WHERE cms_guid IS NOT NULL AND TRIM(cms_guid)<>''"
                 )
