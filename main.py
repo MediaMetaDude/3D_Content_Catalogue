@@ -3842,8 +3842,23 @@ class MainWindow:
                         # A failed folder scan must never hide products from the catalogue.
                         dim_manifest_check_note = f" DIM manifest check skipped: {manifest_exc}."
                 elif self._catalogue_mode() in ("cms_only", "cms_and_installers"):
+                    # A missing manifest directory cannot prove a DAZ DIM product is
+                    # installed. Apply the same fail-closed rule as an empty manifest
+                    # directory for DAZ products with numeric DIM product IDs.
+                    filtered_rows = []
+                    for row in cms_rows:
+                        store_id_text = str(row[2] or "").strip()
+                        token_text = self.numeric_product_id(row[3])
+                        if store_id_text == "1" and token_text:
+                            guid_text = str(row[6] or "").strip()
+                            if guid_text:
+                                missing_dim_manifest_guids.add(guid_text)
+                            continue
+                        filtered_rows.append(row)
+                    cms_rows = filtered_rows
                     dim_manifest_check_note = (
-                        f" DIM manifest check skipped because the folder was not found: {dim_manifest_root}."
+                        f" DIM manifest folder was not found: {dim_manifest_root}; "
+                        "DAZ DIM products requiring manifests were treated as not installed."
                     )
                 # Record eligible CMS identities after the DIM manifest filter, before
                 # Update Catalogue narrows the rows that need metadata backfilling.
