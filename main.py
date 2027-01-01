@@ -780,8 +780,7 @@ class Database:
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
             ("category_subtype", "TEXT"),
-            ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT"),
-            ("hide_in_cms_mode", "INTEGER NOT NULL DEFAULT 0")
+            ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
         ]
         # Inspect the schema once, then add only genuinely missing columns.
         # The previous approach attempted every ALTER TABLE on every launch;
@@ -2590,17 +2589,64 @@ class MainWindow:
         table.resizeRowsToContents()
         table.setSortingEnabled(True)
 
+    def _dim_manifest_numbers(self):
+        """Return DIM manifest product numbers, cached for the current app session."""
+        cached = getattr(self, "_dim_manifest_number_cache", None)
+        if cached is not None:
+            return cached
+        root = Path(self.settings.get(
+            "dim_manifest_root",
+            r"C:\Users\Public\Documents\DAZ 3D\InstallManager\ManifestFiles",
+        )).expanduser()
+        numbers = set()
+        if root.is_dir():
+            try:
+                for manifest_path in root.glob("*.dsx"):
+                    parsed = self.parse_installer_stem(manifest_path.stem)
+                    if parsed and parsed["prefix"] == "IM":
+                        numbers.add(parsed["number"])
+            except OSError:
+                numbers = set()
+        self._dim_manifest_number_cache = numbers
+        return numbers
+
+    def product_is_installed_for_collection(self, product):
+        """Classify a retained product for Catalogue versus Product Collection."""
+        mode = self._catalogue_mode()
+        if mode == "installer_only":
+            return self.get_manual_installation_status(product) == 1
+
+        has_cms_identity = (
+            bool(str(product["cms_guid"] or "").strip())
+            if "cms_guid" in product.keys() else False
+        )
+        if mode == "cms_and_installers" and not has_cms_identity:
+            return self.get_manual_installation_status(product) == 1
+        if not has_cms_identity:
+            return False
+
+        status = self.cms_installation_status(str(product["name"] or ""))
+        if status != "✓ Installed":
+            return False
+
+        # DIM's IM*.dsx manifests are the installation evidence for DAZ 3D products.
+        store_id = str(product["cms_store_id"] or "").strip() if "cms_store_id" in product.keys() else ""
+        if store_id == "1":
+            token = self.numeric_product_id(product["store_product_id"] if "store_product_id" in product.keys() else "")
+            return bool(token and token in self._dim_manifest_numbers())
+        return True
+
+    def installed_products(self):
+        return [row for row in self.all_products() if self.product_is_installed_for_collection(row)]
+
+    def collection_products(self):
+        return [row for row in self.all_products() if not self.product_is_installed_for_collection(row)]
+
     def all_products(self):
         # LOCAL USER is a synthetic DAZ CMS entry, not a catalogue product.
-        # In CMS Only mode, retain hidden records and their archives in the database,
-        # but omit products that are not currently installed/eligible for DAZ Studio.
-        visibility = (
-            " AND COALESCE(hide_in_cms_mode, 0)=0"
-            if self._catalogue_mode() == "cms_only" else ""
-        )
+        # Keep every other product record so uninstalling never deletes catalogue data.
         return self.db.rows(
-            "SELECT * FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER'"
-            + visibility + " ORDER BY name COLLATE NOCASE"
+            "SELECT * FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
         )
 
     def refresh_all(self):
