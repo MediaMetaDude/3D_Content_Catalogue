@@ -1,7 +1,9 @@
+import sys
+sys.dont_write_bytecode = True
+
 import json
 import hashlib
 import sqlite3
-import sys
 import re
 import traceback
 import difflib
