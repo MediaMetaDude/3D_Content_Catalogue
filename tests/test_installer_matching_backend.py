@@ -3,6 +3,7 @@ import unittest
 import tempfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 from main import MainWindow
 
