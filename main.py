@@ -3881,62 +3881,8 @@ class MainWindow:
                         and str(row[2] or "").strip() == "-10"
                     )
                 ]
-                # For both CMS-backed modes, DIM-managed DAZ products must have a DIM
-                # manifest to count as installed. DAZ CMS can retain product/content records
-                # after uninstall; the CMS token matches the numeric ID in filenames such as
-                # IM00117833-01_Lilith9SuccubusAddOn.dsx. Installer Files Only never reaches
-                # this CMS import path and remains independent of DIM manifests.
-                dim_manifest_root = Path(
-                    self.settings.get(
-                        "dim_manifest_root",
-                        r"C:\Users\Public\Documents\DAZ 3D\InstallManager\ManifestFiles",
-                    )
-                ).expanduser()
-                dim_manifest_check_note = ""
-                if self._catalogue_mode() in ("cms_only", "cms_and_installers") and dim_manifest_root.is_dir():
-                    manifest_numbers = set()
-                    try:
-                        for manifest_path in dim_manifest_root.glob("*.dsx"):
-                            parsed = self.parse_installer_stem(manifest_path.stem)
-                            if parsed and parsed["prefix"] == "IM":
-                                manifest_numbers.add(parsed["number"])
-                        filtered_rows = []
-                        for row in cms_rows:
-                            store_id_text = str(row[2] or "").strip()
-                            token_text = self.numeric_product_id(row[3])
-                            # Store 1 is DAZ 3D in the CMS data observed by the user.
-                            # Other stores are not assumed to use DIM manifest filenames.
-                            if store_id_text == "1" and (not token_text or token_text not in manifest_numbers):
-                                continue
-                            filtered_rows.append(row)
-                        cms_rows = filtered_rows
-                    except OSError as manifest_exc:
-                        # A failed folder scan must never hide products from the catalogue.
-                        dim_manifest_check_note = f" DIM manifest check skipped: {manifest_exc}."
-                elif self._catalogue_mode() in ("cms_only", "cms_and_installers"):
-                    # A missing manifest directory cannot prove a DAZ DIM product is
-                    # installed. Apply the same fail-closed rule as an empty manifest
-                    # directory for DAZ CMS products.
-                    filtered_rows = []
-                    for row in cms_rows:
-                        store_id_text = str(row[2] or "").strip()
-                        if store_id_text == "1":
-                            continue
-                        filtered_rows.append(row)
-                    cms_rows = filtered_rows
-                    dim_manifest_check_note = (
-                        f" DIM manifest folder was not found: {dim_manifest_root}; "
-                        "DAZ DIM products requiring manifests were treated as not installed."
-                    )
-                # Record eligible CMS identities after the DIM manifest filter, before
-                # Update Catalogue narrows the rows that need metadata backfilling.
-                eligible_cms_guids = {
-                    str(row[6] or "").strip() for row in cms_rows if str(row[6] or "").strip()
-                }
-                eligible_cms_name_tokens = {
-                    (" ".join(str(row[1] or "").split()).casefold(), str(row[3] or "").strip())
-                    for row in cms_rows if str(row[1] or "").strip()
-                }
+                # Keep every CMS product record in the catalogue. Installation status is
+                # determined separately when deciding which page displays each product.
 
                 # Best-effort mapping of numeric store IDs to names, using only verified table/column names.
                 store_map = {}
@@ -4290,35 +4236,7 @@ class MainWindow:
             self.cmsReport.resizeRowsToContents()
             self.cmsReport.setSortingEnabled(True)
 
-            # CMS Only is a view of products currently installed/eligible in DAZ Studio.
-            # Preserve catalogue rows and archives: a persistent flag controls visibility
-            # in this mode only. A product qualifies only if it remains in CMS and passes
-            # the applicable DIM manifest check above.
-            if self._catalogue_mode() == "cms_only":
-                visibility_rows = self.db.rows(
-                    "SELECT id, name, store_product_id, cms_guid FROM products"
-                )
-                hidden_count = 0
-                for product_row in visibility_rows:
-                    product_guid = str(product_row["cms_guid"] or "").strip()
-                    product_identity = (
-                        " ".join(str(product_row["name"] or "").split()).casefold(),
-                        str(product_row["store_product_id"] or "").strip(),
-                    )
-                    eligible = (
-                        bool(product_guid and product_guid in eligible_cms_guids)
-                        or product_identity in eligible_cms_name_tokens
-                    )
-                    hidden = 0 if eligible else 1
-                    self.db.execute(
-                        "UPDATE products SET hide_in_cms_mode=? WHERE id=?",
-                        (hidden, int(product_row["id"])),
-                    )
-                    hidden_count += hidden
-            else:
-                hidden_count = 0
-
-
+            # Product records remain in the database; refresh classifies them into the two pages.
             self.refresh_all()
             self.refresh_stores()
             self.cmsSummary.setText(
@@ -4327,8 +4245,6 @@ class MainWindow:
                 f"already present/skipped: {skipped:,}; stores assigned/filled: {stores_assigned:,}; "
                 f"prefixes assigned/filled: {prefixes_assigned:,}; categories assigned: {categories_inferred:,}; "
                 f"products spanning multiple content roots: {multi_root_products:,}. "
-                + (f"Products hidden in CMS Only mode: {hidden_count:,}. " if self._catalogue_mode() == "cms_only" else "")
-                + dim_manifest_check_note
                 + f"DAZ CMS connection remained read-only. "
                 + "Main Types, subtypes and CMS keywords are restricted to the user's supplied allowlists. "
                 + (f"DAZ metadata stored for {metadata_count:,} products in {metadata_db_path}. " if not metadata_note else f"DAZ metadata import warning: {metadata_note}. ")
