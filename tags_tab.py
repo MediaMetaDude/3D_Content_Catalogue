@@ -470,7 +470,7 @@ class TagsTabController:
         """Explicitly scan CMS keywords in the background, then refresh tag controls."""
         if self._busy:
             return
-        if str(self.main.settings.get("catalogue_mode", "cms_and_installers")) == "installer_only":
+        if str(self.main.settings.get("catalogue_mode", "cms_only")) == "installer_only":
             self._finish_local_tag_refresh()
             return
         try:
