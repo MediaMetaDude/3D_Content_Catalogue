@@ -89,35 +89,50 @@ class InstallerOnlyCmsBoundaryTests(unittest.TestCase):
 
 
 
-class CmsOnlyVisibilityTests(unittest.TestCase):
+class ProductCollectionClassificationTests(unittest.TestCase):
     def make_window_stub(self, mode):
         window = SimpleNamespace(
             ui=SimpleNamespace(catalogueModeCombo=FakeCombo(mode)),
             db=FakeDb(),
+            settings={},
+            _installed_cms_names={"sample product"},
         )
         window._catalogue_mode = MethodType(MainWindow._catalogue_mode, window)
         return window
 
-    def test_cms_only_catalogue_query_excludes_persistently_hidden_products(self):
-        window = self.make_window_stub("cms_only")
+    def test_all_products_retains_records_in_every_mode(self):
+        for mode in ("cms_only", "cms_and_installers", "installer_only"):
+            with self.subTest(mode=mode):
+                window = self.make_window_stub(mode)
+                MainWindow.all_products(window)
+                self.assertIn("SELECT * FROM products", window.db.sql[0])
+                self.assertNotIn("hide_in_cms_mode", window.db.sql[0])
 
-        MainWindow.all_products(window)
-
-        self.assertIn("COALESCE(hide_in_cms_mode, 0)=0", window.db.sql[0])
-
-    def test_combined_mode_does_not_filter_hidden_flag(self):
-        window = self.make_window_stub("cms_and_installers")
-
-        MainWindow.all_products(window)
-
-        self.assertNotIn("hide_in_cms_mode", window.db.sql[0])
-
-    def test_installer_only_mode_does_not_filter_hidden_flag(self):
+    def test_installer_only_uses_manual_status(self):
         window = self.make_window_stub("installer_only")
+        window.get_manual_installation_status = lambda product: 1
+        product = {"name": "Sample Product", "cms_guid": "guid", "cms_store_id": "1",
+                   "store_product_id": "123"}
+        self.assertTrue(MainWindow.product_is_installed_for_collection(window, product))
 
-        MainWindow.all_products(window)
+    def test_cms_only_requires_cms_identity_and_cms_presence(self):
+        window = self.make_window_stub("cms_only")
+        window.cms_installation_status = lambda name: "✓ Installed"
+        window._dim_manifest_numbers = lambda: {"123"}
+        daz_product = {"name": "Sample Product", "cms_guid": "guid", "cms_store_id": "1",
+                       "store_product_id": "123"}
+        self.assertTrue(MainWindow.product_is_installed_for_collection(window, daz_product))
+        no_manifest = dict(daz_product, store_product_id="456")
+        self.assertFalse(MainWindow.product_is_installed_for_collection(window, no_manifest))
+        no_guid = dict(daz_product, cms_guid="")
+        self.assertFalse(MainWindow.product_is_installed_for_collection(window, no_guid))
 
-        self.assertNotIn("hide_in_cms_mode", window.db.sql[0])
+    def test_combined_mode_uses_manual_status_for_non_cms_products(self):
+        window = self.make_window_stub("cms_and_installers")
+        window.get_manual_installation_status = lambda product: 1
+        product = {"name": "Manual Product", "cms_guid": "", "cms_store_id": "",
+                   "store_product_id": "abc"}
+        self.assertTrue(MainWindow.product_is_installed_for_collection(window, product))
 
 
 if __name__ == "__main__":
