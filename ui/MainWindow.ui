@@ -55,12 +55,12 @@
       <property name="currentIndex">
        <number>0</number>
       </property>
-      <widget class="QWidget" name="catalogueTab">
+      <widget class="QWidget" name="dazCMSTab">
        <attribute name="title">
         <string>Catalogue</string>
        </attribute>
       </widget>
-      <widget class="QWidget" name="productCollectionTab">
+      <widget class="QWidget" name="productCatalogueTab">
        <attribute name="title">
         <string>Product Collection</string>
        </attribute>

@@ -913,9 +913,9 @@ class ProductDialog(QDialog):
         self.ui.browseThumbnailButton.clicked.connect(self.browse_thumbnail)
         self.ui.addArchiveButton.clicked.connect(self.add_archives)
         self.ui.storeProductIdEdit.textChanged.connect(self.auto_fill_store_fields)
-        self.ui.manualInstallationChoice.addItem("Automatic / no manual choice", "")
-        self.ui.manualInstallationChoice.addItem("Manually set by user — Installed", "1")
-        self.ui.manualInstallationChoice.addItem("Manually set by user — Uninstalled", "0")
+        self.ui.manualInstallationChoice.addItem("Automatic", "")
+        self.ui.manualInstallationChoice.addItem("Installed", "1")
+        self.ui.manualInstallationChoice.addItem("Not installed", "0")
         self.ui.manualInstallationChoice.setToolTip(
             "Used only when Installer Files is the selected catalogue source."
         )
@@ -1077,7 +1077,7 @@ class ProductDialog(QDialog):
         self.ui.manualInstallationChoice.blockSignals(False)
         self.ui.manualInstallationChoice.setEnabled(manual_allowed)
         self.ui.manualInstallationChoice.setToolTip(
-            "Choose Installed or Uninstalled. This choice is saved separately and survives imports."
+            "Choose Installed or Not Installed. This choice is saved separately and survives imports."
             if manual_allowed else
             "CMS controls installation status in the selected catalogue mode."
         )
@@ -1863,7 +1863,7 @@ class MainWindow:
     def fill_settings(self):
         saved_theme = str(self.settings.get("theme", "Light"))
         # Migrate previous theme names to the new two-choice selector.
-        if saved_theme in ("Dark Mint", "Breeze Dark", "Dark", "Dark Grey", "Elegant Grey Dark"):
+        if saved_theme in ("Light", "Dark"):
             saved_theme = "Dark"
         elif saved_theme not in ("Light", "Dark"):
             saved_theme = "Light"
@@ -1914,8 +1914,6 @@ class MainWindow:
                     mode = "cms_only"
                 elif selected_label == "installer files only":
                     mode = "installer_only"
-                elif selected_label == "installer files & cms":
-                    mode = "cms_only"
 
         return {
             "theme": self.ui.themeCombo.currentText(),
@@ -3180,8 +3178,8 @@ class MainWindow:
     def load_designer_tabs(self):
         """Replace main-window placeholders with independently editable Designer forms."""
         tab_specs = (
-            ("catalogueTab", "CatalogueTab.ui", "Catalogue"),
-            ("productCollectionTab", "ProductCollectionTab.ui", "Product Collection"),
+            ("dazCMSTab", "dazCMSTab.ui", "Daz CMS Installs"),
+            ("productCatalogueTab", "ProductCatalogueTab.ui", "Product Catalogue"),
             ("advancedSearchTab", "AdvancedSearchTab.ui", "Advanced Search"),
             ("browseTab", "BrowseByTypeTab.ui", "Category Browser"),
             ("settingsTab", "SettingsTab.ui", "Settings"),
@@ -3592,7 +3590,7 @@ class MainWindow:
         mode = self._catalogue_mode()
         if mode == "installer_only":
             manual = self.get_manual_installation_status(product)
-            return "✓ Manually set by user — Installed" if manual == 1 else "✗ Manually set by user — Uninstalled" if manual == 0 else "✗ Not marked installed"
+            return "✓ Installed" if manual == 1 else "✗ Not Installed" if manual == 0 else "✗ Not marked installed"
         status = self.cms_installation_status(str(product["name"] or ""))
         if status == "✓ Installed" and not self._has_dim_manifest(product):
             return "✗ Not installed — DIM manifest missing"
@@ -5194,12 +5192,12 @@ class MainWindow:
 
     def setup_product_details_panel(self):
         """Add a compact, resizable quick-summary panel beside the catalogue."""
-        self.catalogueSplitter = QSplitter(Qt.Orientation.Horizontal, self.ui.catalogueTab)
+        self.catalogueSplitter = QSplitter(Qt.Orientation.Horizontal, self.ui.dazCMSTab)
         self.catalogueSplitter.setObjectName("catalogueDetailsSplitter")
         self.catalogueSplitter.setChildrenCollapsible(False)
 
-        old_layout = self.ui.catalogueTab.layout()
-        left = QWidget(self.ui.catalogueTab)
+        old_layout = self.ui.dazCMSTab.layout()
+        left = QWidget(self.ui.dazCMSTab)
         left.setObjectName("catalogueBrowserPane")
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 8, 0)
@@ -5270,11 +5268,11 @@ class MainWindow:
         self.catalogueSplitter.setSizes([650, 370])
         old_layout.addWidget(self.catalogueSplitter)
 
-        # These optional controls live in CatalogueTab.ui so they can be moved or
+        # These optional controls live in dazCMSTab.ui so they can be moved or
         # removed in Designer without this method constructing extra widgets.
-        self.sortByNameButton = self.ui.catalogueTab.findChild(QPushButton, "sortByName")
-        self.sortByStoreButton = self.ui.catalogueTab.findChild(QPushButton, "sortByStore")
-        self.sortByCreatorButton = self.ui.catalogueTab.findChild(QPushButton, "sortByCreator")
+        self.sortByNameButton = self.ui.dazCMSTab.findChild(QPushButton, "sortByName")
+        self.sortByStoreButton = self.ui.dazCMSTab.findChild(QPushButton, "sortByStore")
+        self.sortByCreatorButton = self.ui.dazCMSTab.findChild(QPushButton, "sortByCreator")
         self.sortByStoreButton.clicked.connect(lambda: self.sort_catalogue_results("store"))
         if self.sortByCreatorButton is not None:
             self.sortByCreatorButton.clicked.connect(lambda: self.sort_catalogue_results("creator"))
@@ -5285,7 +5283,7 @@ class MainWindow:
 
     def setup_product_collection_details_panel(self):
         """Add the same editable quick-summary panel to Product Collection."""
-        tab = self.ui.productCollectionTab
+        tab = self.ui.productCatalogueTab
         self.collectionDetailsSplitter = QSplitter(Qt.Orientation.Horizontal, tab)
         self.collectionDetailsSplitter.setObjectName("collectionDetailsSplitter")
         self.collectionDetailsSplitter.setChildrenCollapsible(False)
@@ -5767,9 +5765,9 @@ class MainWindow:
         self.view_stacks = {}
         self.result_rows = {}
         specs = (
-            ("catalogue", self.ui.catalogueTab, "productsTable",
+            ("catalogue", self.ui.dazCMSTab, "productsTable",
              "catalogueResultsStack", "catalogueThumbnailGrid", "catalogueViewModeCombo"),
-            ("collection", self.ui.productCollectionTab, "collectionProductsTable",
+            ("collection", self.ui.productCatalogueTab, "collectionProductsTable",
              "collectionResultsStack", "collectionThumbnailGrid", "collectionViewModeCombo"),
             ("advanced", self.ui.advancedSearchTab, "advancedResultsTable",
              "advancedResultsStack", "advancedThumbnailGrid", "advancedViewModeCombo"),
