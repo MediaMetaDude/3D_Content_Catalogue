@@ -2323,8 +2323,18 @@ class MainWindow:
             QMessageBox.critical(self.ui, "Could not save settings", str(exc))
             return
 
+        mode_changed = str(self.settings.get("catalogue_mode", "cms_and_installers")) != str(
+            new.get("catalogue_mode", "cms_and_installers")
+        )
         self.settings = new
         thumbnail_cache_directory.cache_clear()
+        if mode_changed:
+            self._installed_cms_names = None
+            self._dim_manifest_number_cache = None
+            self._manual_installation_status_cache = None
+            self.refresh_all()
+            if self._catalogue_mode() != "installer_only":
+                self.preload_cms_installation_cache()
         self.ui.statusLabel.setText("Application settings saved.")
         QMessageBox.information(
             self.ui, "Settings saved",
