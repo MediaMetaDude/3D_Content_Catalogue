@@ -4964,7 +4964,7 @@ class MainWindow:
             f"new products: {imported:,}; existing products enriched: {updated:,}; "
             f"skipped: {skipped:,}; archive errors: {failed:,}. No CMS connection was used."
         )
-        self._populate_installer_report(report)
+        MainWindow._populate_installer_report(self, report)
         self.installerSummary.setText(summary)
         self.refresh_all()
         self.refresh_stores()
@@ -5135,7 +5135,7 @@ class MainWindow:
             matched += 1
             report.append((str(product["name"]), status, str(archive), image_path))
 
-        self._populate_installer_report(report)
+        MainWindow._populate_installer_report(self, report)
 
         scan_kind = "Update artwork scan" if update_only else "Full artwork scan"
         self.installerSummary.setText(
