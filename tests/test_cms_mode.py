@@ -76,6 +76,9 @@ class InstallerOnlyCmsBoundaryTests(unittest.TestCase):
             "CMS Only must not consult the saved manual status"
         )
         window.cms_installation_status = lambda product_name: "✓ Installed"
+        # This test isolates CMS-vs-manual status precedence; manifest handling
+        # is covered separately by the Product Collection classification tests.
+        window._has_dim_manifest = lambda product: True
         product = {
             "cms_guid": "cms-guid-123",
             "name": "Sample Product",
@@ -119,6 +122,10 @@ class ProductCollectionClassificationTests(unittest.TestCase):
         window = self.make_window_stub("cms_only")
         window.cms_installation_status = lambda name: "✓ Installed"
         window._dim_manifest_numbers = lambda: {"123"}
+        window._has_dim_manifest = lambda product: (
+            str(product.get("cms_store_id", "")).strip() != "1"
+            or MainWindow.numeric_product_id(product.get("store_product_id", "")) in window._dim_manifest_numbers()
+        )
         daz_product = {"name": "Sample Product", "cms_guid": "guid", "cms_store_id": "1",
                        "store_product_id": "123"}
         self.assertTrue(MainWindow.product_is_installed_for_collection(window, daz_product))
