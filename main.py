@@ -1056,7 +1056,6 @@ class ProductDialog(QDialog):
         """Restore and enable the manual installation selector according to catalogue mode."""
         owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
         mode = owner._catalogue_mode() if owner is not None and hasattr(owner, "_catalogue_mode") else "cms_only"
-        is_cms_product = bool(str(product["cms_guid"] or "").strip()) if product is not None and "cms_guid" in product.keys() else False
         manual_allowed = mode == "installer_only"
         # A stored manual choice is irrelevant in modes where CMS is authoritative.
         # Show Automatic in the selector without deleting the saved choice, so it can
@@ -1223,7 +1222,6 @@ class ProductDialog(QDialog):
         if owner is not None and saved_product_rows and hasattr(owner, "set_manual_installation_status"):
             saved_product = saved_product_rows[0]
             mode = owner._catalogue_mode()
-            is_cms_product = bool(str(saved_product["cms_guid"] or "").strip()) if "cms_guid" in saved_product.keys() else False
             manual_allowed = mode == "installer_only"
             if manual_allowed:
                 selected_status = self.ui.manualInstallationChoice.currentData()
@@ -3616,8 +3614,7 @@ class MainWindow:
         if mode == "installer_only":
             manual = self.get_manual_installation_status(product)
             return "✓ Manually set by user — Installed" if manual == 1 else "✗ Manually set by user — Uninstalled" if manual == 0 else "✗ Not marked installed"
-        is_cms_product = bool(str(product["cms_guid"] or "").strip()) if "cms_guid" in product.keys() else False
-                status = self.cms_installation_status(str(product["name"] or ""))
+        status = self.cms_installation_status(str(product["name"] or ""))
         if status == "✓ Installed" and not self._has_dim_manifest(product):
             return "✗ Not installed — DIM manifest missing"
         return status
@@ -4758,76 +4755,6 @@ class MainWindow:
             return None
         prefix, product_number, product_name = match.groups()
         return {"prefix": prefix.upper(), "number": str(int(product_number)), "name": product_name}
-
-    def refresh_images_from_saved_archive_paths(self, show_message=True):
-        """Find sibling artwork for archive paths already stored in the catalogue, without rematching installers."""
-        if self._catalogue_mode() == "cms_only":
-            self.installerSummary.setText(
-                "Installer files are not scanned in CMS Only mode."
-            )
-            return "Skipped: CMS Only mode does not inspect installer files."
-        image_exts = {".jpg", ".jpeg", ".png", ".webp"}
-        archive_rows = self.db.rows("SELECT product_id, path FROM archives ORDER BY product_id, path")
-        if not archive_rows:
-            QMessageBox.information(
-                self.ui, "Refresh installer images",
-                "No saved archive paths were found. Run Scan Installers once to record archive paths first."
-            )
-            return
-
-        # Only inspect folders referenced by saved archive paths, rather than recursively
-        # walking the entire installer collection again.
-        folder_images = {}
-        updated = 0
-        missing = 0
-        for row in archive_rows:
-            archive_path = Path(str(row["path"] or "")).expanduser()
-            if not archive_path.is_file():
-                missing += 1
-                continue
-            folder = archive_path.parent
-            folder_key = str(folder).casefold()
-            if folder_key not in folder_images:
-                by_stem = {}
-                try:
-                    for candidate in folder.iterdir():
-                        if candidate.is_file() and candidate.suffix.casefold() in image_exts:
-                            by_stem.setdefault(self.filename_key(candidate.stem), []).append(candidate)
-                except OSError:
-                    pass
-                folder_images[folder_key] = by_stem
-
-            image_candidates = folder_images[folder_key].get(self.filename_key(archive_path.stem), [])
-            if not image_candidates:
-                continue
-
-            image_candidates.sort(key=self.image_pixel_area, reverse=True)
-            image_path = str(image_candidates[0])
-            existing = self.db.rows(
-                "SELECT detail_image_path, thumbnail_path FROM products WHERE id=? LIMIT 1",
-                (row["product_id"],)
-            )
-            if not existing:
-                continue
-            current_detail = str(existing[0]["detail_image_path"] or "").strip()
-            current_thumbnail = str(existing[0]["thumbnail_path"] or "").strip()
-            # Installer-folder artwork is the preferred product image. Replace support/CMS
-            # thumbnails and older valid paths when a matching sibling image is available.
-            if current_detail != image_path or current_thumbnail != image_path:
-                self.db.execute(
-                    "UPDATE products SET detail_image_path=?, thumbnail_path=? WHERE id=?",
-                    (image_path, image_path, row["product_id"])
-                )
-                updated += 1
-
-        self.refresh_all()
-        summary = (
-            f"Checked {len(archive_rows):,} saved archive path(s). Updated image paths: {updated:,}. "
-            f"Archive files missing from disk: {missing:,}. Existing valid detail-image paths were kept."
-        )
-        if show_message:
-            QMessageBox.information(self.ui, "Refresh installer images", summary)
-        return summary
 
     @staticmethod
     def match_installer_archive_to_product(archive_stem, products):
