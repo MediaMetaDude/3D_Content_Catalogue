@@ -4835,7 +4835,7 @@ class MainWindow:
         self.sortByNameButton = self.ui.catalogueTab.findChild(QPushButton, "sortByName")
         self.sortByStoreButton = self.ui.catalogueTab.findChild(QPushButton, "sortByStore")
         self.sortByCreatorButton = self.ui.catalogueTab.findChild(QPushButton, "sortByCreator")
-            self.sortByStoreButton.clicked.connect(lambda: self.sort_catalogue_results("store"))
+        self.sortByStoreButton.clicked.connect(lambda: self.sort_catalogue_results("store"))
         if self.sortByCreatorButton is not None:
             self.sortByCreatorButton.clicked.connect(lambda: self.sort_catalogue_results("creator"))
         if self.sortByNameButton is not None:
