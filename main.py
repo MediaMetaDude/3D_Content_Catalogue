@@ -4744,7 +4744,9 @@ class MainWindow:
         token = first(
             product_values, "producttoken", "storeproductid", "storeproducttoken", "token"
         )
-        if not token and parsed_name and parsed_name["prefix"] == "IM":
+        # The filename prefix is store-specific; any parsed installer SKU can
+        # supply the numeric product ID when the archive metadata omits it.
+        if not token and parsed_name:
             token = parsed_name["number"]
         store = first(product_values, "store", "storename", "vendor")
         creator = first(product_values, "artist", "artists", "creator")
@@ -5040,9 +5042,22 @@ class MainWindow:
             key=lambda path: str(path).casefold()
         )
         images_by_stem = {}
+        images_by_installer_id = {}
+        images_by_name = {}
         for path in files:
-            if path.suffix.casefold() in image_exts:
-                images_by_stem.setdefault(self.filename_key(path.stem), []).append(path)
+            if path.suffix.casefold() not in image_exts:
+                continue
+            stem_key = self.filename_key(path.stem)
+            images_by_stem.setdefault(stem_key, []).append(path)
+            images_by_name.setdefault(stem_key, []).append(path)
+
+            parsed_image = self.parse_installer_stem(path.stem)
+            if parsed_image:
+                identity = (parsed_image["prefix"], parsed_image["number"])
+                images_by_installer_id.setdefault(identity, []).append(path)
+                parsed_name_key = self.filename_key(parsed_image["name"])
+                if parsed_name_key:
+                    images_by_name.setdefault(parsed_name_key, []).append(path)
 
         products = self.db.rows(
             "SELECT id, name, store_product_id, thumbnail_path, detail_image_path "
@@ -5074,7 +5089,17 @@ class MainWindow:
                 report.append((archive.stem, match_status, str(archive), ""))
                 continue
 
+            # Prefer an exact ZIP/image stem match. Some installer collections name
+            # artwork by the installer SKU or product name instead, so use those
+            # deterministic fallbacks before declaring the image missing.
             image_candidates = images_by_stem.get(self.filename_key(archive.stem), [])
+            parsed_archive = self.parse_installer_stem(archive.stem)
+            if not image_candidates and parsed_archive:
+                identity = (parsed_archive["prefix"], parsed_archive["number"])
+                image_candidates = images_by_installer_id.get(identity, [])
+            if not image_candidates:
+                product_name_key = self.filename_key(product["name"])
+                image_candidates = images_by_name.get(product_name_key, []) if product_name_key else []
             if not image_candidates:
                 missing_image += 1
                 report.append((str(product["name"]), "Matching image not found", str(archive), ""))
