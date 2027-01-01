@@ -391,58 +391,25 @@ class MetadataStore:
         content_paths: Iterable[Any] = (),
         keyword_contexts: Iterable[Any] = (),
     ) -> None:
-        """Replace DAZ-sourced fields only; never modify user_tags."""
+        """Replace one product's DAZ metadata without modifying user tags."""
         key = str(product_key or "").strip()
         if not key:
             raise ValueError("A metadata product key is required.")
-        product_name_value = str(product_name or "").strip()
-        creator_value = str(creator or "").strip()
-        categories = self._filter_category_paths(category_paths)
-        types = self._clean_values(content_types)
-        path_rows = self._normalise_content_paths(content_paths)
-        context_rows = self._normalise_keyword_contexts(keyword_contexts)
-        tags = self._filter_contextual_cms_keywords(
-            keywords, product_name_value, creator_value, categories, path_rows, context_rows
+        self.replace_many_cms_metadata(
+            {
+                key: {
+                    "cms_token": cms_token,
+                    "product_names": [product_name],
+                    "creators": [creator],
+                    "category_paths": category_paths,
+                    "content_types": content_types,
+                    "keywords": keywords,
+                    "content_paths": content_paths,
+                    "keyword_contexts": keyword_contexts,
+                }
+            },
+            include_keywords=True,
         )
-        with self.connection:
-            self.connection.execute("""
-                INSERT INTO product_metadata
-                    (product_key, cms_token, product_name, creator, updated_at)
-                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-                ON CONFLICT(product_key) DO UPDATE SET
-                    cms_token=excluded.cms_token,
-                    product_name=excluded.product_name,
-                    creator=excluded.creator,
-                    updated_at=CURRENT_TIMESTAMP
-            """, (key, str(cms_token or "").strip(),
-                  str(product_name or "").strip(), str(creator or "").strip()))
-
-            for table, column, values in (
-                ("cms_category_paths", "category_path", categories),
-                ("cms_content_types", "content_type", types),
-                ("cms_keywords", "keyword", tags),
-            ):
-                self.connection.execute(
-                    f"DELETE FROM {table} WHERE product_key = ?", (key,)
-                )
-                self.connection.executemany(
-                    f"INSERT INTO {table} (product_key, {column}) VALUES (?, ?)",
-                    [(key, value) for value in values],
-                )
-
-            self.connection.execute("DELETE FROM cms_content_paths WHERE product_key = ?", (key,))
-            self.connection.executemany(
-                """INSERT OR IGNORE INTO cms_content_paths
-                   (product_key, content_path, filename) VALUES (?, ?, ?)""",
-                [(key, path, filename) for path, filename in path_rows],
-            )
-            self.connection.execute("DELETE FROM cms_keyword_contexts WHERE product_key = ?", (key,))
-            self.connection.executemany(
-                """INSERT OR IGNORE INTO cms_keyword_contexts
-                   (product_key, content_path, filename, keyword, is_vendor)
-                   VALUES (?, ?, ?, ?, ?)""",
-                [(key, path, filename, keyword, is_vendor) for path, filename, keyword, is_vendor in context_rows],
-            )
 
     def replace_many_cms_metadata(
         self, records: Mapping[str, Mapping[str, Any]], *, include_keywords: bool = True
