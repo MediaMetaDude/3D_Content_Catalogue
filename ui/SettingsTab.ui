@@ -15,7 +15,7 @@
     <item row="1" column="1"><layout class="QHBoxLayout" name="sqlitePathRow"><item><widget class="QLineEdit" name="sqlitePathEdit"><property name="placeholderText"><string>Default: ~/3D_Content_Catalogue/catalogue.sqlite3</string></property></widget></item><item><widget class="QPushButton" name="browseSqlitePathButton"><property name="text"><string>Browse…</string></property></widget></item></layout></item>
    </layout></item>
    <item><widget class="Line" name="line_2"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property></widget></item>
-   <item><widget class="QLabel" name="settingsNoteLabel"><property name="text"><string>The catalogue uses a local SQLite database. DAZ CMS and installer files are handled separately for different purposes. Changing the database file location takes effect after restarting the application.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+   <item><widget class="QLabel" name="settingsNoteLabel"><property name="text"><string>The catalogue uses a local SQLite database. DAZ CMS and installer files are handled separately for different purposes. Saving a different database file switches the catalogue to that location.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
    <item><spacer name="verticalSpacer"><property name="orientation"><enum>Qt::Orientation::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer></item>
    <item><layout class="QHBoxLayout" name="settingsButtons">
     <item><widget class="QPushButton" name="exportSetupButton"><property name="text"><string>Export Setup…</string></property></widget></item>
