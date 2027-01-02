@@ -4616,9 +4616,11 @@ class MainWindow:
                     return value
             return ""
 
+        # DAZ Product.dsx commonly stores the product name on
+        # <Product VALUE="..."> rather than a <ProductName> element.
         name = (
-            first(product_values, "productname", "name")
-            or first(supplement_values, "productname", "name")
+            first(product_values, "productname", "product", "name")
+            or first(supplement_values, "productname", "product", "name")
             or (parsed_name["name"] if parsed_name else "")
         )
         token = first(
@@ -4628,7 +4630,8 @@ class MainWindow:
         # supply the numeric product ID when the archive metadata omits it.
         if not token and parsed_name:
             token = parsed_name["number"]
-        store = first(product_values, "store", "storename", "vendor")
+        # Store identity is normally stored as <StoreID VALUE="..."/>.
+        store = first(product_values, "storeid", "store", "storename", "vendor")
         creator = first(product_values, "artist", "artists", "creator")
         description = (
             first(product_values, "description", "longdescription")
