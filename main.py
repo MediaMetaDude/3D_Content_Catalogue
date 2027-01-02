@@ -3144,7 +3144,9 @@ class MainWindow:
         self.cmsPasswordEdit = widget(QLineEdit, "cmsPasswordEdit")
         self.cmsSaveButton = widget(QPushButton, "cmsSaveButton")
         self.cmsTestButton = widget(QPushButton, "cmsTestButton")
-        self.cmsSummary = widget(QLabel, "cmsSummary")
+        self.cmsConnectionSummary = widget(QLabel, "cmsSummary")
+        # Import progress belongs to the visible DAZ CMS Installs page, not the settings tab.
+        self.cmsSummary = self.ui.statusLabel
         self.cmsImportButton = self.ui.dazCMSTab.findChild(QPushButton, "cmsImportProductsButton")
         self.cmsUpdateButton = self.ui.dazCMSTab.findChild(QPushButton, "cmsUpdateProductsButton")
         if self.cmsImportButton is None or self.cmsUpdateButton is None:
@@ -3200,7 +3202,7 @@ class MainWindow:
                 "cms_password": "",
             })
             SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
-            self.cmsSummary.setText("DAZ CMS connection settings saved locally.")
+            self.cmsConnectionSummary.setText("DAZ CMS connection settings saved locally.")
         except Exception as exc:
             QMessageBox.critical(self.ui, "Could not save CMS settings", str(exc))
 
@@ -3689,13 +3691,13 @@ class MainWindow:
                 cur.execute(f'SELECT COUNT(*) FROM "{schema}"."product" WHERE thumbnail_path IS NOT NULL AND thumbnail_path <> %s', ("",))
                 with_thumb = cur.fetchone()[0]
             roots = self.get_cms_content_roots(conn, schema)
-            self.cmsSummary.setText(
+            self.cmsConnectionSummary.setText(
                 f"Read-only connection successful. {schema}.product contains {total:,} records; "
                 f"{with_thumb:,} have thumbnail paths. Found {len(roots)} content root(s) in DAZ CMS."
             )
-            QMessageBox.information(self.ui, "DAZ CMS connection", self.cmsSummary.text())
+            QMessageBox.information(self.ui, "DAZ CMS connection", self.cmsConnectionSummary.text())
         except Exception as exc:
-            self.cmsSummary.setText(f"Connection failed: {exc}")
+            self.cmsConnectionSummary.setText(f"Connection failed: {exc}")
             QMessageBox.critical(self.ui, "DAZ CMS connection failed", str(exc))
         finally:
             if conn is not None:
@@ -4853,214 +4855,6 @@ class MainWindow:
         if show_message:
             QMessageBox.information(self.ui, "Installer Files Import", summary)
         return summary
-
-    @staticmethod
-    def match_installer_archive_to_product(archive_stem, products):
-        """Return a unique existing product match for a DAZ installer filename."""
-        parsed = MainWindow.parse_installer_stem(archive_stem)
-        if not parsed:
-            return None, "Unrecognised filename"
-
-        archive_name_key = MainWindow.filename_key(parsed["name"])
-        candidates = []
-        for product in products:
-            product_number = MainWindow.numeric_product_id(product["store_product_id"])
-            product_name_key = MainWindow.filename_key(product["name"])
-            number_match = bool(product_number and product_number == parsed["number"])
-            name_match = bool(archive_name_key and product_name_key == archive_name_key)
-            if not number_match and not name_match:
-                continue
-            # Product number is the strongest identifier; an exact normalized name
-            # breaks ties and also supports products whose store ID is missing.
-            score = (100 if number_match else 0) + (50 if name_match else 0)
-            candidates.append((score, product))
-        if not candidates:
-            return None, "No product match"
-
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        if len(candidates) > 1 and candidates[0][0] == candidates[1][0]:
-            return None, "Ambiguous product match"
-        return candidates[0][1], "Matched"
-
-    def scan_installers(self, update_only=False):
-        """Match installer ZIPs and same-stem images to existing catalogue products.
-
-        Full Scan rebuilds artwork assignments from the selected installer folder.
-        Update Scan only fills missing artwork fields and preserves existing paths.
-        This scanner never queries CMS or creates catalogue products.
-        """
-        root_text = self.installerRootEdit.text().strip()
-        root = Path(root_text).expanduser() if root_text else None
-        if root is None or not root.is_dir():
-            QMessageBox.warning(self.ui, "Installer folder", "Choose an existing installer folder first.")
-            return
-        self.save_installer_root()
-
-        archive_exts = {".zip"}
-        image_exts = {".jpg", ".jpeg", ".png"}
-        operation = "Update Scan" if update_only else "Full Scan"
-        self.installerSummary.setText(
-            f"{operation}: scanning for ZIP archives and matching JPG/JPEG/PNG artwork…"
-        )
-        QApplication.processEvents()
-        try:
-            files = []
-            for scan_index, file_path in enumerate(root.rglob("*"), 1):
-                try:
-                    if file_path.is_file():
-                        files.append(file_path)
-                except OSError:
-                    continue
-                if scan_index % 500 == 0:
-                    self.installerSummary.setText(
-                        f"Scanning installer folders… checked {scan_index:,} filesystem entries."
-                    )
-                    QApplication.processEvents()
-        except (OSError, PermissionError) as exc:
-            QMessageBox.warning(
-                self.ui, "Installer folder", f"Could not scan the selected folder.\n\n{exc}"
-            )
-            return
-
-        archives = sorted(
-            (path for path in files if path.suffix.casefold() in archive_exts),
-            key=lambda path: str(path).casefold()
-        )
-        images_by_stem = {}
-        images_by_installer_id = {}
-        images_by_name = {}
-        for path in files:
-            if path.suffix.casefold() not in image_exts:
-                continue
-            stem_key = self.filename_key(path.stem)
-            images_by_stem.setdefault(stem_key, []).append(path)
-            images_by_name.setdefault(stem_key, []).append(path)
-
-            parsed_image = MainWindow.parse_installer_stem(path.stem)
-            if parsed_image:
-                # Artwork filenames can use a different configured store prefix
-                # from the ZIP filename. The numeric product number is the shared
-                # identifier; prefix differences must not prevent image matching.
-                images_by_installer_id.setdefault(parsed_image["number"], []).append(path)
-                parsed_name_key = self.filename_key(parsed_image["name"])
-                if parsed_name_key:
-                    images_by_name.setdefault(parsed_name_key, []).append(path)
-
-        products = self.db.rows(
-            "SELECT id, name, store_product_id, thumbnail_path, detail_image_path "
-            "FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
-        )
-        matched = 0
-        missing_image = 0
-        unmatched = 0
-        ambiguous = 0
-        updated = 0
-        preserved = 0
-        report = []
-
-        for archive_index, archive in enumerate(archives, 1):
-            self.installerSummary.setText(
-                f"Matching ZIP artwork: {archive_index:,} of {len(archives):,}…"
-            )
-            QApplication.processEvents()
-
-            product, match_status = self.match_installer_archive_to_product(
-                archive.stem, products
-            )
-            if product is None:
-                if match_status == "Ambiguous product match":
-                    ambiguous += 1
-                else:
-                    unmatched += 1
-                report.append((archive.stem, match_status, str(archive), ""))
-                continue
-
-            # Prefer an exact ZIP/image stem match. Some installer collections name
-            # artwork by the installer SKU or product name instead, so use those
-            # deterministic fallbacks before declaring the image missing.
-            image_candidates = images_by_stem.get(self.filename_key(archive.stem), [])
-            parsed_archive = MainWindow.parse_installer_stem(archive.stem)
-            if not image_candidates and parsed_archive:
-                # Do not require the artwork and archive to share a store prefix.
-                image_candidates = images_by_installer_id.get(parsed_archive["number"], [])
-                # If the numeric ID occurs under multiple stores, prefer artwork
-                # whose normalized product name also matches this archive.
-                archive_name_key = self.filename_key(parsed_archive["name"])
-                if archive_name_key and image_candidates:
-                    same_name = [
-                        image for image in image_candidates
-                        if (parsed_image := MainWindow.parse_installer_stem(image.stem))
-                        and self.filename_key(parsed_image["name"]) == archive_name_key
-                    ]
-                    if same_name:
-                        image_candidates = same_name
-            if not image_candidates:
-                product_name_key = self.filename_key(product["name"])
-                image_candidates = images_by_name.get(product_name_key, []) if product_name_key else []
-            if not image_candidates:
-                missing_image += 1
-                report.append((str(product["name"]), "Matching image not found", str(archive), ""))
-                continue
-
-            # Prefer an image beside the ZIP; if several formats exist, choose the
-            # largest available image. This is deterministic and case-insensitive.
-            same_folder = [
-                image for image in image_candidates
-                if image.parent == archive.parent
-            ]
-            choices = same_folder or image_candidates
-            image_path = str(sorted(
-                choices, key=lambda image: (self.image_pixel_area(image), str(image).casefold()),
-                reverse=True
-            )[0].resolve())
-
-            current_detail = str(product["detail_image_path"] or "").strip()
-            current_thumbnail = str(product["thumbnail_path"] or "").strip()
-            if update_only:
-                # Update Scan is deliberately non-destructive: populate only blank
-                # artwork fields and leave any existing user/catalogue assignments alone.
-                updates = {}
-                if not current_detail:
-                    updates["detail_image_path"] = image_path
-                if not current_thumbnail:
-                    updates["thumbnail_path"] = image_path
-                if updates:
-                    assignments = ", ".join(f"{column}=?" for column in updates)
-                    self.db.execute(
-                        f"UPDATE products SET {assignments} WHERE id=?",
-                        tuple(updates.values()) + (product["id"],)
-                    )
-                    updated += 1
-                    status = "Artwork assigned to missing field(s)"
-                else:
-                    preserved += 1
-                    status = "Existing artwork preserved"
-            else:
-                # Full Scan explicitly rebuilds both artwork paths from the matching
-                # installer image, even if a previous assignment exists.
-                if current_detail != image_path or current_thumbnail != image_path:
-                    self.db.execute(
-                        "UPDATE products SET detail_image_path=?, thumbnail_path=? WHERE id=?",
-                        (image_path, image_path, product["id"])
-                    )
-                    updated += 1
-                status = "Artwork matched"
-
-            matched += 1
-            report.append((str(product["name"]), status, str(archive), image_path))
-
-        MainWindow._populate_installer_report(self, report)
-
-        scan_kind = "Update artwork scan" if update_only else "Full artwork scan"
-        self.installerSummary.setText(
-            f"{scan_kind} complete: checked {len(files):,} file(s); "
-            f"ZIP archives: {len(archives):,}; products matched: {matched:,}; "
-            f"products updated: {updated:,}; existing artwork preserved: {preserved:,}; "
-            f"matching images missing: {missing_image:,}; unmatched archives: {unmatched:,}; "
-            f"ambiguous product matches: {ambiguous:,}. No CMS scan or product creation was performed."
-        )
-        self.refresh_all()
-        QMessageBox.information(self.ui, scan_kind, self.installerSummary.text())
 
     def setup_product_details_panel(self):
         """Add a compact, resizable quick-summary panel beside the catalogue."""
