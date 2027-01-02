@@ -370,6 +370,7 @@ This section supersedes older “next session” instructions above where they c
 - Scan Installers discovers products from installer metadata and adds/enriches records in Product Catalogue. It must not query CMS installation status or require an image to exist. Missing artwork is handled separately.
 - Thumbnail Cache retains Build/Update Cache. Move Scan Folder for Large Product Artwork into that action row and explain the filename-matching requirement. Hide the obsolete Remove Obsolete Cache Images control.
 - Edit Product has one Generate URL action. Generating does not save; Save Product stores the URL with the rest of the product record.
+- Keep manual Installed / Not Installed marking as an optional fallback for users who do not track installation through CMS. A valid DIM manifest takes precedence; otherwise a manual status can classify the product.
 - Tags page remains unchanged.
 
 ### Changes staged on Testing in this pass
@@ -380,6 +381,6 @@ This section supersedes older “next session” instructions above where they c
 - [x] Simplified the DAZ CMS connection page and hid its old product report table.
 - [x] Moved the large-artwork scan button into the thumbnail-cache action row and added instructions.
 - [x] Changed Edit Product URL handling so only Generate URL is exposed and Save Product persists the field.
-- [ ] User to pull Testing and run unit tests plus manual UI checks. No manual tests have been run by the assistant.
-- [x] Removed the untested MariaDB backend, first-run database selector, startup fallback, and PyMySQL dependency. Legacy MariaDB settings are ignored and discarded when settings are loaded. Removed the old installer-to-artwork matching scanner; the Scan Installers buttons now use installer metadata import.
+- [ ] User to pull Testing and run unit tests plus manual UI checks. No application/unit tests have been run by the assistant; XML tag structure and Python delimiter balance were checked, but those are not substitutes for running the app.
+- [x] Removed the untested MariaDB backend, first-run database selector, startup fallback, and PyMySQL dependency. Legacy MariaDB settings are ignored in memory and removed from the settings file the next time settings are saved. Removed the old installer-to-artwork matching scanner; the Scan Installers buttons now use installer metadata import.
 - [ ] Confirm no other UI code still expects removed Settings widgets; verify the in-app product page opens from CMS-install thumbnails; review tests that assumed mutually exclusive CMS/installer modes.
