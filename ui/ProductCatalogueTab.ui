@@ -10,7 +10,7 @@
     <layout class="QHBoxLayout" name="collectionSearchLayout">
      <item>
       <widget class="QLineEdit" name="collectionSearchEdit">
-       <property name="minimumSize"><size><width>600</width><height>20</height></size></property>
+       <property name="minimumSize"><size><width>340</width><height>28</height></size></property>
        <property name="placeholderText"><string>Search products in this collection…</string></property>
       </widget>
      </item>
@@ -18,8 +18,10 @@
      <item><widget class="QPushButton" name="collectionClearButton"><property name="text"><string>Clear</string></property></widget></item>
      <item><spacer name="collectionSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
      <item><widget class="QPushButton" name="collectionRefreshButton"><property name="text"><string>Refresh Catalogue</string></property></widget></item>
-     <item><widget class="QPushButton" name="collectionImportInstallersButton"><property name="toolTip"><string>Run a full scan of the installer folder saved in Settings and import installer product metadata.</string></property><property name="text"><string>Import Installers</string></property></widget></item>
+     <item><widget class="QPushButton" name="collectionImportInstallersButton"><property name="toolTip"><string>Run a full scan of the installer folder saved in Settings and import installer product metadata.</string></property><property name="text"><string>Scan Installers</string></property></widget></item>
      <item><widget class="QPushButton" name="collectionUpdateCatalogueButton"><property name="text"><string>Update Catalogue</string></property></widget></item>
+     <item><widget class="QPushButton" name="collectionImportCmsButton"><property name="toolTip"><string>Optional: import product information from DAZ CMS into the Product Catalogue.</string></property><property name="text"><string>Import CMS</string></property></widget></item>
+     <item><widget class="QPushButton" name="collectionUpdateCmsButton"><property name="toolTip"><string>Refresh product information from DAZ CMS without replacing user-managed catalogue tags.</string></property><property name="text"><string>Update CMS</string></property></widget></item>
     </layout>
    </item>
    <item><widget class="Line" name="collectionLine"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property></widget></item>
