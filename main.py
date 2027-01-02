@@ -3578,7 +3578,6 @@ class MainWindow:
 
     def import_cms_products(self, update_only=False):
         """Import all CMS products, or cheaply identify and process only new products."""
-        self.save_cms_settings()
         conn = None
         try:
             schema = self.cmsSchemaEdit.text().strip() or "dzcontent"
@@ -4621,7 +4620,7 @@ class MainWindow:
                         name, str(metadata["creator"] or "").strip(), store_name,
                         str(metadata["store_product_id"] or "").strip(), store_prefix,
                         "", "", "", "", str(metadata["description"] or "").strip(),
-                        "", "", "", "Awaiting installer image match",
+                        "", "", "", "",
                         str(metadata["installer_global_id"] or "").strip(),
                     )
                 )
@@ -4689,9 +4688,10 @@ class MainWindow:
             report.append((name, status, str(archive_path), str(metadata["installer_global_id"] or "")))
 
         summary = (
-            f"Installer Files import complete. ZIP archives checked: {len(archives):,}; "
-            f"new products: {imported:,}; existing products enriched: {updated:,}; "
-            f"skipped: {skipped:,}; archive errors: {failed:,}. No CMS connection was used."
+            f"Installer scan complete. ZIP archives checked: {len(archives):,}; "
+            f"new products found and added to Product Catalogue: {imported:,}; "
+            f"existing products enriched: {updated:,}; skipped: {skipped:,}; "
+            f"archive errors: {failed:,}. No CMS connection or image matching was used."
         )
         MainWindow._populate_installer_report(self, report)
         self.installerSummary.setText(summary)
