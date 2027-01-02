@@ -1756,7 +1756,7 @@ class MainWindow:
             "theme": self.ui.themeCombo.currentText() or "Light",
             "backend": "SQLite",
             "sqlite_path": self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB),
-            "catalogue_mode": self._catalogue_mode(),
+            "catalogue_mode": MainWindow._catalogue_mode(self),
             "installer_root": self.installerRootEdit.text().strip()
                 if hasattr(self, "installerRootEdit")
                 else self.settings.get("installer_root", ""),
