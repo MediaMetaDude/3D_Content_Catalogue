@@ -5456,6 +5456,9 @@ class MainWindow:
             item = QListWidgetItem(name)
             item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
+            # Keep the item's actual size hint aligned with the configured grid
+            # cell. Without this, IconMode can reposition items when icons load.
+            item.setSizeHint(QSize(170, 205))
             grid.addItem(item)
         grid.setUpdatesEnabled(True)
         grid.viewport().update()
