@@ -18,6 +18,7 @@
      <item><widget class="QPushButton" name="collectionClearButton"><property name="text"><string>Clear</string></property></widget></item>
      <item><spacer name="collectionSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
      <item><widget class="QPushButton" name="collectionRefreshButton"><property name="text"><string>Refresh Catalogue</string></property></widget></item>
+     <item><widget class="QPushButton" name="collectionImportInstallersButton"><property name="toolTip"><string>Run a full scan of the installer folder saved in Settings and import installer product metadata.</string></property><property name="text"><string>Import Installers</string></property></widget></item>
      <item><widget class="QPushButton" name="collectionUpdateCatalogueButton"><property name="text"><string>Update Catalogue</string></property></widget></item>
     </layout>
    </item>
