@@ -2482,7 +2482,56 @@ class MainWindow:
             "SELECT * FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
         )
 
+    def _backfill_missing_store_prefixes(self):
+        """Fill missing prefixes from unambiguous store names during an ordinary refresh.
+
+        Store definitions may be restored after CMS products were imported. Refresh
+        should then complete the product metadata without requiring another CMS import.
+        Existing prefixes are never overwritten, and unresolved/ambiguous stores are
+        left untouched.
+        """
+        store_rows = self.db.rows(
+            "SELECT id,name,prefix FROM stores WHERE TRIM(prefix)<>''"
+        )
+        if not store_rows:
+            return 0
+
+        by_name = {}
+        for store_row in store_rows:
+            name = str(store_row["name"] or "").strip()
+            prefix = str(store_row["prefix"] or "").strip()
+            key = normalise_store_text(name)
+            if key and prefix:
+                by_name.setdefault(key, []).append((name, prefix))
+
+        products = self.db.rows(
+            "SELECT id,store,store_prefix FROM products "
+            "WHERE TRIM(COALESCE(store_prefix,''))=''"
+        )
+        updated = 0
+        lookup_maps = self._store_lookup_maps(store_rows)
+        for product in products:
+            # Use the same resolution as the UI so the prefix follows the store
+            # name currently shown to the user after restoring store definitions.
+            resolved_name = self.display_product_store(product, lookup_maps)
+            key = normalise_store_text(resolved_name)
+            candidates = by_name.get(key, []) if key else []
+            if len(candidates) != 1:
+                continue
+            prefix = candidates[0][1]
+            self.db.execute(
+                "UPDATE products SET store_prefix=? "
+                "WHERE id=? AND TRIM(COALESCE(store_prefix,''))=''",
+                (prefix, product["id"]),
+            )
+            updated += 1
+        return updated
+
     def refresh_all(self):
+        # Store definitions can be restored after CMS import. Backfill only missing
+        # prefixes from the same unambiguous store names used by the UI.
+        self._backfill_missing_store_prefixes()
+
         # Keep the details pane tied to the same product while the table is rebuilt.
         # Re-populating the table can clear its selection, so the selection-change
         # signal alone is not enough to refresh the pane after tag edits.
