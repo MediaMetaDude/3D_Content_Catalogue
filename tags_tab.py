@@ -388,11 +388,13 @@ class TagsTabController:
             ]
             # Do not resurrect rejected CMS suggestions from the legacy
             # products.tags field; it may contain stale copies from older scans.
+            cms_folded = {tag.casefold() for tag in cms_tags}
+            manual_folded = {tag.casefold() for tag in manual_tags}
             selected = [
                 tag for tag in self._split_tags(self._text(product, "tags"))
                 if tag.casefold() not in rejected
+                and (tag.casefold() not in cms_folded or tag.casefold() in manual_folded)
             ]
-            selected.extend(tag for tag in cms_tags if tag.casefold() not in rejected)
             selected.extend(manual_tags)
             self.selected_tags = {tag.casefold() for tag in selected if tag}
             self._vocabulary = store.get_tag_vocabulary()
@@ -616,7 +618,7 @@ class TagsTabController:
                             (key, tag),
                         )
                 for tag in selected_labels:
-                    if tag.casefold() not in cms_folded and tag.casefold() not in existing_manual_folded:
+                    if tag.casefold() not in existing_manual_folded:
                         store.connection.execute(
                             "INSERT OR IGNORE INTO user_tags (product_key, tag) VALUES (?, ?)",
                             (key, tag),
