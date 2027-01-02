@@ -904,12 +904,25 @@ class ProductDialog(QDialog):
             if store is not None:
                 store.close()
 
+        explicit_user_tags = {
+            str(value or "").strip().casefold()
+            for value in metadata.get("user_tags", [])
+            if str(value or "").strip()
+        }
+        cms_folded = {
+            str(value or "").strip().casefold()
+            for value in metadata.get("cms_keywords", [])
+            if str(value or "").strip()
+        }
+
         def add(value):
             tag = " ".join(str(value or "").split()).strip()
             if not tag:
                 return
             folded = tag.casefold()
-            if (folded in rejected or folded in seen
+            if ((folded in rejected and folded not in explicit_user_tags)
+                    or (folded in cms_folded and folded not in explicit_user_tags)
+                    or folded in seen
                     or folded in {"default", "artist", "documents", str(creator or "").strip().casefold()}
                     or folded == str(product_name or "").strip().casefold()
                     or re.search(r"\\.[a-z0-9]{1,5}$", folded)):
