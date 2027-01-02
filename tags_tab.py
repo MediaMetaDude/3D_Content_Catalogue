@@ -82,6 +82,7 @@ class TagsTabController:
         self.ui.tagEditorBackButton.clicked.connect(self.show_product_list)
         self.tag_search.textChanged.connect(self._render_tag_buttons)
         self.ui.scanAllProductsButton.clicked.connect(self.scan_all_products)
+        self.ui.saveAllTagsButton.clicked.connect(self.save_all_tags)
         self.ui.saveTagsButton.clicked.connect(self.save_tags)
         self.refresh_products()
 
