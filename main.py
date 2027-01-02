@@ -1569,6 +1569,8 @@ class MainWindow:
         # not depend on currentIndex/currentRow being updated in time.
         self.ui.productsTable.cellDoubleClicked.connect(
             lambda row, column: self.show_product_page_from_table(self.ui.productsTable, row))
+        self.ui.collectionProductsTable.cellDoubleClicked.connect(
+            lambda row, column: self.show_product_page_from_table(self.ui.collectionProductsTable, row))
         self.ui.advancedResultsTable.cellDoubleClicked.connect(
             lambda row, column: self.show_product_page_from_table(self.ui.advancedResultsTable, row))
         self.ui.browseResultsTable.cellDoubleClicked.connect(
