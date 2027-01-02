@@ -58,7 +58,7 @@
       <number>0</number>
      </property>
      <property name="text">
-      <string>Tags suggested by DAZ CMS can be incomplete or misleading. Select the tags that genuinely describe each product. Unselected CMS tags will be rejected for that product; your selections are saved separately from the source CMS metadata.</string>
+      <string>DAZ CMS keywords are suggestions only and are not Catalogue tags unless you select them. Choose the tags that genuinely describe this product; unchecked CMS suggestions will be rejected for this product when you save. Your choices are stored separately from the source CMS metadata.</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
