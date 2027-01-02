@@ -3486,21 +3486,21 @@ class MainWindow:
             cache[key] = int(status)
 
     def installation_status_for_product(self, product):
-        """Return the user's chosen installation status, falling back to source evidence."""
-        manual = self.get_manual_installation_status(product)
-        if manual == 1:
-            return "✓ Manually installed"
-        if manual == 0:
-            return "✗ Not installed"
-
+        """Return installation status while respecting the selected catalogue mode."""
         mode = self._catalogue_mode()
         has_cms_identity = (
             bool(str(product["cms_guid"] or "").strip())
             if "cms_guid" in product.keys() else False
         )
         if mode == "installer_only":
+            manual = self.get_manual_installation_status(product)
+            if manual == 1:
+                return "✓ Manually installed"
+            if manual == 0:
+                return "✗ Not installed"
             return "Not marked by user"
 
+        # CMS Only must not consult manual overrides.
         if has_cms_identity:
             status = self.cms_installation_status(str(product["name"] or ""))
             if status == "✓ Installed":
