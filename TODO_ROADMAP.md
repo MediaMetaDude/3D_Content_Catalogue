@@ -384,3 +384,36 @@ This section supersedes older “next session” instructions above where they c
 - [ ] User to pull Testing and run unit tests plus manual UI checks. No application/unit tests have been run by the assistant; XML tag structure and Python delimiter balance were checked, but those are not substitutes for running the app.
 - [x] Removed the untested MariaDB backend, first-run database selector, startup fallback, and PyMySQL dependency. Legacy MariaDB settings are ignored in memory and removed from the settings file the next time settings are saved. Removed the old installer-to-artwork matching scanner; the Scan Installers buttons now use installer metadata import.
 - [ ] Confirm no other UI code still expects removed Settings widgets; verify the in-app product page opens from CMS-install thumbnails; review tests that assumed mutually exclusive CMS/installer modes.
+
+## Session update — 2 January 2027 (store metadata and test-folder restoration)
+
+### Confirmed in this session
+- [x] Fixed DIM manifest discovery so product store/product-number metadata can be read from manifests even when the store is not yet configured in the Stores table. Testing commit: `c772ff68da8205b6dab6f2210454d1d1f905a54d`.
+- [x] Added store-prefix backfill during refresh so missing prefixes are restored from unambiguous store-name mappings without overwriting an existing prefix. Testing commit: `1dc238736b62c00f1c3360139fdb0524a95e96bd`.
+- [x] User tested with a fresh database: installed products appeared, then Stores were restored and Refresh brought the store prefixes back. User reports the result is working.
+- [x] Restored the eight original files in `tests/` on Testing after temporarily removing them while investigating the bytecode-cache concern. The folder contains `sitecustomize.py` and seven regression test modules. The original file contents were retrieved from the preceding commits and restored.
+- [x] Kept all changes on Testing; Main remains untouched.
+
+### Bytecode-cache concern
+- [ ] User observed `__pycache__\\main.cpython-315.pyc` after launching the app by double-clicking `main.py`. The folder stopped reappearing during a short test after `tests/` was removed, but this does not prove the tests folder caused it.
+- [ ] User's practical preference: keep the regression tests, manually delete `__pycache__` if it reappears, and investigate if cache files return during ordinary app use. Do not assume every missed code update is caused by bytecode caching; verify the source file, launch path and import path if it recurs.
+- [ ] Do not remove the tests again just to avoid cache files. Do not claim the tests have been executed as part of their restoration.
+
+### Working status / next session
+- The user reports the app is now simpler and easier to use after the current UI/workflow changes. Continue from the current Testing branch and the next issue the user identifies; do not reopen resolved work without concrete evidence.
+- User has been working for about four hours and is taking a lunch break. Keep the next session focused and continue only when the user returns.
+- Preserve the standing rules: user performs manual testing; inspect current code before changing it; make small evidence-led changes; report exactly what changed; do not claim tests passed unless they were run; never modify Main without explicit approval.
+
+### Copy/paste prompt for the next chat
+
+> Continue the **DAZ 3D Content Catalogue** project in `MediaMetaDude/3D_Content_Catalogue`, working on the **Testing** branch only. **Do not modify Main** unless I explicitly approve it.
+>
+> First read the latest session update in `TODO_ROADMAP.md` and inspect the current Testing branch/code before making changes. We have just spent about four hours simplifying the app and fixing issues; the app is now easier to use. I am taking a break and will tell you the next issue when I return.
+>
+> **Confirmed store fix:** DIM manifest discovery now works independently of configured Stores entries (commit `c772ff68da8205b6dab6f2210454d1d1f905a54d`), and Refresh backfills missing store prefixes from unambiguous store-name mappings without overwriting existing prefixes (commit `1dc238736b62c00f1c3360139fdb0524a95e96bd`). I tested with a fresh database: products appeared, then after restoring Stores, Refresh restored the prefixes. Do not undo or rework this unless a concrete regression appears.
+>
+> The original eight files in `tests/` have been restored on Testing. Keep them. They were restored from their prior committed contents, but the test suite has **not** been run as part of this restoration.
+>
+> We also investigated `__pycache__\\main.cpython-315.pyc`. The folder stopped reappearing during a short run after `tests/` was temporarily removed, but we have not proven that the tests caused it. My practical plan is to delete `__pycache__` manually if it appears again. If it returns during normal app use, investigate the actual cause; do not guess, and do not assume every missed code update is a cache problem.
+>
+> Make changes only after I describe the next issue. Be cautious and evidence-led: inspect the relevant code first, explain the intended focused change, preserve unrelated working features and any UI edits, and do not claim tests passed unless you actually ran them. I do the manual testing. Keep Main untouched.
