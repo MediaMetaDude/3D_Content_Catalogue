@@ -73,71 +73,29 @@ class SettingsPersistenceTests(unittest.TestCase):
 
         self.assertEqual(MainWindow._catalogue_mode(window), "cms_only")
 
-    def test_installer_artwork_scan_is_independent_of_cms_mode(self):
+    def test_installer_import_is_available_independent_of_cms_mode(self):
         class FakeReport:
-            def __init__(self):
-                self.rows = []
-
-            def setSortingEnabled(self, enabled):
-                pass
-
-            def setRowCount(self, count):
-                self.rows = []
-
-            def rowCount(self):
-                return len(self.rows)
-
-            def insertRow(self, row):
-                self.rows.insert(row, [None, None, None, None])
-
-            def setItem(self, row, column, item):
-                self.rows[row][column] = item
-
+            def setSortingEnabled(self, enabled): pass
+            def setRowCount(self, count): pass
         class FakeDb:
-            def __init__(self, product):
-                self.product = product
-                self.sql = []
-                self.executed = []
-
             def rows(self, sql, params=()):
-                self.sql.append(sql)
-                if "FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER'" in sql:
-                    return [self.product]
+                if sql == "SELECT name, prefix FROM stores": return []
+                if "FROM products" in sql: return []
                 return []
-
-            def execute(self, sql, params=()):
-                self.executed.append((sql, params))
-
+            def execute(self, sql, params=()): pass
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            stem = "IM00117831-01_Lilith9"
-            (root / f"{stem}.zip").write_bytes(b"not opened by artwork scan")
-            (root / f"{stem}.jpg").write_bytes(b"placeholder image")
-            product = {
-                "id": 1, "name": "Lilith 9", "store_product_id": "117831",
-                "thumbnail_path": "", "detail_image_path": "",
-            }
-            db = FakeDb(product)
             window = SimpleNamespace(
-                settings={"catalogue_mode": "cms_only", "installer_root": str(root)},
-                ui=SimpleNamespace(),
-                installerRootEdit=FakeField(str(root)),
-                installerSummary=FakeLabel(),
-                installerReport=FakeReport(),
-                db=db,
-                save_installer_root=lambda: None,
-                refresh_all=lambda: None,
-                filename_key=MainWindow.filename_key,
-                match_installer_archive_to_product=MainWindow.match_installer_archive_to_product,
-                image_pixel_area=lambda image: 0,
+                settings={"catalogue_mode": "cms_only", "installer_root": folder},
+                ui=SimpleNamespace(), installerSummary=FakeLabel(),
+                installerReport=FakeReport(), db=FakeDb(),
+                refresh_all=lambda: None, refresh_stores=lambda: None,
             )
+            result = MainWindow.import_installer_products(
+                window, root=Path(folder), show_message=False
+            )
+        self.assertIn("new products: 0", result)
+        self.assertIn("No CMS connection", result)
 
-            with patch.object(main.QMessageBox, "information"):
-                MainWindow.scan_installers(window)
-
-        self.assertTrue(any("UPDATE products SET detail_image_path" in sql for sql, _ in db.executed))
-        self.assertIn("No CMS scan", window.installerSummary.value)
-        self.assertFalse(any("cms" in sql.casefold() for sql in db.sql))
 
     def test_installer_product_import_is_available_only_in_installer_files_mode(self):
         window = SimpleNamespace(
@@ -227,39 +185,25 @@ class SettingsPersistenceTests(unittest.TestCase):
 
         self.assertEqual(window.ui.catalogueModeCombo.index, 1)
 
-    def test_save_settings_persists_preferences_but_preserves_database_options(self):
+    def test_save_settings_persists_preferences_and_keeps_sqlite_path_when_unchanged(self):
         original_settings = {
-            "theme": "Light",
-            "catalogue_mode": "cms_only",
-            "installer_root": "",
-            "backend": "MariaDB",
-            "sqlite_path": "old.sqlite3",
-            "maria_host": "old-host",
-            "maria_port": 3306,
-            "maria_user": "old-user",
-            "maria_password": "old-password",
-            "maria_database": "old-db",
+            "theme": "Light", "catalogue_mode": "cms_only",
+            "installer_root": "", "backend": "SQLite", "sqlite_path": "old.sqlite3",
         }
         collected = dict(original_settings)
         collected.update({
-            "theme": "Dark",
-            "catalogue_mode": "installer_only",
-            "installer_root": "D:/Installers",
-            "backend": "SQLite",
-            "sqlite_path": "unsaved-new.sqlite3",
-            "maria_host": "unsaved-host",
+            "theme": "Dark", "catalogue_mode": "installer_only",
+            "installer_root": "D:/Installers", "sqlite_path": "old.sqlite3",
         })
         refresh_calls = []
         window = SimpleNamespace(
-            settings=dict(original_settings),
+            settings=dict(original_settings), db=SimpleNamespace(close=lambda: None),
             ui=SimpleNamespace(statusLabel=FakeLabel()),
             collect_settings=lambda: collected,
             _write_settings_file=MainWindow._write_settings_file,
             refresh_all=lambda: refresh_calls.append(True),
-            _catalogue_mode=lambda: "installer_only",
             preload_cms_installation_cache=lambda: None,
         )
-
         with tempfile.TemporaryDirectory() as temp_dir:
             settings_path = Path(temp_dir) / "settings.json"
             with patch.object(main, "SETTINGS_FILE", settings_path), \
@@ -267,101 +211,73 @@ class SettingsPersistenceTests(unittest.TestCase):
                  patch.object(main.QMessageBox, "critical"):
                 MainWindow.save_settings(window)
             saved = json.loads(settings_path.read_text(encoding="utf-8"))
-
         self.assertEqual(saved["theme"], "Dark")
         self.assertEqual(saved["catalogue_mode"], "installer_only")
         self.assertEqual(saved["installer_root"], "D:/Installers")
-        self.assertEqual(saved["backend"], "MariaDB")
+        self.assertEqual(saved["backend"], "SQLite")
         self.assertEqual(saved["sqlite_path"], "old.sqlite3")
-        self.assertEqual(saved["maria_host"], "old-host")
         self.assertEqual(refresh_calls, [True])
 
-    def test_successful_database_connection_saves_database_options_only(self):
+
+    def test_save_settings_switches_sqlite_database_after_successful_open(self):
         class FakeDatabase:
             def __init__(self, settings):
                 self.settings = dict(settings)
                 self.closed = False
-
-            def close(self):
-                self.closed = True
-
+            def close(self): self.closed = True
         old_database = FakeDatabase({})
         original_settings = {
-            "theme": "Light",
-            "catalogue_mode": "cms_only",
-            "installer_root": "D:/OldInstallers",
-            "backend": "SQLite",
+            "theme": "Light", "catalogue_mode": "cms_only",
+            "installer_root": "D:/OldInstallers", "backend": "SQLite",
             "sqlite_path": "old.sqlite3",
-            "maria_host": "localhost",
-            "maria_port": 3306,
-            "maria_user": "",
-            "maria_password": "",
-            "maria_database": "catalogue",
         }
         collected = dict(original_settings)
         collected.update({
-            "theme": "Dark",
-            "catalogue_mode": "installer_only",
-            "installer_root": "D:/NewInstallers",
-            "backend": "MariaDB",
-            "maria_host": "new-host",
+            "theme": "Dark", "catalogue_mode": "installer_only",
+            "installer_root": "D:/NewInstallers", "backend": "SQLite",
+            "sqlite_path": "new.sqlite3",
         })
         persisted = []
         window = SimpleNamespace(
-            settings=dict(original_settings),
-            db=old_database,
+            settings=dict(original_settings), db=old_database,
             ui=SimpleNamespace(statusLabel=FakeLabel()),
             collect_settings=lambda: collected,
             _write_settings_file=lambda settings: persisted.append(dict(settings)),
-            refresh_all=lambda: None,
-            refresh_stores=lambda: None,
-            backend_changed=lambda: None,
+            refresh_all=lambda: None, preload_cms_installation_cache=lambda: None,
         )
-
         with patch.object(main, "Database", FakeDatabase), \
              patch.object(main.QMessageBox, "information"), \
              patch.object(main.QMessageBox, "critical"):
-            MainWindow.test_connection(window)
-
+            MainWindow.save_settings(window)
         self.assertEqual(len(persisted), 1)
-        self.assertEqual(persisted[0]["backend"], "MariaDB")
-        self.assertEqual(persisted[0]["maria_host"], "new-host")
-        self.assertEqual(persisted[0]["theme"], "Light")
-        self.assertEqual(persisted[0]["catalogue_mode"], "cms_only")
-        self.assertEqual(persisted[0]["installer_root"], "D:/OldInstallers")
+        self.assertEqual(persisted[0]["backend"], "SQLite")
+        self.assertEqual(persisted[0]["sqlite_path"], "new.sqlite3")
+        self.assertEqual(persisted[0]["theme"], "Dark")
+        self.assertEqual(persisted[0]["catalogue_mode"], "installer_only")
         self.assertEqual(window.settings, persisted[0])
         self.assertTrue(old_database.closed)
 
-    def test_failed_database_connection_does_not_save_or_replace_live_connection(self):
+
+    def test_save_settings_failed_sqlite_switch_keeps_live_connection_and_settings(self):
         old_database = object()
         original_settings = {
-            "theme": "Light",
-            "catalogue_mode": "cms_only",
-            "backend": "SQLite",
-            "sqlite_path": "old.sqlite3",
-            "maria_host": "localhost",
-            "maria_port": 3306,
-            "maria_user": "",
-            "maria_password": "",
-            "maria_database": "catalogue",
+            "theme": "Light", "catalogue_mode": "cms_only",
+            "backend": "SQLite", "sqlite_path": "old.sqlite3",
         }
         collected = dict(original_settings)
-        collected.update({"backend": "MariaDB", "maria_host": "unreachable"})
+        collected.update({"sqlite_path": "unopenable.sqlite3"})
         window = SimpleNamespace(
-            settings=dict(original_settings),
-            db=old_database,
-            ui=SimpleNamespace(),
+            settings=dict(original_settings), db=old_database, ui=SimpleNamespace(),
             collect_settings=lambda: collected,
-            _write_settings_file=lambda settings: self.fail("Must not save after a failed connection"),
+            _write_settings_file=lambda settings: self.fail(
+                "Must not save after a failed database open"
+            ),
         )
-
-        with patch.object(main, "Database", side_effect=RuntimeError("connection refused")), \
+        with patch.object(main, "Database", side_effect=RuntimeError("database could not be opened")), \
              patch.object(main.QMessageBox, "critical"):
-            MainWindow.test_connection(window)
-
+            MainWindow.save_settings(window)
         self.assertIs(window.db, old_database)
         self.assertEqual(window.settings, original_settings)
-
 
 if __name__ == "__main__":
     unittest.main()
