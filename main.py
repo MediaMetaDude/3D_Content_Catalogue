@@ -1591,6 +1591,7 @@ class MainWindow:
         self.ui.browseSubtypeCombo.currentIndexChanged.connect(self._browse_subtype_changed)
         self.ui.browseThirdLevelCombo.currentIndexChanged.connect(self.browse_category)
         self.ui.saveSettingsButton.clicked.connect(self.save_settings)
+        self.ui.browseSqlitePathButton.clicked.connect(self.browse_sqlite_path)
         # Backup and setup controls are defined in MainWindow.ui; Python only
         # connects them to the existing import/export operations.
         self.ui.exportSetupButton.clicked.connect(self.export_setup)
@@ -1740,6 +1741,15 @@ class MainWindow:
             saved_theme = "Light"
         self.ui.themeCombo.setCurrentText(saved_theme)
         self.ui.sqlitePathEdit.setText(str(self.settings.get("sqlite_path", DEFAULT_DB)))
+
+    def browse_sqlite_path(self):
+        current = self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB)
+        path, _ = QFileDialog.getSaveFileName(
+            self.ui, "Choose catalogue database", current,
+            "SQLite database (*.sqlite3 *.db);;All files (*)"
+        )
+        if path:
+            self.ui.sqlitePathEdit.setText(path)
 
     def collect_settings(self):
         return {
