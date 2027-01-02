@@ -26,7 +26,37 @@
      <item><widget class="QLabel" name="collectionViewModeLabel"><property name="text"><string>Results view:</string></property></widget></item>
      <item><widget class="QComboBox" name="collectionViewModeCombo"><item><property name="text"><string>Text</string></property></item><item><property name="text"><string>Thumbnails</string></property></item></widget></item>
      <item><spacer name="collectionViewModeSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
-    </layout>
+    <item>
+      <widget class="QPushButton" name="collectionAddProductButton">
+       <property name="minimumSize">
+        <size>
+         <width>125</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>212</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Add Product…</string>
+       </property>
+      </widget>
+     </item><item>
+      <widget class="QPushButton" name="collectionDeleteProductButton">
+       <property name="minimumSize">
+        <size>
+         <width>125</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="text">
+        <string>Delete Selected</string>
+       </property>
+      </widget>
+     </item></layout>
    </item>
    <item>
     <widget class="QStackedWidget" name="collectionResultsStack">
@@ -47,7 +77,25 @@
    </item>
    <item>
     <layout class="QHBoxLayout" name="collectionFooterLayout">
-     <item><spacer name="collectionFooterSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+     <item>
+      <widget class="QPushButton" name="collectionSortByName">
+       <property name="text">
+        <string>Sort By Name</string>
+       </property>
+      </widget>
+     </item><item>
+      <widget class="QPushButton" name="collectionSortByStore">
+       <property name="text">
+        <string>Sort By Store</string>
+       </property>
+      </widget>
+     </item><item>
+      <widget class="QPushButton" name="collectionSortByVendor">
+       <property name="text">
+        <string>Sort By Vendor</string>
+       </property>
+      </widget>
+     </item><item><spacer name="collectionFooterSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
      <item><widget class="QLabel" name="collectionRecordCountLabel"><property name="text"><string>0 products</string></property></widget></item>
     </layout>
    </item>
