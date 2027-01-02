@@ -1545,6 +1545,7 @@ class MainWindow:
         self.ui.collectionClearButton.clicked.connect(self.clear_product_collection_search)
         self.ui.collectionRefreshButton.clicked.connect(self.refresh_product_collection)
         collection_tab = self.ui.productCatalogueTab
+        self.collectionImportInstallersButton = collection_tab.findChild(QPushButton, "collectionImportInstallersButton")
         self.collectionUpdateCatalogueButton = collection_tab.findChild(QPushButton, "collectionUpdateCatalogueButton")
         self.collectionAddProductButton = collection_tab.findChild(QPushButton, "collectionAddProductButton")
         self.collectionDeleteProductButton = collection_tab.findChild(QPushButton, "collectionDeleteProductButton")
@@ -1552,11 +1553,12 @@ class MainWindow:
         self.collectionSortByStoreButton = collection_tab.findChild(QPushButton, "collectionSortByStore")
         self.collectionSortByVendorButton = collection_tab.findChild(QPushButton, "collectionSortByVendor")
         if any(button is None for button in (
-            self.collectionUpdateCatalogueButton, self.collectionAddProductButton,
+            self.collectionImportInstallersButton, self.collectionUpdateCatalogueButton, self.collectionAddProductButton,
             self.collectionDeleteProductButton, self.collectionSortByNameButton,
             self.collectionSortByStoreButton, self.collectionSortByVendorButton,
         )):
             raise RuntimeError("Product Catalogue is missing one or more catalogue-management buttons.")
+        self.collectionImportInstallersButton.clicked.connect(lambda: self.import_installer_products(update_only=False))
         self.collectionUpdateCatalogueButton.clicked.connect(self.update_catalogue_from_product_page)
         self.collectionAddProductButton.clicked.connect(self.add_product)
         self.collectionDeleteProductButton.clicked.connect(self.delete_product)
@@ -1585,6 +1587,8 @@ class MainWindow:
         self.ui.browseThirdLevelCombo.currentIndexChanged.connect(self.browse_category)
         self.ui.saveSettingsButton.clicked.connect(self.save_settings)
         self.ui.browseSqlitePathButton.clicked.connect(self.browse_sqlite_path)
+        self.ui.browseInstallerRootButton.clicked.connect(self.browse_installer_root)
+        self.ui.saveInstallerRootButton.clicked.connect(self.save_installer_root)
         # Backup and setup controls are defined in MainWindow.ui; Python only
         # connects them to the existing import/export operations.
         self.ui.exportSetupButton.clicked.connect(self.export_setup)
@@ -4247,7 +4251,6 @@ class MainWindow:
             raise RuntimeError("MainWindow.ui is missing the Scan Installers tab placeholder.")
         self.installerTab = load_ui("InstallerMatchingTab.ui")
         self.ui.mainTabs.removeTab(index)
-        self.ui.mainTabs.insertTab(index, self.installerTab, "Scan Installers")
         placeholder.deleteLater()
         self.ui.installerMatchingTab = self.installerTab
         def widget(widget_type, name):
@@ -4256,21 +4259,20 @@ class MainWindow:
                 raise RuntimeError(f"Scan Installers UI is missing required widget: {name}")
             return result
 
-        self.installerRootEdit = widget(QLineEdit, "installerRootEdit")
-        self.saveInstallerRootButton = widget(QPushButton, "saveInstallerRootButton")
+        settings_tab = self.ui.settingsTab
+        self.installerRootEdit = settings_tab.findChild(QLineEdit, "installerRootEdit")
+        self.saveInstallerRootButton = settings_tab.findChild(QPushButton, "saveInstallerRootButton")
+        browse = settings_tab.findChild(QPushButton, "browseInstallerRootButton")
+        if self.installerRootEdit is None or self.saveInstallerRootButton is None or browse is None:
+            raise RuntimeError("Settings is missing the installer folder controls.")
         self.scanInstallersButton = widget(QPushButton, "scanInstallersButton")
         self.updateInstallersButton = widget(QPushButton, "updateInstallersButton")
         self.installerSummary = widget(QLabel, "installerSummary")
         self.installerReport = widget(QTableWidget, "installerReport")
-        browse = widget(QPushButton, "browseInstallerRootButton")
-        mapping_button = widget(QPushButton, "manageTypeMappingsButton")
-        mapping_button.clicked.connect(self.manage_installer_type_mappings)
         copy_selected_button = widget(QPushButton, "copySelectedInstallerRowsButton")
         copy_all_button = widget(QPushButton, "copyAllInstallerRowsButton")
 
         self.installerRootEdit.setText(str(self.settings.get("installer_root", "")))
-        browse.clicked.connect(self.browse_installer_root)
-        self.saveInstallerRootButton.clicked.connect(self.save_installer_root)
         self.scanInstallersButton.setText("Scan Installers")
         self.updateInstallersButton.setText("Update Catalogue")
         self.scanInstallersButton.clicked.connect(lambda: self.import_installer_products(update_only=False))
@@ -4511,7 +4513,8 @@ class MainWindow:
         self.settings["installer_root"] = root
         try:
             SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
-            self.installerSummary.setText("Installer location saved.")
+            if hasattr(self, "installerSummary"):
+                self.installerSummary.setText("Installer location saved.")
             self.ui.statusLabel.setText("Installer location saved.")
         except Exception as exc:
             QMessageBox.critical(self.ui, "Could not save installer location", str(exc))
@@ -4778,7 +4781,11 @@ class MainWindow:
 
         for archive_index, archive_path in enumerate(archives, 1):
             if archive_index == 1 or archive_index % 25 == 0:
-                self.installerSummary.setText(
+                if hasattr(self, "installerSummary"):
+                    self.installerSummary.setText(
+                        f"Reading installer metadata: {archive_index:,} of {len(archives):,}…"
+                    )
+                self.ui.statusLabel.setText(
                     f"Reading installer metadata: {archive_index:,} of {len(archives):,}…"
                 )
                 QApplication.processEvents()
@@ -4917,8 +4924,10 @@ class MainWindow:
             f"existing products enriched: {updated:,}; skipped: {skipped:,}; "
             f"archive errors: {failed:,}. No CMS connection or image matching was used."
         )
-        MainWindow._populate_installer_report(self, report)
-        self.installerSummary.setText(summary)
+        if hasattr(self, "installerReport") and hasattr(self, "installerSummary"):
+            MainWindow._populate_installer_report(self, report)
+            self.installerSummary.setText(summary)
+        self.ui.statusLabel.setText(summary)
         self.refresh_all()
         self.refresh_stores()
         if show_message:
