@@ -656,157 +656,84 @@ def find_layout_item(layout, target):
     return None
 
 
-def _validate_mariadb_port(value):
-    """Validate the configured MariaDB port before passing it to the driver."""
-    if isinstance(value, bool) or (
-        isinstance(value, float) and not value.is_integer()
-    ):
-        raise ValueError("MariaDB port must be an integer between 1 and 65535.")
-    try:
-        port = int(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("MariaDB port must be an integer between 1 and 65535.") from exc
-    if not 1 <= port <= 65535:
-        raise ValueError("MariaDB port must be an integer between 1 and 65535.")
-    return port
-
-
 class Database:
+    """Local SQLite catalogue database. DAZ CMS PostgreSQL is read separately."""
     def __init__(self, settings):
         self.settings = settings
         APP_DIR.mkdir(parents=True, exist_ok=True)
         self.conn = None
+        self._transaction_active = False
         self.connect()
 
     def connect(self):
-        backend = self.settings.get("backend", "SQLite")
-        if backend == "MariaDB":
-            try:
-                import pymysql
-            except ImportError as exc:
-                raise RuntimeError("MariaDB needs PyMySQL. Install it with: pip install PyMySQL") from exc
-            self.conn = pymysql.connect(
-                host=self.settings.get("maria_host", "localhost"),
-                port=_validate_mariadb_port(self.settings.get("maria_port", 3306)),
-                user=self.settings.get("maria_user", ""),
-                password=self.settings.get("maria_password", ""),
-                database=self.settings.get("maria_database", "3d_content_catalogue"),
-                charset="utf8mb4", cursorclass=pymysql.cursors.DictCursor,
-                autocommit=True
-            )
-            self.placeholder = "%s"
-        else:
-            db_path = self.settings.get("sqlite_path") or str(DEFAULT_DB)
-            Path(db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
-            self.conn = sqlite3.connect(str(Path(db_path).expanduser()))
-            self.conn.row_factory = sqlite3.Row
-            self.placeholder = "?"
+        db_path = self.settings.get("sqlite_path") or str(DEFAULT_DB)
+        Path(db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(Path(db_path).expanduser()))
+        self.conn.row_factory = sqlite3.Row
+        self.placeholder = "?"
         self.create_schema()
 
     def execute(self, sql, params=()):
-        if self.settings.get("backend", "SQLite") == "MariaDB":
-            cur = self.conn.cursor()
-            cur.execute(sql.replace("?", "%s"), params)
-            return cur
         cur = self.conn.execute(sql, params)
-        # Do not auto-commit individual statements while an explicit transaction is active.
-        if not getattr(self, "_transaction_active", False):
+        if not self._transaction_active:
             self.conn.commit()
         return cur
 
     def begin_transaction(self):
         """Begin a transaction for multi-step operations such as catalogue restore."""
-        if getattr(self, "_transaction_active", False):
+        if self._transaction_active:
             raise RuntimeError("A database transaction is already active.")
-        if self.settings.get("backend", "SQLite") == "MariaDB":
-            self.conn.begin()
-        else:
-            self.conn.execute("BEGIN")
+        self.conn.execute("BEGIN")
         self._transaction_active = True
 
     def commit_transaction(self):
-        if getattr(self, "_transaction_active", False):
+        if self._transaction_active:
             self.conn.commit()
             self._transaction_active = False
 
     def rollback_transaction(self):
-        if getattr(self, "_transaction_active", False):
+        if self._transaction_active:
             try:
                 self.conn.rollback()
             finally:
                 self._transaction_active = False
 
     def create_schema(self):
-        if self.settings.get("backend", "SQLite") == "MariaDB":
-            self.execute("""CREATE TABLE IF NOT EXISTS products (
-                id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(500) NOT NULL,
-                creator VARCHAR(255), store VARCHAR(255), store_product_id VARCHAR(255),
-                store_prefix VARCHAR(64), category VARCHAR(255), tags TEXT,
-                thumbnail_path TEXT, description TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
-            self.execute("""CREATE TABLE IF NOT EXISTS archives (
-                id INT AUTO_INCREMENT PRIMARY KEY, product_id INT NOT NULL,
-                path TEXT NOT NULL, FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
-            self.execute("""CREATE TABLE IF NOT EXISTS stores (
-                id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255) NOT NULL UNIQUE, prefix VARCHAR(64) NOT NULL DEFAULT ''
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
-            self.execute("""CREATE TABLE IF NOT EXISTS user_installation_status (
-                product_key CHAR(64) PRIMARY KEY, status TINYINT NOT NULL,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
-            try:
-                self.execute("ALTER TABLE products MODIFY store_prefix VARCHAR(64)")
-            except Exception:
-                pass
-        else:
-            self.execute("""CREATE TABLE IF NOT EXISTS products (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-                creator TEXT, store TEXT, store_product_id TEXT, store_prefix TEXT,
-                category TEXT, tags TEXT, thumbnail_path TEXT, description TEXT,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP
-            )""")
-            self.execute("""CREATE TABLE IF NOT EXISTS archives (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL,
-                path TEXT NOT NULL, FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
-            )""")
-            self.execute("""CREATE TABLE IF NOT EXISTS stores (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL DEFAULT ''
-            )""")
-            self.execute("""CREATE TABLE IF NOT EXISTS user_installation_status (
-                product_key TEXT PRIMARY KEY, status INTEGER NOT NULL,
-                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-            )""")
-            self.execute("PRAGMA foreign_keys=ON")
-        # Catalogue-only CMS fields. These migrations affect only the catalogue DB,
-        # never the DAZ CMS connection.
+        self.execute("""CREATE TABLE IF NOT EXISTS products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+            creator TEXT, store TEXT, store_product_id TEXT, store_prefix TEXT,
+            category TEXT, tags TEXT, thumbnail_path TEXT, description TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )""")
+        self.execute("""CREATE TABLE IF NOT EXISTS archives (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL,
+            path TEXT NOT NULL, FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
+        )""")
+        self.execute("""CREATE TABLE IF NOT EXISTS stores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+            prefix TEXT NOT NULL DEFAULT ''
+        )""")
+        self.execute("""CREATE TABLE IF NOT EXISTS user_installation_status (
+            product_key TEXT PRIMARY KEY, status INTEGER NOT NULL,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )""")
+        self.execute("PRAGMA foreign_keys=ON")
         migrations = [
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
             ("category_subtype", "TEXT"), ("installer_global_id", "TEXT"),
             ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
         ]
-        # Inspect the schema once, then add only genuinely missing columns.
-        # The previous approach attempted every ALTER TABLE on every launch;
-        # those repeated failed DDL operations can slow startup, especially on MariaDB.
-        if self.settings.get("backend", "SQLite") == "MariaDB":
-            existing_columns = {
-                row["Field"] for row in self.rows("SHOW COLUMNS FROM products")
-            }
-        else:
-            existing_columns = {
-                row["name"] for row in self.rows("PRAGMA table_info(products)")
-            }
-
+        existing_columns = {
+            row["name"] for row in self.rows("PRAGMA table_info(products)")
+        }
         for column, kind in migrations:
-            if column in existing_columns:
-                continue
-            self.execute(f"ALTER TABLE products ADD COLUMN {column} {kind}")
-            existing_columns.add(column)
+            if column not in existing_columns:
+                self.execute(f"ALTER TABLE products ADD COLUMN {column} {kind}")
+                existing_columns.add(column)
 
     def rows(self, sql, params=()):
-        cur = self.execute(sql, params)
-        return cur.fetchall()
+        return self.execute(sql, params).fetchall()
 
     def close(self):
         if self.conn:
@@ -1606,7 +1533,7 @@ class MainWindow:
     # editing, and sorting; it is not useful as a visible catalogue field.
     HEADERS = ["DB ID", "Product", "Creator", "Store", "Product ID", "Type", "Tags", "Archives"]
 
-    def __init__(self, startup_backend_override=None):
+    def __init__(self):
         # Track only a CMS process launched by this catalogue instance. Never assume
         # an already-running DAZ CMS belongs to us.
         self._cms_started_by_this_app = False
@@ -1626,10 +1553,6 @@ class MainWindow:
         self.settings = self.load_settings()
         if first_run:
             self.run_first_run_setup()
-        # A startup-only fallback must not overwrite the user's saved backend.
-        # It remains in effect for this session unless the user explicitly saves settings.
-        if startup_backend_override:
-            self.settings["backend"] = startup_backend_override
         self.db = Database(self.settings)
         self.ui = load_ui("MainWindow.ui")
         self.load_designer_tabs()
@@ -1745,11 +1668,13 @@ class MainWindow:
         # CMS import and installer discovery are independent workflows, not mutually exclusive modes.
         defaults["backend"] = "SQLite"
         defaults["catalogue_mode"] = "cms_only"
+        for obsolete_key in ("maria_host", "maria_port", "maria_user", "maria_password", "maria_database"):
+            defaults.pop(obsolete_key, None)
         return defaults
 
     def run_first_run_setup(self):
-        """Collect basic database and installer-location settings on first launch."""
-        from PySide6.QtWidgets import QFormLayout, QDialogButtonBox, QSpinBox
+        """Collect the SQLite database path and optional installer location on first launch."""
+        from PySide6.QtWidgets import QFormLayout, QDialogButtonBox
 
         dialog = QDialog()
         dialog.setWindowTitle("Welcome to 3D Content Catalogue")
@@ -1759,40 +1684,26 @@ class MainWindow:
         heading.setStyleSheet("font-size: 18px; font-weight: bold;")
         layout.addWidget(heading)
         intro = QLabel(
-            "Choose where the catalogue database will live and, if available, where your installer archives are stored. "
-            "You can change these settings later. You can also skip the installer folder and configure it later."
+            "Choose where the local catalogue database will live and, if available, where your installer archives are stored. "
+            "DAZ CMS and installer discovery work separately, so you can use both. These settings can be changed later."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
         db_group = QFrame(dialog)
         db_form = QFormLayout(db_group)
-        backend = QComboBox(dialog)
-        backend.addItems(["SQLite", "MariaDB"])
-        backend.setCurrentText(self.settings.get("backend", "SQLite"))
-        db_form.addRow("Database type", backend)
-        sqlite_path = QLineEdit(self.settings.get("sqlite_path", str(DEFAULT_DB)), dialog)
+        sqlite_path = QLineEdit(str(self.settings.get("sqlite_path", DEFAULT_DB)), dialog)
         sqlite_row = QHBoxLayout()
         sqlite_row.addWidget(sqlite_path, 1)
         sqlite_browse = QPushButton("Browse…", dialog)
         sqlite_row.addWidget(sqlite_browse)
         sqlite_browse.clicked.connect(lambda: sqlite_path.setText(
-            QFileDialog.getSaveFileName(dialog, "Choose catalogue database", sqlite_path.text(), "SQLite database (*.sqlite3 *.db);;All files (*)")[0]
-            or sqlite_path.text()))
+            QFileDialog.getSaveFileName(
+                dialog, "Choose catalogue database", sqlite_path.text(),
+                "SQLite database (*.sqlite3 *.db);;All files (*)"
+            )[0] or sqlite_path.text()
+        ))
         db_form.addRow("SQLite database file", sqlite_row)
-        mariadb_host = QLineEdit(self.settings.get("maria_host", "localhost"), dialog)
-        mariadb_port = QSpinBox(dialog)
-        mariadb_port.setRange(1, 65535)
-        mariadb_port.setValue(int(self.settings.get("maria_port", 3306)))
-        mariadb_user = QLineEdit(self.settings.get("maria_user", ""), dialog)
-        mariadb_password = QLineEdit(self.settings.get("maria_password", ""), dialog)
-        mariadb_password.setEchoMode(QLineEdit.EchoMode.Password)
-        mariadb_name = QLineEdit(self.settings.get("maria_database", "3d_content_catalogue"), dialog)
-        db_form.addRow("MariaDB host", mariadb_host)
-        db_form.addRow("MariaDB port", mariadb_port)
-        db_form.addRow("MariaDB username", mariadb_user)
-        db_form.addRow("MariaDB password", mariadb_password)
-        db_form.addRow("MariaDB database", mariadb_name)
         layout.addWidget(db_group)
 
         installer_group = QFrame(dialog)
@@ -1803,63 +1714,35 @@ class MainWindow:
         installer_browse = QPushButton("Browse…", dialog)
         installer_row.addWidget(installer_browse)
         installer_browse.clicked.connect(lambda: installer_path.setText(
-            QFileDialog.getExistingDirectory(dialog, "Choose installer folder", installer_path.text() or str(Path.home()))
-            or installer_path.text()))
+            QFileDialog.getExistingDirectory(
+                dialog, "Choose installer folder", installer_path.text() or str(Path.home())
+            ) or installer_path.text()
+        ))
         installer_form.addRow("Installer folder (optional)", installer_row)
         layout.addWidget(installer_group)
-
-        mode_group = QFrame(dialog)
-        mode_form = QFormLayout(mode_group)
-        catalogue_mode = QComboBox(dialog)
-        catalogue_mode.addItem("CMS Only", "cms_only")
-        catalogue_mode.addItem("Installer Files Only", "installer_only")
-        saved_mode = str(self.settings.get("catalogue_mode", "cms_only"))
-        mode_index = catalogue_mode.findData(saved_mode)
-        catalogue_mode.setCurrentIndex(mode_index if mode_index >= 0 else 0)
-        mode_help = QLabel(
-            "Choose which data sources the catalogue should use. The detailed import, update, and removal "
-            "behaviour for each mode will be configured separately. You can change this later in Settings."
-        )
-        mode_help.setWordWrap(True)
-        mode_form.addRow("Catalogue data sources", catalogue_mode)
-        mode_form.addRow(mode_help)
-        layout.addWidget(mode_group)
 
         disclaimer = QLabel(
             "The first scan of a large collection may take several minutes or longer, especially on slower drives. "
             "During a large import or scan, the application may appear temporarily unresponsive. Please allow it time to finish "
-            "and avoid closing it while it is working. Progress/status messages will be shown where possible."
+            "and avoid closing it while it is working."
         )
         disclaimer.setWordWrap(True)
         disclaimer.setFrameShape(QFrame.Shape.StyledPanel)
         disclaimer.setContentsMargins(8, 8, 8, 8)
         layout.addWidget(disclaimer)
 
-        def update_backend_fields():
-            is_sqlite = backend.currentText() == "SQLite"
-            sqlite_path.setEnabled(is_sqlite)
-            sqlite_browse.setEnabled(is_sqlite)
-            for widget in (mariadb_host, mariadb_port, mariadb_user, mariadb_password, mariadb_name):
-                widget.setEnabled(not is_sqlite)
-        backend.currentTextChanged.connect(update_backend_fields)
-        update_backend_fields()
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
-        # Closing/cancelling setup keeps the safe SQLite defaults and lets the app start.
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.settings.update({
-                "backend": backend.currentText(),
+                "backend": "SQLite",
                 "sqlite_path": sqlite_path.text().strip() or str(DEFAULT_DB),
                 "installer_root": installer_path.text().strip(),
-                "catalogue_mode": ("installer_only" if catalogue_mode.currentData() == "installer_only" else "cms_only"),
-                "maria_host": mariadb_host.text().strip() or "localhost",
-                "maria_port": mariadb_port.value(),
-                "maria_user": mariadb_user.text().strip(),
-                "maria_password": mariadb_password.text(),
-                "maria_database": mariadb_name.text().strip() or "3d_content_catalogue",
+                "catalogue_mode": "cms_only",
             })
         try:
             SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
@@ -5697,46 +5580,14 @@ def main():
         )
         return 1
 
-    startup_backend_override = None
-
-    while True:
-        try:
-            window = MainWindow(startup_backend_override=startup_backend_override)
-            break
-        except Exception as exc:
-            # If the saved backend is MariaDB but the server is unavailable, offer
-            # recovery choices instead of making the whole catalogue unusable.
-            try:
-                saved_settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-            except (OSError, ValueError, TypeError):
-                saved_settings = {}
-
-            if saved_settings.get("backend", "SQLite") == "MariaDB" and startup_backend_override is None:
-                dialog = QMessageBox()
-                dialog.setIcon(QMessageBox.Icon.Warning)
-                dialog.setWindowTitle("Database connection failed")
-                dialog.setText("The catalogue could not connect to MariaDB.")
-                dialog.setInformativeText(
-                    f"{exc}\n\nYou can retry the connection, open the catalogue with SQLite "
-                    "for this session, or exit. Your saved MariaDB settings will not be changed "
-                    "unless you explicitly save settings while using SQLite."
-                )
-                retry_button = dialog.addButton("Retry", QMessageBox.ButtonRole.AcceptRole)
-                sqlite_button = dialog.addButton(
-                    "Use SQLite for this session", QMessageBox.ButtonRole.ActionRole
-                )
-                dialog.addButton("Exit", QMessageBox.ButtonRole.RejectRole)
-                dialog.exec()
-                clicked = dialog.clickedButton()
-                if clicked is retry_button:
-                    continue
-                if clicked is sqlite_button:
-                    startup_backend_override = "SQLite"
-                    continue
-                return 1
-
-            QMessageBox.critical(None, "Startup error", f"{exc}\n\n{traceback.format_exc()}")
-            return 1
+    try:
+        window = MainWindow()
+    except Exception as exc:
+        QMessageBox.critical(
+            None, "Startup error",
+            f"{exc}\n\n{traceback.format_exc()}"
+        )
+        return 1
 
     window.ui.showMaximized()
     app.aboutToQuit.connect(window.shutdown_owned_cms)
