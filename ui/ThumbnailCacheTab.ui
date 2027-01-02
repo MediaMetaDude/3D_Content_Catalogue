@@ -104,6 +104,9 @@
        <property name="text">
         <string>Remove Obsolete Cache Images</string>
        </property>
+       <property name="visible">
+        <bool>false</bool>
+       </property>
       </widget>
      </item>
      <item>
@@ -121,6 +124,7 @@
      </item>
     </layout>
    </item>
+   <item><widget class="QLabel" name="largeArtworkInstructionsLabel"><property name="text"><string>If Scan Installers did not find a matching product image, use Scan Folder for Large Product Artwork to scan a folder containing images you want to use. The image filename must be similar to the corresponding ZIP, RAR or 7Z installer filename so it can be matched to the correct product.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
    <item>
     <widget class="QProgressBar" name="thumbnailCacheProgress">
      <property name="value">
