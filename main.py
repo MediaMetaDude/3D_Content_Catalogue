@@ -2432,7 +2432,9 @@ class MainWindow:
         return [row for row in self.all_products() if self.product_is_installed_for_collection(row)]
 
     def collection_products(self):
-        return [row for row in self.all_products() if not self.product_is_installed_for_collection(row)]
+        # Product Catalogue is the full catalogue, including installed products.
+        # Installation status is tracked separately on the DAZ CMS Installs page.
+        return self.all_products()
 
     def refresh_product_collection(self):
         rows = self.collection_products()
