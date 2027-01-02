@@ -94,14 +94,23 @@ class ThumbnailBatchWorker(QRunnable):
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        result = QImage(source.size(), QImage.Format.Format_ARGB32_Premultiplied)
+
+        # Give every thumbnail the same canvas dimensions while preserving the
+        # source aspect ratio. Otherwise QIcon receives differently sized pixmaps
+        # (for example, portrait images narrower than square images), which can
+        # produce inconsistent item sizing in Qt's icon-mode grid.
+        result = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
         result.fill(Qt.GlobalColor.transparent)
+        offset_x = (size - source.width()) // 2
+        offset_y = (size - source.height()) // 2
         painter = QPainter(result)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         clip = QPainterPath()
-        clip.addRoundedRect(0, 0, source.width(), source.height(), radius, radius)
+        clip.addRoundedRect(
+            offset_x, offset_y, source.width(), source.height(), radius, radius
+        )
         painter.setClipPath(clip)
-        painter.drawImage(0, 0, source)
+        painter.drawImage(offset_x, offset_y, source)
         painter.end()
 
         # Write a temporary PNG then replace the cache entry, so an interrupted
@@ -615,7 +624,7 @@ def thumbnail_cache_path_for_source(path, size=120, radius=12):
             return None
         stat = image_path.stat()
         fingerprint = hashlib.sha256(
-            f"{image_path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{size}|{radius}".encode("utf-8", errors="replace")
+            f"thumbnail-canvas-v2|{image_path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{size}|{radius}".encode("utf-8", errors="replace")
         ).hexdigest()
         return thumbnail_cache_directory() / f"{fingerprint}.png"
     except (OSError, RuntimeError, TypeError, ValueError):
