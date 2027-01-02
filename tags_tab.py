@@ -470,11 +470,13 @@ class TagsTabController:
                     ])
                     legacy_tags = self._split_tags(self._text(product, "tags"))
                     cms_folded = {tag.casefold() for tag in cms_tags}
+                    manual_folded = {tag.casefold() for tag in manual_tags}
                     labels = []
                     seen = set()
                     for tag in [*legacy_tags, *manual_tags, *cms_tags]:
                         folded = tag.casefold()
-                        if folded in rejected or folded in seen:
+                        # Explicitly saved user tags override an older rejection.
+                        if (folded in rejected and folded not in manual_folded) or folded in seen:
                             continue
                         seen.add(folded)
                         labels.append(tag)
@@ -483,7 +485,7 @@ class TagsTabController:
                         (key, self._text(product, "name"), self._text(product, "creator")),
                     )
                     for tag in labels:
-                        if tag.casefold() in cms_folded:
+                        if tag.casefold() in cms_folded or tag.casefold() in manual_folded:
                             store.connection.execute(
                                 "DELETE FROM tag_review_decisions WHERE product_key=? AND tag=? COLLATE NOCASE",
                                 (key, tag),
