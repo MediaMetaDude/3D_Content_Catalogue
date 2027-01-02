@@ -381,5 +381,5 @@ This section supersedes older “next session” instructions above where they c
 - [x] Moved the large-artwork scan button into the thumbnail-cache action row and added instructions.
 - [x] Changed Edit Product URL handling so only Generate URL is exposed and Save Product persists the field.
 - [ ] User to pull Testing and run unit tests plus manual UI checks. No manual tests have been run by the assistant.
-- [ ] Follow-up cleanup: remove unreachable MariaDB backend implementation and obsolete artwork-scan code only after the redesigned flow has been checked. Verify legacy settings-file compatibility and review tests that assumed mutually exclusive CMS/installer modes.
-- [ ] Confirm no other UI code still expects removed Settings widgets, and verify the in-app product page opens from CMS-install thumbnails.
+- [x] Removed the untested MariaDB backend, first-run database selector, startup fallback, and PyMySQL dependency. Legacy MariaDB settings are ignored and discarded when settings are loaded. Removed the old installer-to-artwork matching scanner; the Scan Installers buttons now use installer metadata import.
+- [ ] Confirm no other UI code still expects removed Settings widgets; verify the in-app product page opens from CMS-install thumbnails; review tests that assumed mutually exclusive CMS/installer modes.
