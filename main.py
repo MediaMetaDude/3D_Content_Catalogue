@@ -4635,6 +4635,40 @@ class MainWindow:
                 if supplement_member else {}
             )
 
+            # Installer product artwork sits beside the metadata under Runtime/Support.
+            # Find the image with the same base filename as the selected DSX, then
+            # persist it outside the ZIP so the catalogue can load it like other artwork.
+            thumbnail_path = ""
+            if product_member:
+                product_stem = product_member.rsplit("/", 1)[-1].rsplit(".", 1)[0].casefold()
+                product_dir = product_member.replace("\\", "/").rsplit("/", 1)[0].casefold()
+                image_candidates = []
+                for member_name, normalized in normalized_members:
+                    if not normalized.endswith((".png", ".jpg", ".jpeg")):
+                        continue
+                    image_dir, _, image_filename = normalized.rpartition("/")
+                    if image_dir != product_dir:
+                        continue
+                    image_stem = image_filename.rsplit(".", 1)[0]
+                    if image_stem == product_stem:
+                        image_candidates.append((member_name, normalized))
+                if image_candidates:
+                    image_member, normalized_image = sorted(image_candidates, key=lambda item: item[1])[0]
+                    try:
+                        image_bytes = archive.read(image_member)
+                        image_suffix = Path(normalized_image).suffix.casefold()
+                        image_key = hashlib.sha256(
+                            (str(archive_path.resolve()) + "|" + normalized_image).encode("utf-8")
+                        ).hexdigest()
+                        image_dir = APP_DIR / "installer_thumbnails"
+                        image_dir.mkdir(parents=True, exist_ok=True)
+                        saved_image = image_dir / f"{image_key}{image_suffix}"
+                        if not saved_image.is_file() or saved_image.stat().st_size != len(image_bytes):
+                            saved_image.write_bytes(image_bytes)
+                        thumbnail_path = str(saved_image)
+                    except (OSError, KeyError, RuntimeError, ValueError):
+                        thumbnail_path = ""
+
         def first(values, *keys):
             for key in keys:
                 value = str(values.get(key.casefold(), "") or "").strip()
@@ -4672,6 +4706,7 @@ class MainWindow:
             "store_product_id": token,
             "description": description,
             "installer_global_id": global_id,
+            "thumbnail_path": thumbnail_path,
             "has_product_metadata": bool(product_member),
             "has_supplement_metadata": bool(supplement_member),
         }
@@ -4790,7 +4825,7 @@ class MainWindow:
                     (
                         name, str(metadata["creator"] or "").strip(), store_name,
                         str(metadata["store_product_id"] or "").strip(), store_prefix,
-                        "", "", "", "", str(metadata["description"] or "").strip(),
+                        "", "", "", str(metadata.get("thumbnail_path") or ""), str(metadata["description"] or "").strip(),
                         "", "", "", "",
                         str(metadata["installer_global_id"] or "").strip(),
                     )
@@ -4827,6 +4862,9 @@ class MainWindow:
                     "description": str(metadata["description"] or "").strip(),
                     "installer_global_id": str(metadata["installer_global_id"] or "").strip(),
                 }
+                installer_thumbnail = str(metadata.get("thumbnail_path") or "").strip()
+                if installer_thumbnail and not str(product.get("thumbnail_path") or "").strip():
+                    fillable["thumbnail_path"] = installer_thumbnail
                 for column, value in fillable.items():
                     if value and not str(product[column] or "").strip():
                         updates[column] = value
@@ -4860,7 +4898,7 @@ class MainWindow:
                     )
                     product["category"] = mapped_type
                     product["category_subtype"] = subtype
-            report.append((name, status, str(archive_path), str(metadata["installer_global_id"] or "")))
+            report.append((name, status, str(archive_path), str(metadata.get("thumbnail_path") or "")))
 
         summary = (
             f"Installer scan complete. ZIP archives checked: {len(archives):,}; "
