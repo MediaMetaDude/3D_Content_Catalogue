@@ -5376,7 +5376,7 @@ class MainWindow:
             grid.setResizeMode(QListWidget.ResizeMode.Adjust)
             grid.setMovement(QListWidget.Movement.Static)
             grid.setIconSize(QSize(120, 120))
-            grid.setGridSize(QSize(170, 175))
+            grid.setGridSize(QSize(170, 205))
             # Keep every product in an identical cell, even when its thumbnail
             # is missing or its label wraps differently during asynchronous loading.
             grid.setUniformItemSizes(True)
@@ -5396,7 +5396,7 @@ class MainWindow:
             grid.setResizeMode(QListWidget.ResizeMode.Adjust)
             grid.setMovement(QListWidget.Movement.Static)
             grid.setIconSize(QSize(120, 120))
-            grid.setGridSize(QSize(170, 175))
+            grid.setGridSize(QSize(170, 205))
             # Keep every product in an identical cell, even when its thumbnail
             # is missing or its label wraps differently during asynchronous loading.
             grid.setUniformItemSizes(True)
@@ -5450,8 +5450,9 @@ class MainWindow:
         grid.clear()
         for row in rows:
             name = str(row["name"] or "Unnamed product")
-            item = QListWidgetItem("🖼\n" + name)
+            item = QListWidgetItem(name)
             item.setData(Qt.ItemDataRole.UserRole, int(row["id"]))
+            item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
             grid.addItem(item)
         grid.setUpdatesEnabled(True)
         grid.viewport().update()
