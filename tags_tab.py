@@ -429,6 +429,97 @@ class TagsTabController:
         except Exception as exc:
             QMessageBox.warning(self.widget, "Scan All Products", f"Could not refresh local tag data: {exc}")
 
+    def save_all_tags(self):
+        """Accept valid tags for all products, honouring explicit tag rejections."""
+        if self._busy:
+            return
+        answer = QMessageBox.question(
+            self.widget, "Save All Tags",
+            "Save tags for every catalogue product? This accepts valid CMS keyword suggestions unless you previously rejected them, preserves existing user tags, and updates the catalogue tag field. You can still review and edit products individually afterwards.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        store = None
+        saved_products = 0
+        saved_tags = 0
+        try:
+            self._busy = True
+            products = self._products()
+            store = MetadataStore(self._metadata_path())
+            with store.connection:
+                for product in products:
+                    key = self._product_key(store, product)
+                    rejected = {
+                        str(row[0]).casefold()
+                        for row in store.connection.execute(
+                            "SELECT tag FROM tag_review_decisions WHERE product_key=? AND decision='rejected'",
+                            (key,),
+                        ).fetchall()
+                    }
+                    cms_tags = self._split_tags([
+                        row[0] for row in store.connection.execute(
+                            "SELECT keyword FROM cms_keywords WHERE product_key=?", (key,)
+                        ).fetchall()
+                    ])
+                    manual_tags = self._split_tags([
+                        row[0] for row in store.connection.execute(
+                            "SELECT tag FROM user_tags WHERE product_key=?", (key,)
+                        ).fetchall()
+                    ])
+                    legacy_tags = self._split_tags(self._text(product, "tags"))
+                    cms_folded = {tag.casefold() for tag in cms_tags}
+                    labels = []
+                    seen = set()
+                    for tag in [*legacy_tags, *manual_tags, *cms_tags]:
+                        folded = tag.casefold()
+                        if folded in rejected or folded in seen:
+                            continue
+                        seen.add(folded)
+                        labels.append(tag)
+                    store.connection.execute(
+                        "INSERT OR IGNORE INTO product_metadata (product_key, product_name, creator) VALUES (?, ?, ?)",
+                        (key, self._text(product, "name"), self._text(product, "creator")),
+                    )
+                    for tag in labels:
+                        if tag.casefold() in cms_folded:
+                            store.connection.execute(
+                                "DELETE FROM tag_review_decisions WHERE product_key=? AND tag=? COLLATE NOCASE",
+                                (key, tag),
+                            )
+                        store.connection.execute(
+                            "INSERT OR IGNORE INTO user_tags (product_key, tag) VALUES (?, ?)",
+                            (key, tag),
+                        )
+                    tags_text = ", ".join(labels)
+                    self.main.db.execute(
+                        "UPDATE products SET tags=? WHERE id=?",
+                        (tags_text, int(product["id"])),
+                    )
+                    product["tags"] = tags_text
+                    saved_products += 1
+                    saved_tags += len(labels)
+            connection = getattr(self.main.db, "conn", None)
+            if connection is not None and hasattr(connection, "commit"):
+                connection.commit()
+            self.current_product = None
+            self.current_product_key = ""
+            self.main._catalogue_tag_cache = None
+            self.main.refresh_all()
+            self._finish_local_tag_refresh()
+            message = f"Saved tags for {saved_products:,} products ({saved_tags:,} product-tag assignments). You can now review products individually."
+            self.product_status.setText(message)
+            self.tag_status.setText(message)
+            QMessageBox.information(self.widget, "All Tags Saved", message)
+        except Exception as exc:
+            QMessageBox.warning(self.widget, "Save All Tags", f"Could not save tags for all products: {exc}")
+        finally:
+            self._busy = False
+            if store is not None:
+                store.close()
+            self.refresh_products()
+
     def save_tags(self):
         if not self.current_product or not self.current_product_key:
             QMessageBox.information(self.widget, "Save Tags", "Select a product first, then choose its tags.")
