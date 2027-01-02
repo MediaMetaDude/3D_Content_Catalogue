@@ -1078,31 +1078,6 @@ class ProductDialog(QDialog):
         self.ui.editStoreUrlEdit.setText(url)
         self.ui.editStoreUrlStatusLabel.setText("Generated URL — review or edit it, then click Save Product to store it.")
 
-    def open_store_url(self):
-        url = self.ui.editStoreUrlEdit.text().strip()
-        if not url:
-            QMessageBox.information(self.ui, "No store URL", "Please check for a URL or enter a product URL first.")
-            return
-        if not re.match(r"^https?://", url, flags=re.IGNORECASE):
-            QMessageBox.warning(self.ui, "Invalid URL", "The URL must start with http:// or https://.")
-            return
-        QDesktopServices.openUrl(QUrl(url))
-
-    def save_store_url(self):
-        if not self.product_id:
-            return
-        url = self.ui.editStoreUrlEdit.text().strip()
-        if url and not re.match(r"^https?://", url, flags=re.IGNORECASE):
-            QMessageBox.warning(self.ui, "Invalid URL", "Enter a complete URL starting with http:// or https://.")
-            return
-        status = "Manually saved — not verified" if url else ""
-        self.db.execute(
-            "UPDATE products SET store_url=?, store_url_status=? WHERE id=?",
-            (url or None, status or None, self.product_id),
-        )
-        self.ui.editStoreUrlStatusLabel.setText(status or "URL cleared")
-        QMessageBox.information(self.ui, "Store URL saved", "The URL was saved to this catalogue product.")
-
     def save(self):
         name = self.ui.productNameEdit.text().strip()
         if not name:
