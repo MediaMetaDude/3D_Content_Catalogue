@@ -844,11 +844,10 @@ class ProductDialog(QDialog):
         self.ui.browseThumbnailButton.clicked.connect(self.browse_thumbnail)
         self.ui.addArchiveButton.clicked.connect(self.add_archives)
         self.ui.storeProductIdEdit.textChanged.connect(self.auto_fill_store_fields)
-        self.ui.manualInstallationChoice.addItem("Automatic", "")
-        self.ui.manualInstallationChoice.addItem("Installed", "1")
-        self.ui.manualInstallationChoice.addItem("Not installed", "0")
+        self.ui.manualInstallationChoice.addItem("Installed (set by me)", "1")
+        self.ui.manualInstallationChoice.addItem("Not installed (set by me)", "0")
         self.ui.manualInstallationChoice.setToolTip(
-            "Used only when Installer Files is the selected catalogue source."
+            "Set the installation status yourself. Your choice takes priority over CMS/DIM status."
         )
         self.setup_tag_autocomplete()
         self.ui.storePrefixEdit.setMaxLength(64)
@@ -997,24 +996,23 @@ class ProductDialog(QDialog):
         """Restore and enable the manual installation selector according to catalogue mode."""
         owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
         manual_allowed = True
-        # Manual installation status remains an optional fallback for products whose
-        # installation is not tracked reliably through CMS/DIM. Automatic removes
-        # the override and lets the CMS/DIM status rules apply.
+        # Installation status is a user decision, not an automatic CMS/DIM choice.
         saved = (
             owner.get_manual_installation_status(product)
-            if manual_allowed and owner is not None and product is not None
+            if owner is not None and product is not None
             and hasattr(owner, "get_manual_installation_status")
             else None
         )
         self.ui.manualInstallationChoice.blockSignals(True)
+        # Products without a saved choice start as Not installed; there is no
+        # Automatic option that can silently defer to external status sources.
+        target = "1" if saved == 1 else "0"
         self.ui.manualInstallationChoice.setCurrentIndex(
-            max(0, self.ui.manualInstallationChoice.findData("" if saved is None else str(saved)))
+            max(0, self.ui.manualInstallationChoice.findData(target))
         )
         self.ui.manualInstallationChoice.blockSignals(False)
-        self.ui.manualInstallationChoice.setEnabled(manual_allowed)
         self.ui.manualInstallationChoice.setToolTip(
-            "Optional manual status for users who do not track installation through CMS. "
-            "Choose Automatic to use CMS/DIM status when available."
+            "Set the installation status yourself. Your choice takes priority over CMS/DIM status."
         )
 
     def drop_thumbnail_files(self, paths):
@@ -3488,21 +3486,21 @@ class MainWindow:
             cache[key] = int(status)
 
     def installation_status_for_product(self, product):
-        """Return installation status using the selected mode's evidence rules."""
+        """Return the user's chosen installation status, falling back to source evidence."""
+        manual = self.get_manual_installation_status(product)
+        if manual == 1:
+            return "✓ Manually installed"
+        if manual == 0:
+            return "✗ Not installed"
+
         mode = self._catalogue_mode()
         has_cms_identity = (
             bool(str(product["cms_guid"] or "").strip())
             if "cms_guid" in product.keys() else False
         )
         if mode == "installer_only":
-            manual = self.get_manual_installation_status(product)
-            if manual == 1:
-                return "✓ Manually marked installed"
-            if manual == 0:
-                return "✗ Manually marked not installed"
-            return "Not tracked by installer status"
+            return "Not marked by user"
 
-        # CMS Only must not consult manual overrides.
         if has_cms_identity:
             status = self.cms_installation_status(str(product["name"] or ""))
             if status == "✓ Installed":
