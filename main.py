@@ -1177,7 +1177,13 @@ class ProductDialog(QDialog):
                     "SELECT tag FROM user_tags WHERE product_key=?", (key,)
                 ).fetchall()
             ]
-            previously_selected = {tag.casefold() for tag in self._split_product_tags(old_tags)}
+            previously_selected = {
+                tag.strip().casefold()
+                for tag in re.split(r"[,;]", str(old_tags or ""))
+                if tag.strip()
+                and tag.strip().casefold() not in {"default", "artist", "weblinks", "web links"}
+                and not re.search(r"\\.(duf|dsa|dbe|ds|pz2)$", tag.strip().casefold())
+            }
             with store.connection:
                 # Only update CMS decisions for tags actually present in the previous
                 # Catalogue tag list. Other CMS keywords remain suggestions.
