@@ -79,3 +79,14 @@ The latest status and full handover prompt are recorded in `TODO_ROADMAP.md`. Ke
 - Tag persistence after Full Import/full scan remains pending. Back up the user-tags DB and inspect its schema and rejected-CMS-tag representation before editing any rows.
 - Installer-only scanning/classification, separate main-catalogue SQLite architecture, and Windows standalone packaging remain unfinished.
 - Keep working on Testing only; Main remains untouched.
+## Session addendum — 2 January 2027: Product Catalogue first
+
+The user has chosen to make the Product Catalogue the primary workspace, with DAZ CMS optional rather than a separate CMS Installs destination.
+
+- The visible CMS Installs results tab is removed from the tab bar; its underlying widgets are retained for now because the existing refresh/display code still depends on them. Do not delete its UI/controller code until the data and display paths have been safely consolidated.
+- The Product Catalogue toolbar now exposes optional **Import CMS** and **Update CMS** actions beside installer scanning. Installer scanning is labelled **Scan Installers**.
+- Thumbnail icons/cells were enlarged from 120px / 170×205 to 140px / 190×235 to prioritise readable product recognition. The Tags thumbnail view retains its existing sizing.
+- The Product Catalogue query already sorts alphabetically by product name (A–Z), including after refresh. Keep that as the default.
+- The intended next design is a rounded, readable installation-status badge per product, distinguishing **Installed via DIM**, **Manually Installed**, and **Not Installed**, plus an installation-status filter. This visual badge/filter is **not yet implemented**. Existing product-detail/manual-status and CMS/DIM detection code should be inspected and reused rather than reinvented.
+- User asked for a visible semi-working preview quickly. Changes are on `Testing` only. They have not yet been run in the user's environment; do not claim runtime testing passed.
+- Next: inspect the current diff, run available static/unit checks if possible, fix any confirmed startup/UI issues, and only then continue consolidating stale CMS-only code. Keep `Main` untouched until the user tests and explicitly approves.
