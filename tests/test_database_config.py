@@ -1,23 +1,47 @@
-"""Regression tests for database connection configuration validation."""
+"""Regression tests for the SQLite-only catalogue database configuration."""
 import unittest
+from types import SimpleNamespace
 
-from main import _validate_mariadb_port
+from main import MainWindow
 
 
-class MariaDBPortValidationTests(unittest.TestCase):
-    def test_accepts_valid_port_values(self):
-        self.assertEqual(_validate_mariadb_port(3306), 3306)
-        self.assertEqual(_validate_mariadb_port("3306"), 3306)
-        self.assertEqual(_validate_mariadb_port(1), 1)
-        self.assertEqual(_validate_mariadb_port(65535), 65535)
+class FakeCombo:
+    def __init__(self, text, data=None):
+        self._text = text
+        self._data = data
 
-    def test_rejects_invalid_port_values(self):
-        for value in (0, 65536, "not-a-port", None, 3306.5, True):
-            with self.subTest(value=value):
-                with self.assertRaisesRegex(
-                    ValueError, "between 1 and 65535"
-                ):
-                    _validate_mariadb_port(value)
+    def currentText(self):
+        return self._text
+
+    def currentData(self):
+        return self._data
+
+
+class FakeField:
+    def __init__(self, value=""):
+        self._value = value
+
+    def text(self):
+        return self._value
+
+
+class SQLiteConfigurationTests(unittest.TestCase):
+    def test_collect_settings_always_uses_sqlite(self):
+        window = SimpleNamespace(
+            settings={"catalogue_mode": "installer_only", "installer_root": "D:/Installers"},
+            ui=SimpleNamespace(
+                themeCombo=FakeCombo("Dark"),
+                sqlitePathEdit=FakeField("D:/Catalogue/catalogue.sqlite3"),
+            ),
+            installerRootEdit=FakeField("D:/Installers"),
+        )
+
+        settings = MainWindow.collect_settings(window)
+
+        self.assertEqual(settings["backend"], "SQLite")
+        self.assertEqual(settings["sqlite_path"], "D:/Catalogue/catalogue.sqlite3")
+        self.assertEqual(settings["catalogue_mode"], "installer_only")
+        self.assertEqual(settings["installer_root"], "D:/Installers")
 
 
 if __name__ == "__main__":
