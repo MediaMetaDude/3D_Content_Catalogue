@@ -35,11 +35,7 @@
    <item>
     <widget class="QLabel" name="installerIntroLabel">
      <property name="text">
-      <string>What this does: Scan Installers looks through the folder you choose for installer archives and preview images, then tries to link each file to the right product in your catalogue. It uses clues such as the store prefix, product number and product name. This helps the catalogue keep track of which downloaded installer belongs to which product and find suitable thumbnails. Installer-folder names can also help assign the product's Type.
-
-Preview images are matched when their filename is the same as the installer archive filename (the same name before the extension, for example .zip, .rar or .7z). Spaces and punctuation are ignored, so keeping each image named similarly to its installer gives the best results.
-
-It only records and matches file paths: it does not install, move, rename or extract files. Automatic matching depends on the information available, so some items may be unmatched or ambiguous. Please review the results rather than assuming every match is correct.</string>
+      <string>What this does: Scan Installers reads product details from installer ZIP archives and adds newly discovered products to Product Catalogue. It does not check DAZ CMS installation status and does not check for product images. Missing artwork can be handled separately on the Thumbnail Cache page. The scan does not install, move, rename or extract installer files. Installer folder names can also be used for product Type mapping.</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
