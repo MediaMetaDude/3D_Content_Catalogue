@@ -2098,8 +2098,8 @@ class MainWindow:
         collected = self.collect_settings()
         new = dict(self.settings)
         new.update(collected)
+        # SQLite is the only supported catalogue database. Preserve the selected mode.
         new["backend"] = "SQLite"
-        new["catalogue_mode"] = "cms_only"
 
         path_changed = str(new.get("sqlite_path") or DEFAULT_DB) != str(
             self.settings.get("sqlite_path") or DEFAULT_DB
@@ -3217,11 +3217,35 @@ class MainWindow:
         return " ".join(str(value or "").split()).casefold()
 
     def _catalogue_mode(self):
-        """Legacy compatibility value; CMS import and installer discovery now run independently."""
-        return "cms_only"
+        """Return the selected installation-tracking mode, tolerating older UI labels."""
+        combo = getattr(getattr(self, "ui", None), "catalogueModeCombo", None)
+        if combo is not None:
+            try:
+                data = combo.currentData()
+            except (AttributeError, RuntimeError):
+                data = None
+            value = str(data or "").strip().casefold()
+            if value in {"cms_only", "installer_only"}:
+                return value
+            try:
+                label = str(combo.currentText() or "").strip().casefold()
+            except (AttributeError, RuntimeError):
+                label = ""
+            if "installer" in label:
+                return "installer_only"
+            if "cms" in label:
+                return "cms_only"
+        settings = getattr(self, "settings", {}) or {}
+        value = str(settings.get("catalogue_mode", "cms_only") or "cms_only").strip().casefold()
+        return value if value in {"cms_only", "installer_only"} else "cms_only"
 
     def preload_cms_installation_cache(self):
-        """Queue a non-blocking read of the installed product-name list."""
+        """Queue a non-blocking CMS-name read unless Installer Only is selected."""
+        if self._catalogue_mode() == "installer_only":
+            self._installed_cms_names = None
+            self._cms_installation_cache_loading = False
+            self._cms_installation_cache_worker = None
+            return
         if self._cms_installation_cache_loading:
             return
         self._cms_installation_cache_loading = True
@@ -3299,23 +3323,26 @@ class MainWindow:
             cache[key] = int(status)
 
     def installation_status_for_product(self, product):
-        """Return CMS/DIM installation status, using a manual override when provided."""
-        manual = self.get_manual_installation_status(product)
+        """Return installation status using the selected mode's evidence rules."""
+        mode = self._catalogue_mode()
         has_cms_identity = (
             bool(str(product["cms_guid"] or "").strip())
             if "cms_guid" in product.keys() else False
         )
+        if mode == "installer_only":
+            manual = self.get_manual_installation_status(product)
+            if manual == 1:
+                return "✓ Manually marked installed"
+            if manual == 0:
+                return "✗ Manually marked not installed"
+            return "Not tracked by installer status"
+
+        # CMS Only must not consult manual overrides.
         if has_cms_identity:
             status = self.cms_installation_status(str(product["name"] or ""))
-            if status == "✓ Installed" and self._has_dim_manifest(product):
-                return status
-            if manual is not None:
-                return "✓ Manually marked installed" if manual == 1 else "✗ Manually marked not installed"
             if status == "✓ Installed":
-                return "✗ Not installed — DIM manifest missing"
+                return status if self._has_dim_manifest(product) else "✗ Not installed — DIM manifest missing"
             return status
-        if manual is not None:
-            return "✓ Manually marked installed" if manual == 1 else "✗ Manually marked not installed"
         return "Not tracked in DAZ CMS"
 
     def cms_installation_status(self, product_name):
@@ -4408,6 +4435,37 @@ class MainWindow:
             return None
         prefix, product_number, product_name = match.groups()
         return {"prefix": prefix.upper(), "number": str(int(product_number)), "name": product_name}
+
+    @staticmethod
+    def match_installer_archive_to_product(archive_stem, products):
+        """Match installer filenames using product number, then normalized name."""
+        parsed = MainWindow.parse_installer_stem(str(archive_stem or ""))
+        if not parsed:
+            return None, "Unrecognised filename"
+        number = MainWindow.numeric_product_id(parsed["number"])
+        name_key = MainWindow.filename_key(parsed["name"])
+        scored = []
+        for product in products:
+            try:
+                keys = product.keys()
+                product_number = MainWindow.numeric_product_id(
+                    product["store_product_id"] if "store_product_id" in keys else ""
+                )
+                product_name = product["name"] if "name" in keys else ""
+            except (AttributeError, KeyError, TypeError):
+                continue
+            product_name_key = MainWindow.filename_key(product_name)
+            number_match = bool(number and product_number and number == product_number)
+            name_match = bool(name_key and product_name_key and name_key == product_name_key)
+            if number_match or name_match:
+                scored.append(((int(number_match), int(name_match)), product))
+        if not scored:
+            return None, "Unmatched"
+        best_score = max(score for score, _ in scored)
+        best = [product for score, product in scored if score == best_score]
+        if len(best) != 1:
+            return None, "Ambiguous product match"
+        return best[0], "Matched"
 
     @staticmethod
     def read_installer_archive_metadata(archive_path):
