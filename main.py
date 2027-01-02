@@ -2389,16 +2389,19 @@ class MainWindow:
         return bool(token and token in self._dim_manifest_numbers())
 
     def product_is_installed_for_collection(self, product):
-        """Classify installed products using CMS/DIM where available and manual status as fallback."""
+        """Classify products using only the evidence allowed by the selected mode."""
+        if self._catalogue_mode() == "installer_only":
+            manual_status = self.get_manual_installation_status(product)
+            return manual_status == 1 if manual_status is not None else False
+
         has_cms_identity = (
             bool(str(product["cms_guid"] or "").strip())
             if "cms_guid" in product.keys() else False
         )
-        # A matching DIM manifest is stronger evidence than a manual override.
-        if has_cms_identity and self._has_dim_manifest(product):
-            return True
-        manual_status = self.get_manual_installation_status(product)
-        return manual_status == 1 if manual_status is not None else False
+        if not has_cms_identity:
+            return False
+        status = self.cms_installation_status(str(product["name"] or ""))
+        return status == "✓ Installed" and self._has_dim_manifest(product)
 
     def installed_products(self):
         return [row for row in self.all_products() if self.product_is_installed_for_collection(row)]
