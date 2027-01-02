@@ -5278,6 +5278,10 @@ class MainWindow:
 
         self.tags_tab_controller = TagsTabController(self, load_ui)
         self.ui.mainTabs.addTab(self.tags_tab_controller.widget, "Tags")
+        mapping_button = self.tags_tab_controller.widget.findChild(QPushButton, "manageTypeMappingsButton")
+        if mapping_button is None:
+            raise RuntimeError("Tags UI is missing the Manage Type Mappings button.")
+        mapping_button.clicked.connect(self.manage_installer_type_mappings)
 
     def add_thumbnail_cache_tab(self):
         """Load the Designer-built Thumbnail Cache tab and connect its behaviour."""
