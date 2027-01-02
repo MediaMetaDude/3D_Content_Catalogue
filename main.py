@@ -5597,6 +5597,9 @@ class MainWindow:
             grid.setResizeMode(QListWidget.ResizeMode.Adjust)
             grid.setMovement(QListWidget.Movement.Static)
             grid.setIconSize(QSize(140, 140))
+            # Keep long product names readable instead of eliding them with an ellipsis.
+            grid.setWordWrap(True)
+            grid.setTextElideMode(Qt.TextElideMode.ElideNone)
             grid.setGridSize(QSize(190, 235))
             mode.currentIndexChanged.connect(stack.setCurrentIndex)
             mode.currentIndexChanged.connect(
@@ -5614,6 +5617,8 @@ class MainWindow:
             grid.setResizeMode(QListWidget.ResizeMode.Adjust)
             grid.setMovement(QListWidget.Movement.Static)
             grid.setIconSize(QSize(120, 120))
+            grid.setWordWrap(True)
+            grid.setTextElideMode(Qt.TextElideMode.ElideNone)
             grid.setGridSize(QSize(170, 205))
             mode.currentIndexChanged.connect(stack.setCurrentIndex)
             mode.currentIndexChanged.connect(
