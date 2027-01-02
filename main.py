@@ -1545,17 +1545,19 @@ class MainWindow:
         self.ui.collectionClearButton.clicked.connect(self.clear_product_collection_search)
         self.ui.collectionRefreshButton.clicked.connect(self.refresh_product_collection)
         collection_tab = self.ui.productCatalogueTab
+        self.collectionUpdateCatalogueButton = collection_tab.findChild(QPushButton, "collectionUpdateCatalogueButton")
         self.collectionAddProductButton = collection_tab.findChild(QPushButton, "collectionAddProductButton")
         self.collectionDeleteProductButton = collection_tab.findChild(QPushButton, "collectionDeleteProductButton")
         self.collectionSortByNameButton = collection_tab.findChild(QPushButton, "collectionSortByName")
         self.collectionSortByStoreButton = collection_tab.findChild(QPushButton, "collectionSortByStore")
         self.collectionSortByVendorButton = collection_tab.findChild(QPushButton, "collectionSortByVendor")
         if any(button is None for button in (
-            self.collectionAddProductButton, self.collectionDeleteProductButton,
-            self.collectionSortByNameButton, self.collectionSortByStoreButton,
-            self.collectionSortByVendorButton,
+            self.collectionUpdateCatalogueButton, self.collectionAddProductButton,
+            self.collectionDeleteProductButton, self.collectionSortByNameButton,
+            self.collectionSortByStoreButton, self.collectionSortByVendorButton,
         )):
             raise RuntimeError("Product Catalogue is missing one or more catalogue-management buttons.")
+        self.collectionUpdateCatalogueButton.clicked.connect(self.update_catalogue_from_product_page)
         self.collectionAddProductButton.clicked.connect(self.add_product)
         self.collectionDeleteProductButton.clicked.connect(self.delete_product)
         self.collectionSortByNameButton.clicked.connect(lambda: self.sort_catalogue_results("name"))
@@ -2455,6 +2457,7 @@ class MainWindow:
         )
 
     def refresh_product_collection(self):
+        """Reload the Product Catalogue view from the current application database."""
         rows = self.collection_products()
         self.fill_table(self.ui.collectionProductsTable, rows)
         self.ui.collectionRecordCountLabel.setText(f"{len(rows)} products")
@@ -2462,6 +2465,13 @@ class MainWindow:
         self.result_rows["collection"] = list(rows)
         if self.view_stacks["collection"][0].currentIndex() == 1:
             self.populate_thumbnail_grid("collection")
+
+    def update_catalogue_from_product_page(self):
+        """Run the incremental update for the configured catalogue source."""
+        if self._catalogue_mode() == "installer_only":
+            self.import_installer_products(update_only=True)
+        else:
+            self.import_cms_products(update_only=True)
 
     def search_product_collection(self):
         term = self.ui.collectionSearchEdit.text().strip().casefold()
