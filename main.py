@@ -2284,6 +2284,7 @@ class MainWindow:
         rejected_tags = {}
         user_tags = {}
         cms_tags = {}
+        cms_tag_labels = {}
         if metadata_db_path.is_file():
             connection = None
             try:
@@ -2297,9 +2298,15 @@ class MainWindow:
                 ).fetchall()
                 for product_key, tag in user_tag_rows:
                     user_tags.setdefault(str(product_key), set()).add(str(tag).casefold())
-                cms_rows = connection.execute("SELECT product_key, keyword FROM cms_keywords").fetchall()
+                cms_rows = connection.execute(
+                    "SELECT product_key, keyword FROM cms_keywords ORDER BY product_key, keyword COLLATE NOCASE"
+                ).fetchall()
                 for product_key, tag in cms_rows:
-                    cms_tags.setdefault(str(product_key), set()).add(str(tag).strip().casefold())
+                    key = str(product_key)
+                    label = " ".join(str(tag or "").split()).strip()
+                    if label:
+                        cms_tags.setdefault(key, set()).add(label.casefold())
+                        cms_tag_labels.setdefault(key, {}).setdefault(label.casefold(), label)
                 rows = connection.execute(
                     "SELECT product_key, tag FROM user_tags ORDER BY product_key, tag COLLATE NOCASE"
                 ).fetchall()
@@ -2320,10 +2327,22 @@ class MainWindow:
         self._catalogue_rejected_tags = rejected_tags
         self._catalogue_user_tags = user_tags
         self._catalogue_cms_tags = cms_tags
+        self._catalogue_cms_tag_labels = cms_tag_labels
         return cache
 
+    def _display_cms_tags_for_product(self, rowdata):
+        """Display imported DAZ CMS keywords as source metadata, independent of catalogue edits."""
+        self._load_catalogue_tag_cache()
+        token = str(rowdata["store_product_id"] or "").strip()
+        keys = ([f"daz:{token}"] if token else []) + [f"catalogue:{int(rowdata['id'])}"]
+        labels = {}
+        source = getattr(self, "_catalogue_cms_tag_labels", {})
+        for key in keys:
+            labels.update(source.get(key, {}))
+        return ", ".join(sorted(labels.values(), key=str.casefold))
+
     def _display_tags_for_product(self, rowdata):
-        """Combine catalogue, CMS and user tags while respecting explicit rejections."""
+        """Display user-managed catalogue tags, excluding unaccepted CMS suggestions."""
         values = []
         seen = set()
         cache = self._load_catalogue_tag_cache()
@@ -2382,7 +2401,13 @@ class MainWindow:
             table.insertRow(r)
             pid = int(rowdata["id"])
             archive_count = archive_counts.get(pid, 0)
-            display_tags = self._display_tags_for_product(rowdata)
+            # The DAZ CMS Installs table is a source-data view; Product Catalogue
+            # uses the user's curated tags. Saving catalogue tags must not change
+            # what the CMS page reports as the imported DAZ keywords.
+            if table is self.ui.productsTable:
+                display_tags = self._display_cms_tags_for_product(rowdata)
+            else:
+                display_tags = self._display_tags_for_product(rowdata)
             values = [pid, rowdata["name"], rowdata["creator"], self.display_product_store(rowdata, store_maps),
                       rowdata["store_product_id"], rowdata["category"], display_tags,
                       f"{archive_count} file(s)"]
