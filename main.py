@@ -1717,6 +1717,31 @@ class MainWindow:
         self.ui.themeCombo.setCurrentText(saved_theme)
         self.ui.sqlitePathEdit.setText(str(self.settings.get("sqlite_path", DEFAULT_DB)))
 
+        # Older layouts and test doubles may still expose this optional selector.
+        combo = getattr(self.ui, "catalogueModeCombo", None)
+        if combo is not None:
+            mode = str(self.settings.get("catalogue_mode", "cms_only") or "cms_only").strip().casefold()
+            if mode not in {"cms_only", "installer_only"}:
+                mode = "cms_only"
+            try:
+                index = combo.findData(mode)
+            except (AttributeError, RuntimeError):
+                index = -1
+            if index < 0:
+                label = "Installer Files Only" if mode == "installer_only" else "CMS Only"
+                try:
+                    index = combo.findText(label, Qt.MatchFlag.MatchFixedString)
+                except (AttributeError, RuntimeError, TypeError):
+                    try:
+                        index = combo.findText(label)
+                    except (AttributeError, RuntimeError, TypeError):
+                        index = -1
+            if index >= 0:
+                try:
+                    combo.setCurrentIndex(index)
+                except (AttributeError, RuntimeError):
+                    pass
+
     def browse_sqlite_path(self):
         current = self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB)
         path, _ = QFileDialog.getSaveFileName(
@@ -1731,7 +1756,7 @@ class MainWindow:
             "theme": self.ui.themeCombo.currentText() or "Light",
             "backend": "SQLite",
             "sqlite_path": self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB),
-            "catalogue_mode": "cms_only",
+            "catalogue_mode": self._catalogue_mode(),
             "installer_root": self.installerRootEdit.text().strip()
                 if hasattr(self, "installerRootEdit")
                 else self.settings.get("installer_root", ""),
@@ -4580,7 +4605,7 @@ class MainWindow:
             root_value = self.settings.get("installer_root", "")
         root_path = Path(str(root_value or "").strip()).expanduser()
         if not str(root_value or "").strip() or not root_path.is_dir():
-            summary = "Choose an existing installer folder before importing installer archives."
+            summary = "Select Installer Files: choose an existing installer folder before importing installer archives."
             if show_message:
                 QMessageBox.warning(self.ui, "Installer Files Import", summary)
             return summary
@@ -4736,7 +4761,7 @@ class MainWindow:
 
         summary = (
             f"Installer scan complete. ZIP archives checked: {len(archives):,}; "
-            f"new products found and added to Product Catalogue: {imported:,}; "
+            f"new products: {imported:,} (added to Product Catalogue); "
             f"existing products enriched: {updated:,}; skipped: {skipped:,}; "
             f"archive errors: {failed:,}. No CMS connection or image matching was used."
         )
