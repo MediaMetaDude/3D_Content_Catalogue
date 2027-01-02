@@ -2993,10 +2993,7 @@ class MainWindow:
             return result
 
         self.cmsHostEdit = widget(QLineEdit, "cmsHostEdit")
-        self.cmsPortControl = widget(QWidget, "cmsPortControl")
         self.cmsPortEdit = widget(QLineEdit, "cmsPortEdit")
-        self.cmsPortDecreaseButton = widget(QToolButton, "cmsPortDecreaseButton")
-        self.cmsPortIncreaseButton = widget(QToolButton, "cmsPortIncreaseButton")
         self.cmsDatabaseEdit = widget(QLineEdit, "cmsDatabaseEdit")
         self.cmsSchemaEdit = widget(QLineEdit, "cmsSchemaEdit")
         self.cmsUserEdit = widget(QLineEdit, "cmsUserEdit")
@@ -3028,8 +3025,6 @@ class MainWindow:
         for fixed_field in (self.cmsDatabaseEdit, self.cmsSchemaEdit, self.cmsUserEdit, self.cmsPasswordEdit):
             fixed_field.setReadOnly(True)
 
-        self.cmsPortDecreaseButton.clicked.connect(lambda: self.adjust_cms_port(-1))
-        self.cmsPortIncreaseButton.clicked.connect(lambda: self.adjust_cms_port(1))
         self.cmsSaveButton.clicked.connect(self.save_cms_settings)
         self.cmsTestButton.clicked.connect(self.test_cms_connection)
         self.cmsImportButton.clicked.connect(lambda: self.import_cms_products(update_only=False))
@@ -3044,11 +3039,6 @@ class MainWindow:
             return max(1, min(65535, int(self.cmsPortEdit.text().strip())))
         except (TypeError, ValueError):
             return 17237
-
-    def adjust_cms_port(self, delta):
-        self.cmsPortEdit.setText(
-            str(max(1, min(65535, self.cms_port_value() + delta)))
-        )
 
     def save_cms_settings(self):
         try:
