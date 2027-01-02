@@ -1618,6 +1618,16 @@ class MainWindow:
         # It runs on the thread pool so a slow/unavailable CMS cannot delay startup.
         QTimer.singleShot(0, self.preload_cms_installation_cache)
 
+        # The catalogue is the primary product workspace. The legacy CMS-install
+        # results view is retained internally for source compatibility while its
+        # useful import/update actions are available from Product Catalogue.
+        cms_view_index = self.ui.mainTabs.indexOf(self.ui.dazCMSTab)
+        if cms_view_index >= 0:
+            self.ui.mainTabs.removeTab(cms_view_index)
+        catalogue_index = self.ui.mainTabs.indexOf(self.ui.productCatalogueTab)
+        if catalogue_index >= 0:
+            self.ui.mainTabs.setCurrentIndex(catalogue_index)
+
     def populate_theme_combo(self):
         """Offer only the supported QDarkStyle light and dark palettes."""
         combo = getattr(self.ui, "themeCombo", None)
@@ -3056,7 +3066,7 @@ class MainWindow:
     def load_designer_tabs(self):
         """Replace main-window placeholders with independently editable Designer forms."""
         tab_specs = (
-            ("dazCMSTab", "dazCMSTab.ui", "Daz CMS Installs"),
+            ("dazCMSTab", "dazCMSTab.ui", "CMS Data (internal)"),
             ("productCatalogueTab", "ProductCatalogueTab.ui", "Product Catalogue"),
             ("advancedSearchTab", "AdvancedSearchTab.ui", "Advanced Search"),
             ("browseTab", "BrowseByTypeTab.ui", "Category Browser"),
@@ -3144,6 +3154,17 @@ class MainWindow:
         self.cmsTestButton.clicked.connect(self.test_cms_connection)
         self.cmsImportButton.clicked.connect(lambda: self.import_cms_products(update_only=False))
         self.cmsUpdateButton.clicked.connect(lambda: self.import_cms_products(update_only=True))
+
+        # CMS is an optional source for the main Product Catalogue. Keep its
+        # import/update actions beside installer scanning rather than on a separate
+        # user-facing "CMS Installs" page.
+        collection_tab = self.ui.productCatalogueTab
+        self.collectionImportCmsButton = collection_tab.findChild(QPushButton, "collectionImportCmsButton")
+        self.collectionUpdateCmsButton = collection_tab.findChild(QPushButton, "collectionUpdateCmsButton")
+        if self.collectionImportCmsButton is None or self.collectionUpdateCmsButton is None:
+            raise RuntimeError("Product Catalogue is missing the optional CMS import controls.")
+        self.collectionImportCmsButton.clicked.connect(lambda: self.import_cms_products(update_only=False))
+        self.collectionUpdateCmsButton.clicked.connect(lambda: self.import_cms_products(update_only=True))
 
         # These table sizing details are configured in code because QTableWidget's
         # per-section header sizing is not fully represented in Designer.
@@ -5569,8 +5590,8 @@ class MainWindow:
             grid.setViewMode(QListWidget.ViewMode.IconMode)
             grid.setResizeMode(QListWidget.ResizeMode.Adjust)
             grid.setMovement(QListWidget.Movement.Static)
-            grid.setIconSize(QSize(120, 120))
-            grid.setGridSize(QSize(170, 205))
+            grid.setIconSize(QSize(140, 140))
+            grid.setGridSize(QSize(190, 235))
             mode.currentIndexChanged.connect(stack.setCurrentIndex)
             mode.currentIndexChanged.connect(
                 lambda index, k=key: self.populate_thumbnail_grid(k) if index == 1 else None
@@ -5643,7 +5664,7 @@ class MainWindow:
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
             # Keep the item's actual size hint aligned with the configured grid
             # cell. Without this, IconMode can reposition items when icons load.
-            item.setSizeHint(QSize(170, 205))
+            item.setSizeHint(QSize(190, 235))
             grid.addItem(item)
         grid.setUpdatesEnabled(True)
         grid.viewport().update()
