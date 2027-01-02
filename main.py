@@ -4579,11 +4579,18 @@ class MainWindow:
                 (name, name.replace("\\", "/").casefold().lstrip("/"))
                 for name in members
             ]
-            product_files = [
+            # DAZ installers do not use one consistent filename for product
+            # metadata. Alongside Product.dsx, many use a product-specific name
+            # such as DAZ_3D_8603_..._DS.dsx under Runtime/Support.
+            support_files = [
                 (name, normalized)
                 for name, normalized in normalized_members
-                if normalized.endswith("/runtime/support/product.dsx")
-                or normalized == "runtime/support/product.dsx"
+                if normalized.endswith(".dsx")
+                and (
+                    "/runtime/support/" in f"/{normalized}"
+                    or normalized.startswith("runtime/support/")
+                )
+                and not normalized.endswith(("/supplement.dsx", "/manifest.dsx"))
             ]
             supplement_files = [
                 (name, normalized)
@@ -4598,12 +4605,31 @@ class MainWindow:
                 # Prefer the shortest path (usually the archive's canonical metadata file).
                 return sorted(candidates, key=lambda item: (item[1].count("/"), len(item[1]), item[1]))[0][0]
 
-            product_member = choose_member(product_files)
             supplement_member = choose_member(supplement_files)
-            product_values = (
-                MainWindow.xml_values(ET.fromstring(archive.read(product_member)))
-                if product_member else {}
-            )
+            # Choose the support DSX with the strongest product identity metadata,
+            # rather than assuming its filename is literally Product.dsx.
+            product_candidates = []
+            for member_name, normalized in support_files:
+                try:
+                    values = MainWindow.xml_values(ET.fromstring(archive.read(member_name)))
+                except ET.ParseError:
+                    continue
+                score = sum(bool(str(values.get(key, "") or "").strip()) for key in (
+                    "product", "productname", "storeid", "store", "storename",
+                    "vendor", "artist", "artists", "creator", "producttoken",
+                    "storeproductid", "globalid", "globalguid",
+                ))
+                # Prefer an explicit Product.dsx only when its metadata is equally rich.
+                explicit_name = int(normalized.rsplit("/", 1)[-1] == "product.dsx")
+                product_candidates.append((score, explicit_name, normalized.count("/"), len(normalized),
+                                           member_name, values))
+            if product_candidates:
+                _score, _explicit, _depth, _length, product_member, product_values = sorted(
+                    product_candidates,
+                    key=lambda item: (-item[0], -item[1], item[2], item[3], item[4].casefold()),
+                )[0]
+            else:
+                product_member, product_values = None, {}
             supplement_values = (
                 MainWindow.xml_values(ET.fromstring(archive.read(supplement_member)))
                 if supplement_member else {}
