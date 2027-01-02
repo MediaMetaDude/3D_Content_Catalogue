@@ -4785,9 +4785,11 @@ class MainWindow:
                     self.installerSummary.setText(
                         f"Reading installer metadata: {archive_index:,} of {len(archives):,}…"
                     )
-                self.ui.statusLabel.setText(
-                    f"Reading installer metadata: {archive_index:,} of {len(archives):,}…"
-                )
+                status_label = getattr(self.ui, "statusLabel", None)
+                if status_label is not None:
+                    status_label.setText(
+                        f"Reading installer metadata: {archive_index:,} of {len(archives):,}…"
+                    )
                 QApplication.processEvents()
             try:
                 metadata = self.read_installer_archive_metadata(archive_path)
@@ -4927,7 +4929,9 @@ class MainWindow:
         if hasattr(self, "installerReport") and hasattr(self, "installerSummary"):
             MainWindow._populate_installer_report(self, report)
             self.installerSummary.setText(summary)
-        self.ui.statusLabel.setText(summary)
+        status_label = getattr(self.ui, "statusLabel", None)
+        if status_label is not None:
+            status_label.setText(summary)
         self.refresh_all()
         self.refresh_stores()
         if show_message:
