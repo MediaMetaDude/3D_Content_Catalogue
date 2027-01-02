@@ -976,11 +976,10 @@ class ProductDialog(QDialog):
     def refresh_manual_installation_choice(self, product=None):
         """Restore and enable the manual installation selector according to catalogue mode."""
         owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
-        mode = owner._catalogue_mode() if owner is not None and hasattr(owner, "_catalogue_mode") else "cms_only"
-        manual_allowed = mode == "installer_only"
-        # A stored manual choice is irrelevant in modes where CMS is authoritative.
-        # Show Automatic in the selector without deleting the saved choice, so it can
-        # take effect again if the user switches back to a manual-status mode.
+        manual_allowed = True
+        # Manual installation status remains an optional fallback for products whose
+        # installation is not tracked reliably through CMS/DIM. Automatic removes
+        # the override and lets the CMS/DIM status rules apply.
         saved = (
             owner.get_manual_installation_status(product)
             if manual_allowed and owner is not None and product is not None
@@ -994,9 +993,8 @@ class ProductDialog(QDialog):
         self.ui.manualInstallationChoice.blockSignals(False)
         self.ui.manualInstallationChoice.setEnabled(manual_allowed)
         self.ui.manualInstallationChoice.setToolTip(
-            "Choose Installed or Not Installed. This choice is saved separately and survives imports."
-            if manual_allowed else
-            "CMS controls installation status in the selected catalogue mode."
+            "Optional manual status for users who do not track installation through CMS. "
+            "Choose Automatic to use CMS/DIM status when available."
         )
 
     def drop_thumbnail_files(self, paths):
@@ -1145,8 +1143,7 @@ class ProductDialog(QDialog):
         saved_product_rows = self.db.rows("SELECT * FROM products WHERE id=?", (pid,))
         if owner is not None and saved_product_rows and hasattr(owner, "set_manual_installation_status"):
             saved_product = saved_product_rows[0]
-            mode = owner._catalogue_mode()
-            manual_allowed = mode == "installer_only"
+            manual_allowed = True
             if manual_allowed:
                 selected_status = self.ui.manualInstallationChoice.currentData()
                 owner.set_manual_installation_status(
@@ -2407,21 +2404,16 @@ class MainWindow:
         return bool(token and token in self._dim_manifest_numbers())
 
     def product_is_installed_for_collection(self, product):
-        """Classify retained product records for Catalogue versus Product Collection."""
-        mode = self._catalogue_mode()
-        if mode == "installer_only":
-            return self.get_manual_installation_status(product) == 1
-
+        """Classify installed products using CMS/DIM where available and manual status as fallback."""
         has_cms_identity = (
             bool(str(product["cms_guid"] or "").strip())
             if "cms_guid" in product.keys() else False
         )
-        if not has_cms_identity:
-            return False
-
-        # A retained CMS name is not proof of installation. The matching DIM
-        # manifest is the installation signal, regardless of the CMS store row.
-        return self._has_dim_manifest(product)
+        # A matching DIM manifest is stronger evidence than a manual override.
+        if has_cms_identity and self._has_dim_manifest(product):
+            return True
+        manual_status = self.get_manual_installation_status(product)
+        return manual_status == 1 if manual_status is not None else False
 
     def installed_products(self):
         return [row for row in self.all_products() if self.product_is_installed_for_collection(row)]
@@ -3322,15 +3314,24 @@ class MainWindow:
             cache[key] = int(status)
 
     def installation_status_for_product(self, product):
-        """Apply the selected mode's CMS/manual installation-status rules."""
-        mode = self._catalogue_mode()
-        if mode == "installer_only":
-            manual = self.get_manual_installation_status(product)
-            return "✓ Installed" if manual == 1 else "✗ Not Installed" if manual == 0 else "✗ Not marked installed"
-        status = self.cms_installation_status(str(product["name"] or ""))
-        if status == "✓ Installed" and not self._has_dim_manifest(product):
-            return "✗ Not installed — DIM manifest missing"
-        return status
+        """Return CMS/DIM installation status, using a manual override when provided."""
+        manual = self.get_manual_installation_status(product)
+        has_cms_identity = (
+            bool(str(product["cms_guid"] or "").strip())
+            if "cms_guid" in product.keys() else False
+        )
+        if has_cms_identity:
+            status = self.cms_installation_status(str(product["name"] or ""))
+            if status == "✓ Installed" and self._has_dim_manifest(product):
+                return status
+            if manual is not None:
+                return "✓ Manually marked installed" if manual == 1 else "✗ Manually marked not installed"
+            if status == "✓ Installed":
+                return "✗ Not installed — DIM manifest missing"
+            return status
+        if manual is not None:
+            return "✓ Manually marked installed" if manual == 1 else "✗ Manually marked not installed"
+        return "Not tracked in DAZ CMS"
 
     def cms_installation_status(self, product_name):
         """Return installation status using DAZ CMS tblProduct.fldProductName.
