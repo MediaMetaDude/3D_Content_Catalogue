@@ -47,6 +47,13 @@
     </widget>
    </item>
    <item>
+    <layout class="QHBoxLayout" name="typeMappingsLayout">
+     <item><widget class="QLabel" name="typeMappingsSectionLabel"><property name="text"><string>Installer Type Mapping</string></property></widget></item>
+     <item><spacer name="typeMappingsSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+     <item><widget class="QPushButton" name="manageTypeMappingsButton"><property name="toolTip"><string>Map installer-folder names to catalogue Types and optional subtypes.</string></property><property name="text"><string>Manage Type Mappings…</string></property></widget></item>
+    </layout>
+   </item>
+   <item>
     <widget class="QLabel" name="tagsDisclaimer">
      <property name="frameShape">
       <enum>QFrame::Shape::StyledPanel</enum>
