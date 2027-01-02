@@ -2383,7 +2383,11 @@ class MainWindow:
         table.setSortingEnabled(True)
 
     def _dim_manifest_numbers(self):
-        """Return product numbers from manifests whose prefixes are configured in Stores."""
+        """Return product numbers found in DAZ Install Manager manifests.
+
+        Manifest filenames identify the product number and store prefix, so
+        installation detection must not depend on the optional Stores table.
+        """
         cached = getattr(self, "_dim_manifest_number_cache", None)
         if cached is not None:
             return cached
@@ -2391,19 +2395,12 @@ class MainWindow:
             "dim_manifest_root",
             r"C:\Users\Public\Documents\DAZ 3D\InstallManager\ManifestFiles",
         )).expanduser()
-        # Store prefixes are user-configurable; never assume a particular store prefix.
-        stores = self.db.rows("SELECT prefix FROM stores WHERE TRIM(prefix)<>''")
-        prefixes = {
-            str(row["prefix"] or "").strip().upper()
-            for row in stores
-            if str(row["prefix"] or "").strip()
-        }
         numbers = set()
-        if root.is_dir() and prefixes:
+        if root.is_dir():
             try:
                 for manifest_path in root.glob("*.dsx"):
                     parsed = self.parse_installer_stem(manifest_path.stem)
-                    if parsed and parsed["prefix"] in prefixes:
+                    if parsed:
                         numbers.add(parsed["number"])
             except OSError:
                 numbers = set()
