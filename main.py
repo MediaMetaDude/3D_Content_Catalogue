@@ -1649,8 +1649,7 @@ class MainWindow:
                         "Inside Scenes": {"type": "Environments", "subtype": "Interior"},
                         "Outside Scenes": {"type": "Environments", "subtype": "Exterior"}
                     },
-                    "maria_host": "localhost", "maria_port": 3306, "maria_user": "",
-                    "maria_password": "", "maria_database": "3d_content_catalogue"}
+                    }
         if SETTINGS_FILE.exists():
             try: defaults.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
             except Exception: pass
@@ -2642,11 +2641,7 @@ class MainWindow:
 
     def load_cms_category_cache(self):
         """Load only DAZ CMS category paths allowed by the user's root category list."""
-        metadata_db_path = (
-            Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
-            if self.settings.get("backend", "SQLite") == "SQLite"
-            else APP_DIR
-        ) / "metadata.sqlite3"
+        metadata_db_path = Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
         paths_by_token = {}
         paths_by_name = {}
         approved_paths = {}
