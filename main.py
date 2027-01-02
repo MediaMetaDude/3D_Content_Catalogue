@@ -603,13 +603,8 @@ def thumbnail_cache_directory():
         settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8")) if SETTINGS_FILE.is_file() else {}
     except (OSError, ValueError, TypeError):
         settings = {}
-    if settings.get("backend", "SQLite") == "SQLite":
-        db_path = Path(settings.get("sqlite_path") or DEFAULT_DB).expanduser()
-        catalogue_folder = db_path.parent
-    else:
-        # MariaDB has no local database file; use the application's local data folder.
-        catalogue_folder = APP_DIR
-    return catalogue_folder / "cache" / "thumbnails"
+    db_path = Path(settings.get("sqlite_path") or DEFAULT_DB).expanduser()
+    return db_path.parent / "cache" / "thumbnails"
 
 
 def thumbnail_cache_path_for_source(path, size=120, radius=12):
@@ -867,9 +862,7 @@ class ProductDialog(QDialog):
     def _metadata_store_path(self):
         owner = getattr(self.ui, "main_controller", None) or getattr(self, "main_window", None)
         settings = getattr(owner, "settings", {}) if owner is not None else {}
-        if settings.get("backend", "SQLite") == "SQLite":
-            return Path(settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
-        return APP_DIR / "metadata.sqlite3"
+        return Path(settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
 
     def _merge_existing_product_tags(self, catalogue_tags, product_name, creator, token):
         """Prepopulate Edit Product with active catalogue, CMS and manual tags."""
@@ -1424,11 +1417,7 @@ class ProductDetailsDialog:
 
 
     def _metadata_store_path(self):
-        return (
-            Path(self.controller.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
-            if self.controller.settings.get("backend", "SQLite") == "SQLite"
-            else APP_DIR
-        ) / "metadata.sqlite3"
+        return Path(self.controller.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
 
     def _load_product_tag_data(self, product):
         from metadata import MetadataStore
@@ -1996,8 +1985,6 @@ class MainWindow:
                 return
 
             def table_columns(table):
-                if self.settings.get("backend", "SQLite") == "MariaDB":
-                    return {str(row["Field"]) for row in self.db.rows("SHOW COLUMNS FROM " + table)}
                 return {str(row["name"]) for row in self.db.rows("PRAGMA table_info(" + table + ")")}
 
             product_cols = table_columns("products")
@@ -2262,10 +2249,7 @@ class MainWindow:
         if self._catalogue_tag_cache is not None:
             return self._catalogue_tag_cache
 
-        metadata_db_path = (
-            Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
-            if self.settings.get("backend", "SQLite") == "SQLite" else APP_DIR
-        ) / "metadata.sqlite3"
+        metadata_db_path = Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
         cache = {}
         rejected_tags = {}
         user_tags = {}
@@ -2536,10 +2520,7 @@ class MainWindow:
 
     def _metadata_search_keys(self, term):
         """Return metadata product keys whose CMS categories/keywords or manual tags match."""
-        metadata_db_path = (
-            Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
-            if self.settings.get("backend", "SQLite") == "SQLite" else APP_DIR
-        ) / "metadata.sqlite3"
+        metadata_db_path = Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
         if not metadata_db_path.is_file() or not term:
             return set()
         connection = None
@@ -3712,11 +3693,7 @@ class MainWindow:
             cms_metadata_by_token = {}
             cms_main_type_by_token = {}
             cms_main_type_by_name = {}
-            metadata_db_path = (
-                Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent
-                if self.settings.get("backend", "SQLite") == "SQLite"
-                else APP_DIR
-            ) / "metadata.sqlite3"
+            metadata_db_path = Path(self.settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
             try:
                 from metadata import MetadataStore, read_product_metadata
 
