@@ -4754,7 +4754,7 @@ class MainWindow:
         products = [
             dict(row) for row in self.db.rows(
                 "SELECT id, name, store, store_product_id, store_prefix, creator, category, "
-                "category_subtype, description, installer_global_id FROM products "
+                "category_subtype, description, installer_global_id, thumbnail_path FROM products "
                 "WHERE UPPER(TRIM(name)) <> 'LOCAL USER' ORDER BY name COLLATE NOCASE"
             )
         ]
@@ -4844,6 +4844,7 @@ class MainWindow:
                     "category": "", "category_subtype": "",
                     "description": metadata["description"],
                     "installer_global_id": metadata["installer_global_id"],
+                    "thumbnail_path": str(metadata.get("thumbnail_path") or ""),
                 }
                 products.append(product)
                 status = "Imported from installer metadata"
