@@ -874,7 +874,7 @@ class ProductDialog(QDialog):
         return Path(settings.get("sqlite_path") or DEFAULT_DB).expanduser().parent / "metadata.sqlite3"
 
     def _merge_existing_product_tags(self, catalogue_tags, product_name, creator, token):
-        """Prepopulate Edit Product with active catalogue, CMS and manual tags."""
+        """Prepopulate Edit Product with accepted catalogue and user-managed tags."""
         from metadata import MetadataStore
         values = []
         seen = set()
@@ -918,8 +918,6 @@ class ProductDialog(QDialog):
             values.append(tag)
 
         for value in re.split(r"[,;]", str(catalogue_tags or "")):
-            add(value)
-        for value in metadata.get("cms_keywords", []):
             add(value)
         for value in metadata.get("user_tags", []):
             add(value)
@@ -1102,14 +1100,15 @@ class ProductDialog(QDialog):
         )
         if self.product_id:
             # Capture the metadata key before editing the product identity fields.
-            old_rows = self.db.rows("SELECT store_product_id FROM products WHERE id=?", (self.product_id,))
+            old_rows = self.db.rows("SELECT store_product_id, tags FROM products WHERE id=?", (self.product_id,))
             old_token = str(old_rows[0]["store_product_id"] or "").strip() if old_rows else ""
+            old_tags = str(old_rows[0]["tags"] or "") if old_rows else ""
             self.db.execute("""UPDATE products SET name=?,creator=?,store=?,store_product_id=?,
                 store_prefix=?,category=?,tags=?,thumbnail_path=?,description=?,store_url=?,store_url_status=? WHERE id=?""",
                 values + (self.product_id,))
             self.db.execute("DELETE FROM archives WHERE product_id=?", (self.product_id,))
             pid = self.product_id
-            self._sync_saved_product_tags(pid, old_token, values[6])
+            self._sync_saved_product_tags(pid, old_token, values[6], old_tags=old_tags)
         else:
             if self.check_duplicate(name, values[2], values[3]):
                 answer = QMessageBox.question(self, "Possible duplicate", "A product with a matching store/product ID or similar name may already exist. Save anyway?")
@@ -1142,8 +1141,8 @@ class ProductDialog(QDialog):
         else:
             self.ui.accept()
 
-    def _sync_saved_product_tags(self, product_id, old_token, tags_text):
-        """Persist Edit Product tag removals against CMS and user-tag sources."""
+    def _sync_saved_product_tags(self, product_id, old_token, tags_text, old_tags=""):
+        """Persist accepted tags and removals without treating every CMS suggestion as selected."""
         from metadata import MetadataStore
 
         selected = {tag.casefold(): tag for tag in normalize_user_tags(tags_text).split(",") if tag.strip()}
@@ -1165,9 +1164,13 @@ class ProductDialog(QDialog):
                     "SELECT tag FROM user_tags WHERE product_key=?", (key,)
                 ).fetchall()
             ]
-            cms_folded = {tag.casefold() for tag in cms_tags}
+            previously_selected = {tag.casefold() for tag in self._split_product_tags(old_tags)}
             with store.connection:
+                # Only update CMS decisions for tags actually present in the previous
+                # Catalogue tag list. Other CMS keywords remain suggestions.
                 for tag in cms_tags:
+                    if tag.casefold() not in previously_selected:
+                        continue
                     if tag.casefold() in selected:
                         store.connection.execute(
                             "DELETE FROM tag_review_decisions WHERE product_key=? AND tag=? COLLATE NOCASE",
@@ -1188,8 +1191,7 @@ class ProductDialog(QDialog):
                             (key, tag),
                         )
                 for tag in selected.values():
-                    if tag.casefold() not in cms_folded:
-                        store.add_user_tag(key, tag)
+                    store.add_user_tag(key, tag)
         finally:
             if store is not None:
                 store.close()
@@ -1359,30 +1361,22 @@ class ProductDetailsDialog:
         self.metadata.setPlainText("\n".join(metadata_lines))
         manual_tags, cms_keywords, vocabulary, rejected_tags = self._load_product_tag_data(product)
         rejected_folded = {tag.casefold() for tag in rejected_tags}
-        # A rejection saved in the Tags tab applies across every display source.
-        # The catalogue's legacy tags field can retain old copies, so filter it too.
-        cms_keywords = [tag for tag in cms_keywords if tag.casefold() not in rejected_folded]
+        manual_folded = {tag.casefold() for tag in manual_tags}
+        cms_folded = {tag.casefold() for tag in cms_keywords}
+        # Product Details shows accepted Catalogue tags only. CMS keywords remain
+        # available as suggestions in the Tags tab, not as automatically displayed tags.
         catalogue_tags = [
             tag for tag in self.controller._split_product_tags(product["tags"])
             if tag.casefold() not in rejected_folded
+            and (tag.casefold() not in cms_folded or tag.casefold() in manual_folded)
         ]
-        tag_lines = []
-        if cms_keywords:
-            tag_lines.append("DAZ CMS keywords:")
-            tag_lines.extend(f"  • {tag}" for tag in cms_keywords)
-        if catalogue_tags:
-            if tag_lines:
-                tag_lines.append("")
-            tag_lines.append("Catalogue tags:")
-            tag_lines.extend(f"  • {tag}" for tag in catalogue_tags)
-        if manual_tags:
-            if tag_lines:
-                tag_lines.append("")
-            tag_lines.append("Your manual tags:")
-            tag_lines.extend(f"  • {tag}" for tag in manual_tags)
-        if not tag_lines:
-            tag_lines.append("—")
-        self.tags.setPlainText("\n".join(tag_lines))
+        tag_values = []
+        tag_seen = set()
+        for tag in catalogue_tags + manual_tags:
+            if tag.casefold() not in tag_seen:
+                tag_seen.add(tag.casefold())
+                tag_values.append(tag)
+        self.tags.setPlainText("\n".join(f"  • {tag}" for tag in tag_values) if tag_values else "—")
         self.tag_picker.blockSignals(True)
         current_tag = self.tag_picker.currentText()
         self.tag_picker.clear()
@@ -1458,22 +1452,22 @@ class ProductDetailsDialog:
 
     def remove_manual_tag(self):
         key = self._selected_product_key()
-        manual = []
-        in_manual = False
-        for line in self.tags.toPlainText().splitlines():
-            if line == "Your manual tags:":
-                in_manual = True
-                continue
-            if line == "DAZ CMS keywords:":
-                in_manual = False
-            if in_manual and line.startswith("  • "):
-                manual.append(line[4:])
+        from metadata import MetadataStore
+        store = MetadataStore(self._metadata_store_path())
+        try:
+            manual = [
+                str(row[0]) for row in store.connection.execute(
+                    "SELECT tag FROM user_tags WHERE product_key=? ORDER BY tag COLLATE NOCASE",
+                    (key,),
+                ).fetchall()
+            ]
+        finally:
+            store.close()
         if not manual:
             return
-        tag, ok = QInputDialog.getItem(self.ui, "Remove Manual Tag", "Choose a manual tag to remove:", manual, 0, False)
+        tag, ok = QInputDialog.getItem(self.ui, "Remove Manual Tag", "Choose a user-managed tag to remove:", manual, 0, False)
         if not ok or not tag:
             return
-        from metadata import MetadataStore
         store = MetadataStore(self._metadata_store_path())
         try:
             store.remove_user_tag(key, tag)
@@ -2268,6 +2262,7 @@ class MainWindow:
         cache = {}
         rejected_tags = {}
         user_tags = {}
+        cms_tags = {}
         if metadata_db_path.is_file():
             connection = None
             try:
@@ -2281,17 +2276,11 @@ class MainWindow:
                 ).fetchall()
                 for product_key, tag in user_tag_rows:
                     user_tags.setdefault(str(product_key), set()).add(str(tag).casefold())
+                cms_rows = connection.execute("SELECT product_key, keyword FROM cms_keywords").fetchall()
+                for product_key, tag in cms_rows:
+                    cms_tags.setdefault(str(product_key), set()).add(str(tag).strip().casefold())
                 rows = connection.execute(
-                    """SELECT product_key, tag FROM (
-                           SELECT k.product_key, k.keyword AS tag
-                           FROM cms_keywords k
-                           LEFT JOIN tag_review_decisions rd
-                             ON rd.product_key = k.product_key AND rd.tag = k.keyword COLLATE NOCASE
-                           WHERE rd.decision IS NULL OR rd.decision != 'rejected'
-                           UNION
-                           SELECT product_key, tag FROM user_tags
-                       )
-                       ORDER BY product_key, tag COLLATE NOCASE"""
+                    "SELECT product_key, tag FROM user_tags ORDER BY product_key, tag COLLATE NOCASE"
                 ).fetchall()
                 for product_key, tag in rows:
                     key = str(product_key or "").strip()
@@ -2309,6 +2298,7 @@ class MainWindow:
         self._catalogue_tag_cache = cache
         self._catalogue_rejected_tags = rejected_tags
         self._catalogue_user_tags = user_tags
+        self._catalogue_cms_tags = cms_tags
         return cache
 
     def _display_tags_for_product(self, rowdata):
@@ -2320,9 +2310,11 @@ class MainWindow:
         keys = ([f"daz:{token}"] if token else []) + [f"catalogue:{int(rowdata['id'])}"]
         rejected = set()
         explicit_user_tags = set()
+        cms_tags = set()
         for key in keys:
             rejected.update(getattr(self, "_catalogue_rejected_tags", {}).get(key, set()))
             explicit_user_tags.update(getattr(self, "_catalogue_user_tags", {}).get(key, set()))
+            cms_tags.update(getattr(self, "_catalogue_cms_tags", {}).get(key, set()))
         # A user may deliberately add a tag with the same wording as a rejected
         # CMS suggestion. Their explicit tag wins; the rejection only suppresses
         # the CMS/legacy copy, not the user's own tag.
@@ -2334,9 +2326,12 @@ class MainWindow:
                 seen.add(tag.casefold())
                 values.append(tag)
 
-        # The legacy products.tags field can contain stale CMS suggestions. A
-        # persisted rejection must take priority over those older copies too.
+        # The legacy products.tags field may contain old copies of CMS suggestions.
+        # Treat those as suggestions unless the user explicitly saved the same tag.
         for tag in self._split_product_tags(rowdata["tags"]):
+            folded = tag.casefold()
+            if folded in cms_tags and folded not in explicit_user_tags:
+                continue
             add(tag)
         for key in keys:
             for tag in cache.get(key, []):
