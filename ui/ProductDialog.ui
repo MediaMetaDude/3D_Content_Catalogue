@@ -236,10 +236,10 @@
           </size>
          </property>
          <property name="toolTip">
-          <string>Generate, test, or save this product URL</string>
+          <string>Generate a suggested URL; review it and click Save Product to store it.</string>
          </property>
          <property name="text">
-          <string>URL Actions ▾</string>
+          <string>Generate URL</string>
          </property>
         </widget>
        </item>
