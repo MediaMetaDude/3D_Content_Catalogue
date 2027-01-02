@@ -928,12 +928,9 @@ class ProductDialog(QDialog):
             self.ui.editStoreUrlStatusLabel,
         ):
             url_widget.setVisible(bool(product_id))
-        url_menu = QMenu(self.ui.editStoreUrlActionsButton)
-        url_menu.setMinimumWidth(190)
-        url_menu.addAction("Check / Make URL", self.build_store_url)
-        url_menu.addAction("Test URL", self.open_store_url)
-        url_menu.addAction("Save URL", self.save_store_url)
-        self.ui.editStoreUrlActionsButton.setMenu(url_menu)
+        self.ui.editStoreUrlActionsButton.setText("Generate URL")
+        self.ui.editStoreUrlActionsButton.setMenu(None)
+        self.ui.editStoreUrlActionsButton.clicked.connect(self.build_store_url)
         self.ui.removeArchiveButton.clicked.connect(self.remove_archive)
         self.ui.cancelButton.clicked.connect(self.ui.reject)
         self.ui.saveProductButton.clicked.connect(self.save)
@@ -1161,7 +1158,7 @@ class ProductDialog(QDialog):
             self.ui.editStoreUrlStatusLabel.setText("No safe URL generated — enter a verified URL if known.")
             return
         self.ui.editStoreUrlEdit.setText(url)
-        self.ui.editStoreUrlStatusLabel.setText("Suggested URL — Please verify the page before saving.")
+        self.ui.editStoreUrlStatusLabel.setText("Generated URL — review or edit it, then click Save Product to store it.")
 
     def open_store_url(self):
         url = self.ui.editStoreUrlEdit.text().strip()
@@ -1197,14 +1194,17 @@ class ProductDialog(QDialog):
             name, self.ui.creatorEdit.text().strip(), self.ui.storeEdit.text().strip(),
             self.ui.storeProductIdEdit.text().strip(), self.ui.storePrefixEdit.text().strip().upper(),
             self.ui.categoryEdit.text().strip(), normalize_user_tags(self.ui.tagsEdit.text()),
-            self.ui.thumbnailPathEdit.text().strip(), self.ui.descriptionEdit.toPlainText().strip()
+            self.ui.thumbnailPathEdit.text().strip(), self.ui.descriptionEdit.toPlainText().strip(),
+            self.ui.editStoreUrlEdit.text().strip(),
+            "Saved by user — not verified" if self.ui.editStoreUrlEdit.text().strip() else None,
         )
         if self.product_id:
             # Capture the metadata key before editing the product identity fields.
             old_rows = self.db.rows("SELECT store_product_id FROM products WHERE id=?", (self.product_id,))
             old_token = str(old_rows[0]["store_product_id"] or "").strip() if old_rows else ""
             self.db.execute("""UPDATE products SET name=?,creator=?,store=?,store_product_id=?,
-                store_prefix=?,category=?,tags=?,thumbnail_path=?,description=? WHERE id=?""", values + (self.product_id,))
+                store_prefix=?,category=?,tags=?,thumbnail_path=?,description=?,store_url=?,store_url_status=? WHERE id=?""",
+                values + (self.product_id,))
             self.db.execute("DELETE FROM archives WHERE product_id=?", (self.product_id,))
             pid = self.product_id
             self._sync_saved_product_tags(pid, old_token, values[6])
@@ -1214,8 +1214,8 @@ class ProductDialog(QDialog):
                 if answer != QMessageBox.StandardButton.Yes:
                     return
             self.db.execute("""INSERT INTO products
-                (name,creator,store,store_product_id,store_prefix,category,tags,thumbnail_path,description)
-                VALUES (?,?,?,?,?,?,?,?,?)""", values)
+                (name,creator,store,store_product_id,store_prefix,category,tags,thumbnail_path,description,store_url,store_url_status)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)""", values)
             row = self.db.rows("SELECT id FROM products ORDER BY id DESC LIMIT 1")[0]
             pid = row["id"]
         for path in self.archives:
@@ -1644,8 +1644,23 @@ class MainWindow:
         self.ui.collectionSearchEdit.returnPressed.connect(self.search_product_collection)
         self.ui.collectionClearButton.clicked.connect(self.clear_product_collection_search)
         self.ui.collectionRefreshButton.clicked.connect(self.refresh_product_collection)
-        self.ui.addProductButton.clicked.connect(self.add_product)
-        self.ui.deleteProductButton.clicked.connect(self.delete_product)
+        collection_tab = self.ui.productCatalogueTab
+        self.collectionAddProductButton = collection_tab.findChild(QPushButton, "collectionAddProductButton")
+        self.collectionDeleteProductButton = collection_tab.findChild(QPushButton, "collectionDeleteProductButton")
+        self.collectionSortByNameButton = collection_tab.findChild(QPushButton, "collectionSortByName")
+        self.collectionSortByStoreButton = collection_tab.findChild(QPushButton, "collectionSortByStore")
+        self.collectionSortByVendorButton = collection_tab.findChild(QPushButton, "collectionSortByVendor")
+        if any(button is None for button in (
+            self.collectionAddProductButton, self.collectionDeleteProductButton,
+            self.collectionSortByNameButton, self.collectionSortByStoreButton,
+            self.collectionSortByVendorButton,
+        )):
+            raise RuntimeError("Product Catalogue is missing one or more catalogue-management buttons.")
+        self.collectionAddProductButton.clicked.connect(self.add_product)
+        self.collectionDeleteProductButton.clicked.connect(self.delete_product)
+        self.collectionSortByNameButton.clicked.connect(lambda: self.sort_catalogue_results("name"))
+        self.collectionSortByStoreButton.clicked.connect(lambda: self.sort_catalogue_results("store"))
+        self.collectionSortByVendorButton.clicked.connect(lambda: self.sort_catalogue_results("creator"))
         # Use the row-based cellDoubleClicked signal so opening a product does
         # not depend on currentIndex/currentRow being updated in time.
         self.ui.productsTable.cellDoubleClicked.connect(
@@ -1673,7 +1688,6 @@ class MainWindow:
         self.ui.importSetupButton.clicked.connect(self.import_setup)
         self.ui.exportCatalogueButton.clicked.connect(self.export_catalogue)
         self.ui.importCatalogueButton.clicked.connect(self.import_catalogue)
-        self.ui.testConnectionButton.clicked.connect(self.test_connection)
         self.ui.themeCombo.currentIndexChanged.connect(self.apply_theme)
         self.add_product_tab()
         self.add_cms_import_tab()
@@ -1681,21 +1695,12 @@ class MainWindow:
         self.add_installer_tab()
         self.add_thumbnail_cache_tab()
         self.add_tags_tab()
-        self.setup_product_details_panel()
         self.add_view_switches()
         self.setup_product_collection_details_panel()
-        self.ui.productsTable.itemSelectionChanged.connect(self.update_product_details_from_table)
         self.ui.collectionProductsTable.itemSelectionChanged.connect(
             self.update_collection_product_details_from_table
         )
-        self.ui.backendCombo.currentIndexChanged.connect(self.backend_changed)
-        self.ui.mariaPortDecreaseButton.clicked.connect(lambda: self.adjust_maria_port(-1))
-        self.ui.mariaPortIncreaseButton.clicked.connect(lambda: self.adjust_maria_port(1))
-        from PySide6.QtGui import QIntValidator
-        self.ui.mariaPortSpin.setValidator(QIntValidator(1, 65535, self.ui.mariaPortSpin))
-        self.ui.mariaPortSpin.setMaxLength(5)
         self.fill_settings()
-        self.backend_changed()
         self.refresh_all()
         self.fill_table(self.ui.advancedResultsTable, [])
         self.fill_table(self.ui.browseResultsTable, [])
@@ -1737,8 +1742,9 @@ class MainWindow:
         if SETTINGS_FILE.exists():
             try: defaults.update(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
             except Exception: pass
-        if str(defaults.get("catalogue_mode", "cms_only")) not in ("cms_only", "installer_only"):
-            defaults["catalogue_mode"] = "cms_only"
+        # CMS import and installer discovery are independent workflows, not mutually exclusive modes.
+        defaults["backend"] = "SQLite"
+        defaults["catalogue_mode"] = "cms_only"
         return defaults
 
     def run_first_run_setup(self):
@@ -1862,70 +1868,20 @@ class MainWindow:
 
     def fill_settings(self):
         saved_theme = str(self.settings.get("theme", "Light"))
-        # Migrate previous theme names to the new two-choice selector.
-        if saved_theme in ("Light", "Dark"):
-            saved_theme = "Dark"
-        elif saved_theme not in ("Light", "Dark"):
+        if saved_theme not in ("Light", "Dark"):
             saved_theme = "Light"
         self.ui.themeCombo.setCurrentText(saved_theme)
-        if hasattr(self.ui, "catalogueModeCombo"):
-            combo = self.ui.catalogueModeCombo
-            saved_mode = str(self.settings.get("catalogue_mode", "cms_only"))
-            if saved_mode not in ("cms_only", "installer_only"):
-                saved_mode = "cms_only"
-            mode_index = combo.findData(saved_mode)
-            if mode_index < 0:
-                # QUiLoader may expose Designer userData as an item index/value.
-                saved_label = "Installer Files Only" if saved_mode == "installer_only" else "CMS Only"
-                mode_index = combo.findText(saved_label, Qt.MatchFlag.MatchFixedString)
-            combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
-        self.ui.backendCombo.setCurrentText(self.settings.get("backend", "SQLite"))
-        self.ui.sqlitePathEdit.setText(self.settings.get("sqlite_path", str(DEFAULT_DB)))
-        self.ui.mariaHostEdit.setText(self.settings.get("maria_host", "localhost"))
-        try:
-            port = max(1, min(65535, int(self.settings.get("maria_port", 3306))))
-        except (TypeError, ValueError):
-            port = 3306
-        self.ui.mariaPortSpin.setText(str(port))
-
-    def maria_port_value(self):
-        try:
-            return max(1, min(65535, int(self.ui.mariaPortSpin.text())))
-        except (TypeError, ValueError):
-            return 3306
-
-    def adjust_maria_port(self, delta):
-        self.ui.mariaPortSpin.setText(
-            str(max(1, min(65535, self.maria_port_value() + delta)))
-        )
+        self.ui.sqlitePathEdit.setText(str(self.settings.get("sqlite_path", DEFAULT_DB)))
 
     def collect_settings(self):
-        # Some .ui loaders do not reliably expose per-item userData. Fall back to
-        # the visible label so "Installer files only" cannot silently save the
-        # default mode when currentData() is empty.
-        mode = self.settings.get("catalogue_mode", "cms_only")
-        if hasattr(self.ui, "catalogueModeCombo"):
-            mode_data = self.ui.catalogueModeCombo.currentData()
-            if str(mode_data or "") in ("cms_only", "installer_only"):
-                mode = str(mode_data)
-            else:
-                selected_label = self.ui.catalogueModeCombo.currentText().strip().casefold()
-                if selected_label == "cms only":
-                    mode = "cms_only"
-                elif selected_label == "installer files only":
-                    mode = "installer_only"
-
         return {
-            "theme": self.ui.themeCombo.currentText(),
-            "backend": self.ui.backendCombo.currentText(),
+            "theme": self.ui.themeCombo.currentText() or "Light",
+            "backend": "SQLite",
             "sqlite_path": self.ui.sqlitePathEdit.text().strip() or str(DEFAULT_DB),
-            "maria_host": self.ui.mariaHostEdit.text().strip() or "localhost",
-            "maria_port": self.maria_port_value(),
-            "maria_user": self.ui.mariaUserEdit.text().strip(),
-            "maria_password": self.ui.mariaPasswordEdit.text(),
-            "maria_database": self.ui.mariaDatabaseEdit.text().strip() or "3d_content_catalogue",
-            "catalogue_mode": mode,
-            "installer_root": self.installerRootEdit.text().strip() if hasattr(self, "installerRootEdit") else self.settings.get("installer_root", ""),
+            "catalogue_mode": "cms_only",
+            "installer_root": self.installerRootEdit.text().strip()
+                if hasattr(self, "installerRootEdit")
+                else self.settings.get("installer_root", ""),
         }
 
     @staticmethod
@@ -2004,22 +1960,6 @@ class MainWindow:
         self.productDetailsTitle.setStyleSheet(title_style)
         if hasattr(self, "productDetailsHint") and self.productDetailsHint is not None:
             self.productDetailsHint.setStyleSheet(hint_style)
-
-    def backend_changed(self, *_):
-        maria = self.ui.backendCombo.currentText() == "MariaDB"
-        # Find the composite wrapper by object name. QUiLoader does not
-        # consistently expose nested container widgets as Python attributes.
-        # Keep the child controls enabled/disabled explicitly as well.
-        maria_port_control = self.ui.findChild(QWidget, "mariaPortControl")
-        if maria_port_control is not None:
-            maria_port_control.setEnabled(maria)
-        for name in (
-            "mariaHostEdit", "mariaPortSpin", "mariaPortDecreaseButton",
-            "mariaPortIncreaseButton", "mariaUserEdit", "mariaPasswordEdit",
-            "mariaDatabaseEdit",
-        ):
-            getattr(self.ui, name).setEnabled(maria)
-        self.ui.sqlitePathEdit.setEnabled(not maria)
 
     def _json_rows(self, table):
         """Return a JSON-safe snapshot of a catalogue table."""
@@ -2304,55 +2244,28 @@ class MainWindow:
             )
 
     def save_settings(self):
-        # This button saves ordinary application preferences only. Database
-        # options are committed exclusively by Save & Test DB.
         collected = self.collect_settings()
-        database_keys = {
-            "backend", "sqlite_path", "maria_host", "maria_port",
-            "maria_user", "maria_password", "maria_database",
-        }
         new = dict(self.settings)
-        new.update({key: value for key, value in collected.items() if key not in database_keys})
-        try:
-            self._write_settings_file(new)
-        except Exception as exc:
-            QMessageBox.critical(self.ui, "Could not save settings", str(exc))
-            return
+        new.update(collected)
+        new["backend"] = "SQLite"
+        new["catalogue_mode"] = "cms_only"
 
-        mode_changed = str(self.settings.get("catalogue_mode", "cms_only")) != str(
-            new.get("catalogue_mode", "cms_only")
+        path_changed = str(new.get("sqlite_path") or DEFAULT_DB) != str(
+            self.settings.get("sqlite_path") or DEFAULT_DB
         )
-        self.settings = new
-        thumbnail_cache_directory.cache_clear()
-        if mode_changed:
-            self._installed_cms_names = None
-            self._dim_manifest_number_cache = None
-            self._manual_installation_status_cache = None
-            self.refresh_all()
-            if self._catalogue_mode() != "installer_only":
-                self.preload_cms_installation_cache()
-        self.ui.statusLabel.setText("Application settings saved.")
-        QMessageBox.information(
-            self.ui, "Settings saved",
-            "Theme, catalogue data source and other application settings have been saved. "
-            "Database options are saved separately with Save & Test DB."
-        )
-
-    def test_connection(self):
-        # Save/test database configuration only; preserve the last saved theme,
-        # catalogue mode and other application preferences.
-        collected = self.collect_settings()
-        database_keys = (
-            "backend", "sqlite_path", "maria_host", "maria_port",
-            "maria_user", "maria_password", "maria_database",
-        )
-        new = dict(self.settings)
-        new.update({key: collected[key] for key in database_keys})
         new_db = None
+        if path_changed:
+            try:
+                new_db = Database(new)
+            except Exception as exc:
+                QMessageBox.critical(
+                    self.ui, "Could not open SQLite database",
+                    "The selected database could not be opened. The current connection and saved settings were left unchanged.\n\n"
+                    + str(exc)
+                )
+                return
+
         try:
-            # Do not replace the live connection or persist anything until the
-            # candidate connection and settings-file write have both succeeded.
-            new_db = Database(new)
             self._write_settings_file(new)
         except Exception as exc:
             if new_db is not None:
@@ -2360,34 +2273,26 @@ class MainWindow:
                     new_db.close()
                 except Exception:
                     pass
-            QMessageBox.critical(self.ui, "Connection failed", str(exc))
+            QMessageBox.critical(self.ui, "Could not save settings", str(exc))
             return
 
-        old_db = self.db
-        self.db = new_db
+        if new_db is not None:
+            old_db = self.db
+            self.db = new_db
+            try:
+                old_db.close()
+            except Exception:
+                pass
+
         self.settings = new
-        try:
-            old_db.close()
-        except Exception:
-            pass
         thumbnail_cache_directory.cache_clear()
-        try:
-            self.refresh_all()
-            self.refresh_stores()
-            self.backend_changed()
-        except Exception as exc:
-            QMessageBox.critical(
-                self.ui, "Database connected; refresh failed",
-                "The database connection and database settings were saved, but the UI refresh failed. "
-                "Please report this message.\n\n" + str(exc)
-            )
-            return
-
-        self.ui.statusLabel.setText("Database options saved and connection successful. Existing records are not migrated.")
-        QMessageBox.information(
-            self.ui, "Database connection successful",
-            "Database options saved and connected successfully. Existing records in another backend are not copied."
-        )
+        self._installed_cms_names = None
+        self._dim_manifest_number_cache = None
+        self._manual_installation_status_cache = None
+        self.refresh_all()
+        self.preload_cms_installation_cache()
+        self.ui.statusLabel.setText("Application settings saved.")
+        QMessageBox.information(self.ui, "Settings saved", "Application settings saved successfully.")
 
     def setup_table(self, table):
         table.setColumnCount(len(self.HEADERS))
@@ -2726,7 +2631,6 @@ class MainWindow:
         self.ui.categoryCombo.blockSignals(False)
         self.refresh_browse_subtypes(rows)
         self.refresh_stores()
-        self.backend_changed()
         tags_controller = getattr(self, "tags_tab_controller", None)
         if tags_controller is not None:
             tags_controller.refresh_products()
@@ -3240,12 +3144,15 @@ class MainWindow:
         self.cmsPasswordEdit = widget(QLineEdit, "cmsPasswordEdit")
         self.cmsSaveButton = widget(QPushButton, "cmsSaveButton")
         self.cmsTestButton = widget(QPushButton, "cmsTestButton")
-        self.cmsImportButton = widget(QPushButton, "cmsImportButton")
-        self.cmsUpdateButton = widget(QPushButton, "cmsUpdateButton")
         self.cmsSummary = widget(QLabel, "cmsSummary")
+        self.cmsImportButton = self.ui.dazCMSTab.findChild(QPushButton, "cmsImportProductsButton")
+        self.cmsUpdateButton = self.ui.dazCMSTab.findChild(QPushButton, "cmsUpdateProductsButton")
+        if self.cmsImportButton is None or self.cmsUpdateButton is None:
+            raise RuntimeError("Daz CMS Installs is missing the Import or Update button.")
         self.cmsReport = widget(QTableWidget, "cmsReport")
 
-        self.cmsHostEdit.setText(str(self.settings.get("cms_host", "localhost")))
+        self.cmsHostEdit.setText("localhost")
+        self.cmsHostEdit.setReadOnly(True)
         try:
             cms_port = max(1, min(65535, int(self.settings.get("cms_port", 17237))))
         except (TypeError, ValueError):
@@ -3253,10 +3160,12 @@ class MainWindow:
         self.cmsPortEdit.setText(str(cms_port))
         self.cmsPortEdit.setValidator(QIntValidator(1, 65535, self.cmsPortEdit))
         self.cmsPortEdit.setMaxLength(5)
-        self.cmsDatabaseEdit.setText(str(self.settings.get("cms_database", "Content")))
-        self.cmsSchemaEdit.setText(str(self.settings.get("cms_schema", "dzcontent")))
-        self.cmsUserEdit.setText(str(self.settings.get("cms_user", "dzcms")))
-        self.cmsPasswordEdit.setText(str(self.settings.get("cms_password", "")))
+        self.cmsDatabaseEdit.setText("Content")
+        self.cmsSchemaEdit.setText("dzcontent")
+        self.cmsUserEdit.setText("dzcms")
+        self.cmsPasswordEdit.setText("")
+        for fixed_field in (self.cmsDatabaseEdit, self.cmsSchemaEdit, self.cmsUserEdit, self.cmsPasswordEdit):
+            fixed_field.setReadOnly(True)
 
         self.cmsPortDecreaseButton.clicked.connect(lambda: self.adjust_cms_port(-1))
         self.cmsPortIncreaseButton.clicked.connect(lambda: self.adjust_cms_port(1))
@@ -3267,18 +3176,7 @@ class MainWindow:
 
         # These table sizing details are configured in code because QTableWidget's
         # per-section header sizing is not fully represented in Designer.
-        self.cmsReport.setSortingEnabled(True)
-        self.cmsReport.horizontalHeader().setSortIndicatorShown(True)
-        self.cmsReport.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.cmsReport.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        cms_header = self.cmsReport.horizontalHeader()
-        cms_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        cms_header.setStretchLastSection(False)
-        cms_header.setMinimumSectionSize(55)
-        self.cmsReport.setColumnWidth(0, 260)
-        self.cmsReport.setColumnWidth(1, 100)
-        self.cmsReport.setColumnWidth(2, 360)
-        self.cmsReport.setColumnWidth(3, 160)
+        self.cmsReport.setVisible(False)
 
     def cms_port_value(self):
         try:
@@ -3294,12 +3192,12 @@ class MainWindow:
     def save_cms_settings(self):
         try:
             self.settings.update({
-                "cms_host": self.cmsHostEdit.text().strip() or "localhost",
+                "cms_host": "localhost",
                 "cms_port": self.cms_port_value(),
-                "cms_database": self.cmsDatabaseEdit.text().strip() or "Content",
-                "cms_schema": self.cmsSchemaEdit.text().strip() or "dzcontent",
-                "cms_user": self.cmsUserEdit.text().strip() or "dzcms",
-                "cms_password": self.cmsPasswordEdit.text(),
+                "cms_database": "Content",
+                "cms_schema": "dzcontent",
+                "cms_user": "dzcms",
+                "cms_password": "",
             })
             SETTINGS_FILE.write_text(json.dumps(self.settings, indent=2), encoding="utf-8")
             self.cmsSummary.setText("DAZ CMS connection settings saved locally.")
@@ -3491,24 +3389,11 @@ class MainWindow:
         return " ".join(str(value or "").split()).casefold()
 
     def _catalogue_mode(self):
-        """Return the selected catalogue mode, tolerating unreliable Qt item data."""
-        combo = getattr(self.ui, "catalogueModeCombo", None)
-        if combo is not None:
-            selected = str(combo.currentData() or "")
-            if selected in ("cms_only", "installer_only"):
-                return selected
-            label = combo.currentText().strip().casefold()
-            if label == "cms only":
-                return "cms_only"
-            if label == "installer files only":
-                return "installer_only"
-        return "installer_only" if str(self.settings.get("catalogue_mode", "cms_only")) == "installer_only" else "cms_only"
+        """Legacy compatibility value; CMS import and installer discovery now run independently."""
+        return "cms_only"
 
     def preload_cms_installation_cache(self):
         """Queue a non-blocking read of the installed product-name list."""
-        if self._catalogue_mode() == "installer_only":
-            self._installed_cms_names = None
-            return
         if self._cms_installation_cache_loading:
             return
         self._cms_installation_cache_loading = True
@@ -3787,7 +3672,6 @@ class MainWindow:
 
 
     def test_cms_connection(self):
-        self.save_cms_settings()
         conn = None
         try:
             conn = self.open_readonly_cms()
@@ -3842,14 +3726,6 @@ class MainWindow:
             event_loop.quit()
 
     def import_cms_products(self, update_only=False):
-        if self._catalogue_mode() == "installer_only":
-            QMessageBox.information(
-                self.ui, "DAZ CMS Disabled",
-                "This catalogue is set to Installer Files Only. DAZ CMS import is disabled in this mode. "
-                "Change Catalogue data sources in Settings to use DAZ CMS metadata."
-            )
-            return
-
         """Import all CMS products, or cheaply identify and process only new products."""
         self.save_cms_settings()
         conn = None
@@ -4428,8 +4304,10 @@ class MainWindow:
         self.installerRootEdit.setText(str(self.settings.get("installer_root", "")))
         browse.clicked.connect(self.browse_installer_root)
         self.saveInstallerRootButton.clicked.connect(self.save_installer_root)
-        self.scanInstallersButton.clicked.connect(lambda: self.scan_installers(update_only=False))
-        self.updateInstallersButton.clicked.connect(lambda: self.scan_installers(update_only=True))
+        self.scanInstallersButton.setText("Scan Installers")
+        self.updateInstallersButton.setText("Update Catalogue")
+        self.scanInstallersButton.clicked.connect(lambda: self.import_installer_products(update_only=False))
+        self.updateInstallersButton.clicked.connect(lambda: self.import_installer_products(update_only=True))
         copy_selected_button.clicked.connect(self.copy_installer_report_rows)
         copy_all_button.clicked.connect(self.copy_all_installer_report_rows)
 
@@ -4801,12 +4679,6 @@ class MainWindow:
         is a fallback for the product name. Compatibility ProductTags are deliberately
         not imported as user-facing catalogue tags.
         """
-        if self._catalogue_mode() != "installer_only":
-            summary = "Select Installer Files as the catalogue source before importing installer archives."
-            if show_message:
-                QMessageBox.information(self.ui, "Installer Files Import", summary)
-            return summary
-
         if root is not None:
             root_value = root
         elif hasattr(self, "installerRootEdit"):
@@ -5428,7 +5300,7 @@ class MainWindow:
 
     def sort_catalogue_results(self, sort_by):
         """Sort the current catalogue result set in both text and thumbnail views."""
-        rows = list(getattr(self, "result_rows", {}).get("catalogue", []))
+        rows = list(getattr(self, "result_rows", {}).get("collection", []))
         if not rows:
             return
         store_maps = self._store_lookup_maps()
@@ -5444,8 +5316,8 @@ class MainWindow:
         else:
             rows.sort(key=lambda row: str(row["name"] or "").casefold())
             description = "name"
-        self.display_results("catalogue", rows)
-        self.ui.statusLabel.setText(f"Catalogue sorted by {description} (A–Z).")
+        self.display_results("collection", rows)
+        self.ui.statusLabel.setText(f"Product Catalogue sorted by {description} (A–Z).")
 
     def update_product_details_from_table(self):
         row = self.ui.productsTable.currentRow()
@@ -5560,14 +5432,14 @@ class MainWindow:
             QLabel, "thumbnailCacheStatus"
         )
         if any(widget is None for widget in (
-            self.thumbnailCacheUpdateButton, self.thumbnailCacheCleanButton,
-            self.thumbnailCacheProgress, self.thumbnailCacheStatus,
+            self.thumbnailCacheUpdateButton, self.thumbnailCacheProgress, self.thumbnailCacheStatus,
         )):
             raise RuntimeError("ThumbnailCacheTab.ui is missing one or more required widgets.")
+        if self.thumbnailCacheCleanButton is not None:
+            self.thumbnailCacheCleanButton.setVisible(False)
         self.thumbnailCacheProgress.setRange(0, 100)
         self.thumbnailCacheProgress.setValue(0)
         self.thumbnailCacheUpdateButton.clicked.connect(self.update_thumbnail_cache)
-        self.thumbnailCacheCleanButton.clicked.connect(self.clean_thumbnail_cache)
 
         # Large product artwork is managed separately from the small thumbnail cache.
         self.largeArtworkScanButton = QPushButton("Scan Folder for Large Product Artwork", self.thumbnailCacheTab)
@@ -5575,9 +5447,13 @@ class MainWindow:
             "Recursively scan a folder and match image filenames to products. "
             "Only fills missing large-artwork assignments; it does not change small thumbnails."
         )
-        layout = self.thumbnailCacheTab.layout()
-        if layout is not None:
-            layout.addWidget(self.largeArtworkScanButton)
+        actions_layout = self.thumbnailCacheTab.findChild(QHBoxLayout, "thumbnailCacheActionsLayout")
+        if actions_layout is not None:
+            actions_layout.insertWidget(1, self.largeArtworkScanButton)
+        else:
+            layout = self.thumbnailCacheTab.layout()
+            if layout is not None:
+                layout.addWidget(self.largeArtworkScanButton)
         self.largeArtworkScanButton.clicked.connect(self.scan_large_product_artwork)
 
     def scan_large_product_artwork(self):
@@ -5823,7 +5699,6 @@ class MainWindow:
                 )
         catalogue_view = self.view_stacks.get("catalogue")
         if catalogue_view:
-            catalogue_view[1].itemClicked.connect(self.show_product_details_from_grid)
 
     def display_results(self, key, rows):
         table_name = {"catalogue":"productsTable", "advanced":"advancedResultsTable", "browse":"browseResultsTable"}.get(key)
@@ -5907,11 +5782,11 @@ class MainWindow:
         self.add_form.ui.dialogHeading.setText("Add Product")
 
     def delete_product(self):
-        # Thumbnail selections live in the active QListWidget, not productsTable.
+        # Product management belongs to Product Catalogue, not the DAZ CMS install tracker.
         pid = None
-        catalogue_view = getattr(self, "view_stacks", {}).get("catalogue")
-        if catalogue_view:
-            stack, grid, _mode = catalogue_view
+        collection_view = getattr(self, "view_stacks", {}).get("collection")
+        if collection_view:
+            stack, grid, _mode = collection_view
             if stack.currentIndex() == 1:
                 item = grid.currentItem()
                 if item is not None:
@@ -5920,14 +5795,17 @@ class MainWindow:
                     except (TypeError, ValueError):
                         pid = None
             else:
-                pid = self.selected_id(self.ui.productsTable)
+                pid = self.selected_id(self.ui.collectionProductsTable)
         else:
-            pid = self.selected_id(self.ui.productsTable)
+            pid = self.selected_id(self.ui.collectionProductsTable)
 
         if pid is None:
-            QMessageBox.information(self.ui, "Select a product", "Select a product to delete.")
+            QMessageBox.information(self.ui, "Select a product", "Select a product in Product Catalogue to delete.")
             return
-        answer = QMessageBox.question(self.ui, "Delete product", "Delete this catalogue entry? The archive files on disk will not be deleted.")
+        answer = QMessageBox.question(
+            self.ui, "Delete product",
+            "Delete this catalogue entry? The archive files on disk will not be deleted."
+        )
         if answer != QMessageBox.StandardButton.Yes:
             return
         self.db.execute("DELETE FROM archives WHERE product_id=?", (pid,))
