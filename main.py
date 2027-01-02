@@ -5377,9 +5377,6 @@ class MainWindow:
             grid.setMovement(QListWidget.Movement.Static)
             grid.setIconSize(QSize(120, 120))
             grid.setGridSize(QSize(170, 205))
-            # Keep every product in an identical cell, even when its thumbnail
-            # is missing or its label wraps differently during asynchronous loading.
-            grid.setUniformItemSizes(True)
             mode.currentIndexChanged.connect(stack.setCurrentIndex)
             mode.currentIndexChanged.connect(
                 lambda index, k=key: self.populate_thumbnail_grid(k) if index == 1 else None
@@ -5397,9 +5394,6 @@ class MainWindow:
             grid.setMovement(QListWidget.Movement.Static)
             grid.setIconSize(QSize(120, 120))
             grid.setGridSize(QSize(170, 205))
-            # Keep every product in an identical cell, even when its thumbnail
-            # is missing or its label wraps differently during asynchronous loading.
-            grid.setUniformItemSizes(True)
             mode.currentIndexChanged.connect(stack.setCurrentIndex)
             mode.currentIndexChanged.connect(
                 lambda index: self.populate_thumbnail_grid("tags") if index == 1 else None
