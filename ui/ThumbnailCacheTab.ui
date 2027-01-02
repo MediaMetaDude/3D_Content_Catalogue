@@ -52,7 +52,7 @@
    <item>
     <widget class="QLabel" name="thumbnailCacheDescription">
      <property name="text">
-      <string>Prepare thumbnails here before switching to thumbnail view. The cache is stored in the configured catalogue folder under cache/thumbnails. Build/Update reuses valid cached images and generates only missing or changed thumbnails. Cleanup removes cached images that are no longer referenced by products in this catalogue.</string>
+      <string>Prepare thumbnails here before switching to thumbnail view. The cache is stored in the configured catalogue folder under cache/thumbnails. Build/Update reuses valid cached images and generates only missing or changed thumbnails.</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
@@ -124,7 +124,7 @@
      </item>
     </layout>
    </item>
-   <item><widget class="QLabel" name="largeArtworkInstructionsLabel"><property name="text"><string>If Scan Installers did not find a matching product image, use Scan Folder for Large Product Artwork to scan a folder containing images you want to use. The image filename must be similar to the corresponding ZIP, RAR or 7Z installer filename so it can be matched to the correct product.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+   <item><widget class="QLabel" name="largeArtworkInstructionsLabel"><property name="text"><string>If a product is missing artwork after Scan Installers, use Scan Folder for Large Product Artwork to scan a folder containing images you want to use. The image filename must be similar to the corresponding ZIP, RAR or 7Z installer filename so it can be matched to the correct product.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
    <item>
     <widget class="QProgressBar" name="thumbnailCacheProgress">
      <property name="value">
