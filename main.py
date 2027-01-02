@@ -5322,9 +5322,6 @@ class MainWindow:
                 grid.itemDoubleClicked.connect(
                     lambda item, k=key: self.show_product_page(item.data(Qt.ItemDataRole.UserRole))
                 )
-        catalogue_view = self.view_stacks.get("catalogue")
-        if catalogue_view:
-
     def display_results(self, key, rows):
         table_name = {"catalogue":"productsTable", "advanced":"advancedResultsTable", "browse":"browseResultsTable"}.get(key)
         if table_name:
