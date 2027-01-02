@@ -726,7 +726,7 @@ class Database:
             ("cms_guid", "TEXT"), ("cms_store_id", "TEXT"),
             ("cms_thumbnail_path", "TEXT"), ("thumbnail_status", "TEXT"),
             ("category_subtype", "TEXT"), ("installer_global_id", "TEXT"),
-            ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT")
+            ("detail_image_path", "TEXT"), ("store_url", "TEXT"), ("store_url_status", "TEXT"), ("catalogue_visible", "INTEGER NOT NULL DEFAULT 1")
         ]
         existing_columns = {
             row["name"] for row in self.rows("PRAGMA table_info(products)")
@@ -2446,9 +2446,13 @@ class MainWindow:
         return [row for row in self.all_products() if self.product_is_installed_for_collection(row)]
 
     def collection_products(self):
-        # Product Catalogue is the full catalogue, including installed products.
-        # Installation status is tracked separately on the DAZ CMS Installs page.
-        return self.all_products()
+        # Product Catalogue membership is independent of CMS existence/installation.
+        # CMS-only records remain available to the DAZ CMS Installs view but are not
+        # presented as products the user has chosen to catalogue.
+        return self.db.rows(
+            "SELECT * FROM products WHERE UPPER(TRIM(name)) <> 'LOCAL USER' "
+            "AND COALESCE(catalogue_visible, 1) = 1 ORDER BY name COLLATE NOCASE"
+        )
 
     def refresh_product_collection(self):
         rows = self.collection_products()
@@ -3710,8 +3714,8 @@ class MainWindow:
                         and str(row[2] or "").strip() == "-10"
                     )
                 ]
-                # Keep every CMS product record in the catalogue. Installation status is
-                # determined separately when deciding which page displays each product.
+                # CMS records are source data, not automatic Product Catalogue membership.
+                # New unmatched CMS records are retained for the CMS installation view only.
 
                 # Best-effort mapping of numeric store IDs to names, using only verified table/column names.
                 store_map = {}
@@ -4042,8 +4046,9 @@ class MainWindow:
                     # Import only into the catalogue DB. No SQL writes are sent to the DAZ CMS.
                     self.db.execute("""INSERT INTO products
                         (name, creator, store, store_product_id, store_prefix, category, category_subtype, tags,
-                         thumbnail_path, description, cms_guid, cms_store_id, cms_thumbnail_path, thumbnail_status)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                         thumbnail_path, description, cms_guid, cms_store_id, cms_thumbnail_path, thumbnail_status,
+                         catalogue_visible)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)""",
                         (name, str(artists or ""), store_name, str(token or ""), store_prefix, category, "", "",
                          resolved_thumb, str(description or ""), str(guid or ""), str(store_id or ""),
                          str(thumb_path or ""), status))
@@ -4780,6 +4785,10 @@ class MainWindow:
                 status = "Imported from installer metadata"
             else:
                 product_id = int(product["id"])
+                # Finding an installer archive is an explicit catalogue-membership signal.
+                self.db.execute(
+                    "UPDATE products SET catalogue_visible=1 WHERE id=?", (product_id,)
+                )
                 updates = {}
                 fillable = {
                     "creator": str(metadata["creator"] or "").strip(),
