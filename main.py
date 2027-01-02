@@ -4579,9 +4579,9 @@ class MainWindow:
                 (name, name.replace("\\", "/").casefold().lstrip("/"))
                 for name in members
             ]
-            # DAZ installers do not use one consistent filename for product
-            # metadata. Alongside Product.dsx, many use a product-specific name
-            # such as DAZ_3D_8603_..._DS.dsx under Runtime/Support.
+            # DAZ installers can name product metadata DSX files differently.
+            # Consider all .dsx files under Runtime/Support; filename suffixes
+            # such as _DS reflect package variants, not a metadata naming rule.
             support_files = [
                 (name, normalized)
                 for name, normalized in normalized_members
