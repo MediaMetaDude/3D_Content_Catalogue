@@ -3813,7 +3813,7 @@ class MainWindow:
                     # widgets or shares the main import connection.
                     metadata_loop = QEventLoop()
                     metadata_result = {"data": None, "error": ""}
-                    metadata_worker = CMSMetadataReadWorker(self.cms_connection_values(), schema)
+                    metadata_worker = CMSMetadataReadWorker(self.cms_connection_values(), schema, include_keywords=True)
                     # Keep the worker alive until its queued completion signal is handled.
                     self._active_cms_metadata_worker = metadata_worker
                     self._cms_metadata_wait_loop = metadata_loop
@@ -3842,7 +3842,7 @@ class MainWindow:
                     }
                     self.cmsSummary.setText("Saving DAZ CMS metadata to the local metadata database…")
                     QApplication.processEvents()
-                    metadata_store.replace_many_cms_metadata(metadata_records, include_keywords=False)
+                    metadata_store.replace_many_cms_metadata(metadata_records, include_keywords=True)
                     metadata_count = len(cms_metadata_by_token)
                 finally:
                     metadata_store.close()
