@@ -357,3 +357,29 @@ This section supersedes older “next session” instructions above where they c
 > **Lilith is still jumping/moving when sorting by name/store/vendor.** I suspect it is related to sorting, but the cause is not proven. Do not start speculative sorting changes. First test Installer files only with a clean database; if Lilith does the same there, trace the sort and result-rendering path to find exactly what changes. If it does not recur, record that evidence instead of guessing.
 >
 > Leave Advanced Search, Browse by Type, Add Product, Stores, Settings, DAZ CMS, Thumbnail Cache and Tags alone unless concrete evidence shows one is involved. Keep changes small, tell me what you changed and why, and do not claim tests passed unless they were actually run. Main stays untouched until I explicitly approve changes there.
+
+
+## Session update — 2 January 2027 (Settings and page redesign)
+
+### Agreed redesign
+- Settings uses SQLite only; remove the MariaDB selector/connection fields and Save & Test DB button.
+- Remove the Data Sources selector: DAZ CMS import and installer discovery are separate workflows and can both be used.
+- DAZ CMS Import is for connection settings only: host/database/schema/username/password use verified defaults; only the port is editable. Keep Save and Test Connection. Move Import and Update actions to Daz CMS Installs and remove the product report panel from the import page.
+- Daz CMS Installs is the installation tracker: remove Add Product/Delete Selected and the permanent product details panel. Double-clicking a thumbnail opens the in-app product page.
+- Product Catalogue owns Add Product, Delete Selected, Sort By Name, Sort By Vendor and Sort By Store, and retains the product details panel.
+- Scan Installers discovers products from installer metadata and adds/enriches records in Product Catalogue. It must not query CMS installation status or require an image to exist. Missing artwork is handled separately.
+- Thumbnail Cache retains Build/Update Cache. Move Scan Folder for Large Product Artwork into that action row and explain the filename-matching requirement. Hide the obsolete Remove Obsolete Cache Images control.
+- Edit Product has one Generate URL action. Generating does not save; Save Product stores the URL with the rest of the product record.
+- Tags page remains unchanged.
+
+### Changes staged on Testing in this pass
+- [x] Fixed the saved-theme migration that was forcing both Light and Dark preferences to Dark.
+- [x] Reworked Settings UI to expose only theme and SQLite path, plus existing export/import controls.
+- [x] Moved product-management and sorting controls to Product Catalogue; moved CMS Import/Update controls to Daz CMS Installs.
+- [x] Changed installer scan buttons to call the existing installer metadata importer rather than the artwork-matching scan.
+- [x] Simplified the DAZ CMS connection page and hid its old product report table.
+- [x] Moved the large-artwork scan button into the thumbnail-cache action row and added instructions.
+- [x] Changed Edit Product URL handling so only Generate URL is exposed and Save Product persists the field.
+- [ ] User to pull Testing and run unit tests plus manual UI checks. No manual tests have been run by the assistant.
+- [ ] Follow-up cleanup: remove unreachable MariaDB backend implementation and obsolete artwork-scan code only after the redesigned flow has been checked. Verify legacy settings-file compatibility and review tests that assumed mutually exclusive CMS/installer modes.
+- [ ] Confirm no other UI code still expects removed Settings widgets, and verify the in-app product page opens from CMS-install thumbnails.
